@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.13.3] — A rewrite can no longer bypass the relay, and every reply carries a complete envelope
+
+A relay-correctness patch. Two rules that looked right in isolation were quietly wrong in combination: a DNS rewrite outranked the proxy assignment, and locally built replies were missing the envelope fields a forwarder uses to decide whether to trust them.
+
+### Fixed
+- **A DNS rewrite no longer cancels a proxy assignment.** Custom A records and imported `$dnsrewrite` rules used to be evaluated before the proxy rule, so a rewrite silently took a proxied name off the relay while the panel still showed it as proxied. A proxied name now answers its A/AAAA from the relay and a rewrite is ignored for those types (TXT/CNAME rewrites still apply). `/api/explain` reports the conflict instead of claiming the rewrite is in effect.
+- **Synthetic DNS replies carry a complete envelope.** Replies the resolver builds itself (proxied A, AAAA/HTTPS sink, block, custom record) went out with `RA=0`, no OPT and, for NODATA, no SOA, while real upstream answers carried all three. A forwarding resolver could treat the reply as non-recursive and retry elsewhere, and a NODATA that is not negative-cached is re-asked on every connection — either path can bypass the sink. They now advertise recursion, echo the client's EDNS0 footprint, and a NODATA carries a synthetic SOA. Refusals stay record-free so they cannot amplify.
+
+### Notes
+- No database schema migration is required.
+- The Android companion moves to `android-v5.13.3`, version code 597.
+
+---
+
 ## 🏷️ [v5.13.2] — Relay target resolution races every nameserver
 
 A resolver-robustness patch. The relay resolved each proxied hostname with Go's system resolver, which walks `resolv.conf` server by server and waits five seconds on the server it is currently talking to — while the relay allowed the whole lookup two seconds. A dead stub resolver or one lost UDP packet therefore refused the connection, even though another nameserver would have answered in milliseconds.

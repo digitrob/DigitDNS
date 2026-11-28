@@ -980,7 +980,86 @@ func normalizeProto(p string) string {
 	return p
 }
 
+// ProcessQuery answers one query and normalises the reply envelope.
+//
+// The resolver builds many replies itself — a proxied A, an AAAA/HTTPS sink, a
+// block, a custom record — and those used to go out with RA=0 and no OPT while
+// real upstream answers carried both. A forwarding resolver, or a client that
+// reads RA as "this server does not recurse", can then retry against another
+// resolver; a sink bypassed that way hands the client the origin's real IPv6 or
+// HTTPS hints, which is exactly what the sink exists to prevent. Every reply
+// therefore advertises recursion and echoes the request's EDNS0 footprint, and
+// a synthetic NODATA carries an SOA so it is negative-cached instead of
+// re-asked on every page load.
 func (h *Handler) ProcessQuery(r *dns.Msg, clientIP string, protocol ...string) *dns.Msg {
+	resp := h.processQuery(r, clientIP, protocol...)
+	h.finalizeReply(r, resp)
+	return resp
+}
+
+// finalizeReply applies the envelope rules that every reply shares, whichever
+// branch built it. It never changes an answer: Rcode, answers and AD are the
+// caller's decision.
+func (h *Handler) finalizeReply(req, resp *dns.Msg) {
+	if req == nil || resp == nil {
+		return
+	}
+	resp.RecursionAvailable = true
+
+	// Echo EDNS0 only on an answer we actually give. A refusal is deliberately
+	// minimal: every byte in it is a byte an attacker did not have to send, and
+	// the anti-reflection tests pin that a REFUSED/FORMERR reply carries no
+	// records at all unless an EDE was explicitly attached. Replies that already
+	// carry an OPT (upstream answers, and the keepalive and EDE helpers) are left
+	// alone: a second OPT would be malformed.
+	answerable := resp.Rcode == dns.RcodeSuccess || resp.Rcode == dns.RcodeNameError
+	if reqOpt := req.IsEdns0(); answerable && reqOpt != nil && resp.IsEdns0() == nil {
+		size := reqOpt.UDPSize()
+		if size < dns.MinMsgSize {
+			size = dns.MinMsgSize
+		}
+		resp.SetEdns0(size, reqOpt.Do())
+	}
+
+	// A NODATA or NXDOMAIN we built ourselves has no SOA, so a resolver cannot
+	// negative-cache it and asks again for every connection. Add one when the
+	// reply carries neither an answer nor an authority. A validated answer is
+	// never touched: an unsigned SOA would make its AD flag a lie.
+	if answerable && !resp.AuthenticatedData &&
+		len(resp.Answer) == 0 && len(resp.Ns) == 0 &&
+		len(req.Question) > 0 {
+		resp.Ns = append(resp.Ns, syntheticSOA(req.Question[0].Name))
+	}
+}
+
+// syntheticSOA builds the authority record for a locally produced negative
+// answer. RFC 2308 keys negative caching on an SOA that is an ancestor of the
+// queried name, so the owner drops the leftmost label; a single-label name is
+// its own zone. The fields describe a 60-second negative TTL and nothing else:
+// the record exists to be cached, not to be queried.
+func syntheticSOA(qname string) *dns.SOA {
+	fqdn := dns.Fqdn(qname)
+	zone := fqdn
+	labels := strings.Split(strings.TrimSuffix(fqdn, "."), ".")
+	// Drop the leftmost label only when that still leaves a plausible zone
+	// (three or more labels). For "example.com" the parent would be the TLD, so
+	// the name itself is the better owner.
+	if len(labels) > 2 {
+		zone = strings.Join(labels[1:], ".") + "."
+	}
+	return &dns.SOA{
+		Hdr:     dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+		Ns:      "ns.digitdns.invalid.",
+		Mbox:    "hostmaster.digitdns.invalid.",
+		Serial:  1,
+		Refresh: 60,
+		Retry:   60,
+		Expire:  60,
+		Minttl:  60,
+	}
+}
+
+func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) *dns.Msg {
 	start := time.Now()
 	h.totalQueries.Add(1)
 	if h.telemetry != nil {
@@ -1125,8 +1204,30 @@ func (h *Handler) ProcessQuery(r *dns.Msg, clientIP string, protocol ...string) 
 		manualAction, manualRule, manualPattern, manualHit = h.matcher.ManualMatchLower(domain)
 	}
 
-	// 3. Custom record overrides outrank every other rule. Both address
-	if !engineOff && !manualHit {
+	// Resolve the rule action BEFORE the custom-record override. A PROXY
+	// assignment is not just another rule: it decides which address the client is
+	// told to connect to, so an A/AAAA rewrite on a proxied name must not win.
+	// The old order checked custom_records first, and a $dnsrewrite (or a Custom
+	// A Record) silently took the domain off the relay while the panel still
+	// showed it as proxied. The action is reused by step 4, so this is not a
+	// second lookup.
+	action, ruleName, matchedPattern := matcher.ActionDirect, "Engine off", ""
+	if !engineOff {
+		if manualHit {
+			action, ruleName, matchedPattern = manualAction, manualRule, manualPattern
+		} else {
+			action, ruleName, matchedPattern = h.matcher.MatchDetailLowerQ(domain, q.Qtype)
+		}
+	}
+	// The address families a PROXY answer owns. A rewrite for TXT, MX or CNAME
+	// still applies to a proxied name: proxying controls addresses, not every
+	// record type.
+	proxyOwnsAnswer := action == matcher.ActionProxy &&
+		(q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA)
+
+	// 3. Custom record overrides outrank every other rule, except the two cases
+	// above: a live-log decision, and the address answer of a proxied name.
+	if !engineOff && !manualHit && !proxyOwnsAnswer {
 		if customVal, ok := h.matcher.GetCustomRecordLower(domain); ok {
 			customVal = strings.TrimSpace(customVal)
 			ip := net.ParseIP(customVal)
@@ -1202,16 +1303,8 @@ func (h *Handler) ProcessQuery(r *dns.Msg, clientIP string, protocol ...string) 
 
 	// 4. Rule matcher. Every client is matched against the same admin-wide
 	// rules: the per-client policy lists a stored account may still carry are
-	// inert in this build.
-	action, ruleName, matchedPattern := matcher.ActionDirect, "Engine off", ""
-	if !engineOff {
-		if manualHit {
-			action, ruleName, matchedPattern = manualAction, manualRule, manualPattern
-		} else {
-			action, ruleName, matchedPattern = h.matcher.MatchDetailLowerQ(domain, q.Qtype)
-		}
-	}
-
+	// inert in this build. The action was resolved above so the custom-record
+	// step could see it; nothing is matched twice here.
 	switch action {
 	case matcher.ActionBlock:
 		m := new(dns.Msg)

@@ -631,6 +631,9 @@ type Explanation struct {
 	SuppressedSource  string `json:"suppressed_source,omitempty"`
 	SuppressedPattern string `json:"suppressed_pattern,omitempty"`
 	CustomRecord      string `json:"custom_record,omitempty"`
+	// Conflict explains when two operator instructions disagree and which one
+	// the resolver actually applies, for example a rewrite on a proxied name.
+	Conflict string `json:"conflict,omitempty"`
 }
 
 // Explain returns the same precedence the resolver uses, plus the allowlist and
@@ -646,12 +649,29 @@ func (m *Matcher) Explain(domain string) Explanation {
 		return Explanation{Action: action.String(), Rule: rule, Pattern: pattern, Source: "manual"}
 	}
 	if record, ok := snap.customRecords[d]; ok {
+		if name, pattern, ok := snap.proxied.lookupPattern(d); ok {
+			// The resolver answers a proxied name's A/AAAA from the relay even
+			// when a rewrite exists (see internal/core/dns/handler.go). Report the
+			// decision that actually happens and name the rewrite as the conflict.
+			return Explanation{
+				Action: "PROXY", Rule: name, Pattern: pattern, Source: "custom",
+				CustomRecord: record,
+				Conflict:     "custom record is ignored for A/AAAA because the name is proxied",
+			}
+		}
 		return Explanation{
 			Action: "CUSTOM", Rule: "Custom Record", Source: "custom",
 			CustomRecord: record,
 		}
 	}
 	if record, ok := snap.blockIndex.MatchRewriteNormalized(d); ok {
+		if name, pattern, ok := snap.proxied.lookupPattern(d); ok {
+			return Explanation{
+				Action: "PROXY", Rule: name, Pattern: pattern, Source: "custom",
+				CustomRecord: record,
+				Conflict:     "a $dnsrewrite is ignored for A/AAAA because the name is proxied",
+			}
+		}
 		return Explanation{
 			Action: "CUSTOM", Rule: "Custom Record", Source: "blocklist",
 			CustomRecord: record,

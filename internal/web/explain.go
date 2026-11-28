@@ -40,6 +40,7 @@ type explainResponse struct {
 	SuppressedSource  string `json:"suppressed_source,omitempty"`
 	SuppressedPattern string `json:"suppressed_pattern,omitempty"`
 	CustomRecord      string `json:"custom_record,omitempty"`
+	Conflict          string `json:"conflict,omitempty"`
 
 	Target *explainTarget `json:"target,omitempty"`
 }
@@ -100,6 +101,7 @@ func (ws *WebServer) explain(domain, clientIP string) explainResponse {
 		out.SuppressedSource = exp.SuppressedSource
 		out.SuppressedPattern = exp.SuppressedPattern
 		out.CustomRecord = exp.CustomRecord
+		out.Conflict = exp.Conflict
 	}
 
 	if clientIP != "" && ws.clients != nil {

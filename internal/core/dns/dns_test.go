@@ -50,6 +50,100 @@ func TestDNSHandler_ProcessQuery(t *testing.T) {
 // writes into custom_records: an IPv4 address, an IPv6 address and a CNAME
 // hostname. The handler picks the record type from the value, so a migrated
 // Pi-hole/AdGuard rewrite is served without a separate store.
+// TestDNSHandler_ProxyBeatsCustomRecord pins the precedence fix: a Custom A
+// Record (or an imported $dnsrewrite) must not silently take a proxied name off
+// the relay. The panel showed the domain as proxied while the client was handed
+// the rewrite's real address, so the traffic left without the relay and the
+// bypass was invisible in the UI.
+func TestDNSHandler_ProxyBeatsCustomRecord(t *testing.T) {
+	c := cache.NewCache(1000, 60, 3600)
+	defer c.Close()
+	m := matcher.NewMatcher()
+	m.SetCustomRules(
+		[]string{"proxied.example"},
+		nil,
+		nil,
+		map[string]string{
+			"proxied.example": "192.0.2.55",
+			"plain.example":   "192.0.2.56",
+		},
+	)
+	u := upstream.NewUpstreamPool([]string{"1.1.1.1:53"}, time.Second, true, "")
+	handler := NewHandler(&dummyAccess{}, c, m, u, nil, "198.51.100.1")
+
+	// A proxied name answers the relay address even though a rewrite exists.
+	req := new(dns.Msg)
+	req.SetQuestion("proxied.example.", dns.TypeA)
+	resp := handler.ProcessQuery(req, "127.0.0.1")
+	if resp == nil || len(resp.Answer) != 1 {
+		t.Fatalf("proxied.example A response = %#v", resp)
+	}
+	a, ok := resp.Answer[0].(*dns.A)
+	if !ok || a.A.String() != "198.51.100.1" {
+		t.Errorf("proxied.example A = %v, want the relay address 198.51.100.1", resp.Answer[0])
+	}
+
+	// A name that is not proxied keeps its rewrite.
+	req = new(dns.Msg)
+	req.SetQuestion("plain.example.", dns.TypeA)
+	resp = handler.ProcessQuery(req, "127.0.0.1")
+	if resp == nil || len(resp.Answer) != 1 {
+		t.Fatalf("plain.example A response = %#v", resp)
+	}
+	a, ok = resp.Answer[0].(*dns.A)
+	if !ok || a.A.String() != "192.0.2.56" {
+		t.Errorf("plain.example A = %v, want the rewrite 192.0.2.56", resp.Answer[0])
+	}
+}
+
+// TestDNSHandler_ReplyEnvelope pins the envelope every reply shares: recursion
+// is advertised, a client that sent EDNS0 gets an OPT back, and a sinkhole
+// NODATA carries an SOA so a resolver can negative-cache it. A refusal stays
+// minimal instead: no records at all, or it becomes a reflector with a rate
+// limit.
+func TestDNSHandler_ReplyEnvelope(t *testing.T) {
+	c := cache.NewCache(1000, 60, 3600)
+	defer c.Close()
+	m := matcher.NewMatcher()
+	m.SetCustomRules([]string{"relay.example"}, nil, nil, nil)
+	u := upstream.NewUpstreamPool([]string{"1.1.1.1:53"}, time.Second, true, "")
+	handler := NewHandler(&dummyAccess{}, c, m, u, nil, "198.51.100.1")
+
+	req := new(dns.Msg)
+	req.SetQuestion("a.relay.example.", dns.TypeAAAA)
+	req.SetEdns0(1232, true)
+	resp := handler.ProcessQuery(req, "127.0.0.1")
+	if resp == nil {
+		t.Fatal("no reply")
+	}
+	if !resp.RecursionAvailable {
+		t.Error("RA is clear; a forwarding resolver may treat this server as non-recursive")
+	}
+	opt := resp.IsEdns0()
+	if opt == nil || opt.UDPSize() != 1232 || !opt.Do() {
+		t.Errorf("OPT = %v, want the client's 1232-byte DO footprint echoed", opt)
+	}
+	if len(resp.Answer) != 0 || len(resp.Ns) != 1 {
+		t.Fatalf("sink reply has %d answers and %d authority records, want 0 and 1", len(resp.Answer), len(resp.Ns))
+	}
+	soa, ok := resp.Ns[0].(*dns.SOA)
+	if !ok || soa.Hdr.Name != "relay.example." {
+		t.Errorf("authority = %v, want one SOA owned by relay.example.", resp.Ns[0])
+	}
+
+	// A refusal is still minimal: no OPT, no SOA, no answers.
+	ref := new(dns.Msg)
+	ref.SetQuestion("anything.example.", dns.TypeANY)
+	ref.SetEdns0(4096, false)
+	out := handler.ProcessQuery(ref, "127.0.0.1")
+	if out == nil || out.Rcode != dns.RcodeRefused {
+		t.Fatalf("ANY reply = %#v, want REFUSED", out)
+	}
+	if n := len(out.Answer) + len(out.Ns) + len(out.Extra); n != 0 {
+		t.Errorf("refusal carries %d record(s); it must stay smaller than the query", n)
+	}
+}
+
 func TestDNSHandler_ServesImportedCustomRewrites(t *testing.T) {
 	c := cache.NewCache(1000, 60, 3600)
 	defer c.Close()

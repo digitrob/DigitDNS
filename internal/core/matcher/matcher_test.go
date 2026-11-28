@@ -650,6 +650,23 @@ func TestExplainShowsManualOverrideSource(t *testing.T) {
 	}
 }
 
+func TestExplainPrefersProxyOverCustomRecord(t *testing.T) {
+	m := NewMatcher()
+	m.SetCustomRules(
+		[]string{"relay.example"},
+		nil,
+		nil,
+		map[string]string{"relay.example": "203.0.113.9"},
+	)
+	explain := m.Explain("relay.example")
+	// The address answer comes from the relay, so the decision is PROXY. The
+	// rewrite is still reported, with a conflict note, instead of pretending it
+	// is in effect.
+	if explain.Action != "PROXY" || explain.CustomRecord != "203.0.113.9" || explain.Conflict == "" {
+		t.Fatalf("proxied custom-record explanation = %+v", explain)
+	}
+}
+
 func TestExplainShowsBlocklistAndAllowException(t *testing.T) {
 	m := NewMatcher()
 	index, _ := blocklist.Build([]blocklist.Source{{

@@ -1,43 +1,38 @@
-# DigitDNS v5.13.2 — the relay no longer trusts a single nameserver
+# DigitDNS v5.13.3 — a rewrite can no longer bypass the relay
 
-A resolver-robustness patch. A proxied name could be refused even though the destination was reachable: the relay asked the system resolver, and Go's resolver waits up to five seconds on the first server in `resolv.conf` while the relay allowed the whole lookup two. One dead stub — a Tailscale node with DNS disabled, for example — or one lost UDP packet was enough.
+A relay-correctness patch. Two rules that looked right in isolation were quietly wrong in combination: a DNS rewrite outranked the proxy assignment, and locally built replies were missing the envelope fields a forwarder uses to decide whether to trust them.
 
-## Every nameserver is queried at once
+## A DNS rewrite no longer cancels a proxy assignment
 
-`internal/netresolve` reads the host's `resolv.conf` and sends the query to every server concurrently. The first usable answer wins and the rest are cancelled, so a silent or lossy server costs nothing and a normal lookup finishes in about 10 ms.
+Custom A Records and imported `$dnsrewrite` rules were evaluated **before** the proxy rule. A rewrite on a proxied name therefore won, and the client was handed the rewrite's address instead of the relay — while the panel still showed the domain as proxied. The bypass was invisible: no counter moved and the live log said `CUSTOM`.
 
-- Applies to the hub relay **and** the agent relay, which had its own copy of the sequential resolver.
-- The panel's Tools check and blocklist URL validation use the same resolver; list validation also gained a five-second bound instead of an unbounded `net.LookupIP`.
-- Start-up now names the resolver set:
-
-  ```
-  [SNI Proxy] Target resolution races 4 nameserver(s): 8.8.8.8:53, 1.1.1.1:53, 1.0.0.1:53, 9.9.9.9:53
-  ```
-
-## What it fixes
-
-On a host whose `resolv.conf` began with a dead stub and included deprecated resolvers, a cache-miss lookup failed whenever the server Go happened to be waiting on dropped the packet. The relay then refused the connection with:
+Now a proxied name answers its **A/AAAA from the relay** and a rewrite is ignored for those types. TXT, CNAME and other rewrites still apply, because proxying controls addresses, not every record type. The panel's `explain` answer names the conflict instead of pretending the rewrite is in effect:
 
 ```
-[SNI Proxy] Refused relay from …: proxy: resolving signaler-pa.googleapis.com: lookup …: i/o timeout
+PROXY  Custom Proxy  record=203.0.113.9
+       conflict=custom record is ignored for A/AAAA because the name is proxied
 ```
 
-That intermittently broke proxied Gemini/NotebookLM endpoints such as `signaler-pa.googleapis.com` and `robinfrontend-pa.googleapis.com` while the same names worked through an agent on a host with a clean resolver.
+## Every reply the resolver builds now carries a complete envelope
 
-## `resolve_servers`
+A proxied A, an AAAA or HTTPS sink, a block and a custom record are all replies the resolver writes itself. They went out with `RA=0`, no OPT and, for NODATA, no SOA, while real upstream answers carried all three:
 
-Empty (the default) races the host's nameservers. To pin a list:
-
-```json
-"sniproxy": {
-  "resolve_servers": ["8.8.8.8", "1.1.1.1"]
-}
+```
+before:  flags: qr rd            ANSWER: 0  AUTHORITY: 0  ADDITIONAL: 0
+after:   flags: qr rd ra         ANSWER: 0  AUTHORITY: 1  ADDITIONAL: 1
+         OPT udp: 1232
+         SOA  ns.digitdns.invalid. hostmaster.digitdns.invalid. 1 60 60 60 60
 ```
 
-Bare addresses and `host:port` pairs are accepted; duplicates are dropped and every entry is queried concurrently.
+That gap matters on two paths:
+
+- A forwarding resolver that reads `RA=0` as "this server does not recurse" may retry against another resolver, and that answer carries the origin's real IPv6 or HTTPS hints — exactly what the sink exists to remove.
+- A NODATA without an SOA is not negative-cached, so every page load asks again and can race a fallback on each connection.
+
+Replies now advertise recursion, echo the client's EDNS0 footprint, and a NODATA carries a synthetic SOA. Refusals stay deliberately record-free so they cannot become an amplification reflector, and a validated answer (`AD=1`) is never touched, so DNSSEC stays honest.
 
 ## Upgrade
 
 - Server: pull the new image (`docker compose pull && docker compose up -d`) or use the one-liner / in-dashboard self-updater.
-- Android: `android-v5.13.2`, version code 596.
+- Android: `android-v5.13.3`, version code 597.
 - No database schema migration is required.
