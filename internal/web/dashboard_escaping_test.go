@@ -64,6 +64,7 @@ var safeAttrInterp = map[string]string{
 	"c.enabled ? 'pause' : 'play'":                       "two literals",
 	"r.success ? 'bg-emerald-400' : 'bg-red-400'":        "two literals",
 	"a.public_ipv6 ? 'text-cyan-300' : 'text-slate-500'": "a CSS class name chosen by whether the agent reported IPv6, in renderAgents",
+	"proxiedRelayFilter === value":                       "a boolean comparison for aria-selected in the relay filter menu, not stored text",
 }
 
 // A quoted attribute is the easier half of this to get wrong, because breaking out of

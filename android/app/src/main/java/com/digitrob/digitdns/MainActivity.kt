@@ -305,6 +305,9 @@ private fun DigitDnsGraph(
     goToDashboard: () -> Unit,
     goToSubscriber: () -> Unit,
 ) {
+    // A relay card's "Domains" action sets the filter here, then switches tab.
+    // The Domains screen consumes it once, so returning later is not re-filtered.
+    var pendingRelayFilter by remember { mutableStateOf<String?>(null) }
     NavHost(navController = navController, startDestination = startDestination) {
         composable(Routes.LOGIN) {
             LoginScreen(
@@ -343,7 +346,12 @@ private fun DigitDnsGraph(
             }
         }
         composable(Routes.PROXIED) {
-            TabShell(navController, Routes.PROXIED) { ProxiedDomainsScreen() }
+            TabShell(navController, Routes.PROXIED) {
+                ProxiedDomainsScreen(
+                    initialRelayFilter = pendingRelayFilter,
+                    onInitialRelayFilterConsumed = { pendingRelayFilter = null },
+                )
+            }
         }
         composable(Routes.CLIENTS) {
             TabShell(navController, Routes.CLIENTS) {
@@ -359,6 +367,10 @@ private fun DigitDnsGraph(
                     onLoggedOut = goToLogin,
                     onAddServer = { navController.navigate(Routes.LOGIN_ADD) { launchSingleTop = true } },
                     onOpenSubscriber = goToSubscriber,
+                    onOpenRelayDomains = { key ->
+                        pendingRelayFilter = key
+                        navController.navigate(Routes.PROXIED) { launchSingleTop = true }
+                    },
                 )
             }
         }

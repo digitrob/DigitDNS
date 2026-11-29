@@ -44,6 +44,7 @@ enum class DomainSort(@StringRes val labelRes: Int) {
     AZ(R.string.domains_sort_az),
     ZA(R.string.domains_sort_za),
     STATUS(R.string.domains_sort_status),
+    RELAY(R.string.domains_sort_relay),
 }
 
 /** The status a domain row is in: an active proxy rule, a paused proxy rule, blocked, or direct. */
@@ -287,6 +288,12 @@ data class RulesUiState(
     val filter: DomainFilter? = null,
     /** The service the list is narrowed to: null = every service, [NO_SERVICE] = unlabelled. */
     val serviceFilter: String? = null,
+    /**
+     * The relay the list is narrowed to. null = every relay; [RELAY_LOCAL] = This
+     * Server; [RELAY_NONE] = blocked/direct rows; otherwise an agent id or an
+     * "egress:<id>" value, matched against the effective relay.
+     */
+    val relayFilter: String? = null,
     /** Domains ticked for a bulk action. Empty means no selection. */
     val selectedDomains: Set<String> = emptySet(),
     val isLoading: Boolean = false,
@@ -392,8 +399,8 @@ data class RulesUiState(
         return out
     }
 
-    /** The domains after the active chip, search and sort, ready to render. */
-    val rows: List<DomainRow>
+    /** Rows after the status chip, service scope and search, before the relay filter. */
+    private val rowsBeforeRelay: List<DomainRow>
         get() {
             val status = filter?.let {
                 when (it) {
@@ -411,8 +418,50 @@ data class RulesUiState(
                 NO_SERVICE -> filtered.filter { it.serviceId.isEmpty() }
                 else -> filtered.filter { it.serviceId == serviceFilter }
             }
-            val searched = byService.filter {
+            return byService.filter {
                 search.isBlank() || it.domain.contains(search.trim(), ignoreCase = true)
+            }
+        }
+
+    /** The relay key a row belongs to: local, an agent/egress id, or none. */
+    private fun relayKey(row: DomainRow): String = when {
+        row.status == DomainStatus.BLOCKED || row.status == DomainStatus.DIRECT -> RELAY_NONE
+        row.relayAgent == null -> RELAY_LOCAL
+        else -> row.relayAgent.id
+    }
+
+    /**
+     * How many rows each relay filter would show, over the current status,
+     * service and search scope. The relay filter itself is deliberately not
+     * applied, so every option shows what selecting it would reveal.
+     */
+    val relayCounts: Map<String, Int>
+        get() {
+            val counts = HashMap<String, Int>()
+            for (row in rowsBeforeRelay) {
+                val key = relayKey(row)
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+            return counts
+        }
+
+    /** The domains after the active chip, service, relay, search and sort. */
+    val rows: List<DomainRow>
+        get() {
+            val searched = rowsBeforeRelay
+            val byRelay = when (relayFilter) {
+                null -> searched
+                RELAY_NONE -> searched.filter {
+                    it.status == DomainStatus.BLOCKED || it.status == DomainStatus.DIRECT
+                }
+                RELAY_LOCAL -> searched.filter {
+                    (it.status == DomainStatus.PROXY || it.status == DomainStatus.PAUSED) &&
+                        it.relayAgent == null
+                }
+                else -> searched.filter {
+                    (it.status == DomainStatus.PROXY || it.status == DomainStatus.PAUSED) &&
+                        it.relayAgent?.id == relayFilter
+                }
             }
             // "Added" is a property of the rule, not of the list it happens to
             // sit in. Reversing the concatenated proxied/paused/blocked/direct
@@ -425,24 +474,42 @@ data class RulesUiState(
                 val raw = added[domain] ?: added[base]
                 return raw?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0L
             }
-            val anyStamp = searched.any { stamp(it.domain) > 0 }
+            val anyStamp = byRelay.any { stamp(it.domain) > 0 }
             return when (sort) {
                 DomainSort.ADDED_DESC ->
-                    if (anyStamp) searched.sortedByDescending { stamp(it.domain) } else searched.reversed()
+                    if (anyStamp) byRelay.sortedByDescending { stamp(it.domain) } else byRelay.reversed()
                 DomainSort.ADDED_ASC ->
-                    if (anyStamp) searched.sortedBy { stamp(it.domain) } else searched
+                    if (anyStamp) byRelay.sortedBy { stamp(it.domain) } else byRelay
                 // A wildcard row keeps its base's alphabetical slot, so a scope
                 // change does not move it under A-Z.
-                DomainSort.AZ -> searched.sortedWith(
+                DomainSort.AZ -> byRelay.sortedWith(
                     compareBy({ it.domain.removePrefix("*.").lowercase(Locale.US) }, { it.domain }),
                 )
-                DomainSort.ZA -> searched.sortedWith(
+                DomainSort.ZA -> byRelay.sortedWith(
                     compareByDescending<DomainRow> { it.domain.removePrefix("*.").lowercase(Locale.US) }
                         .thenByDescending { it.domain },
                 )
-                DomainSort.STATUS -> searched.sortedBy { it.status.ordinal }
+                DomainSort.STATUS -> byRelay.sortedBy { it.status.ordinal }
+                DomainSort.RELAY -> byRelay.sortedWith(
+                    compareBy(
+                        { relaySortRank(it) },
+                        { relaySortName(it) },
+                        { it.domain.removePrefix("*.").lowercase(Locale.US) },
+                        { it.domain },
+                    ),
+                )
             }
         }
+
+    /** Sort rank: This Server first, named relays in the middle, no-relay last. */
+    private fun relaySortRank(row: DomainRow): Int = when {
+        row.status == DomainStatus.BLOCKED || row.status == DomainStatus.DIRECT -> 2
+        row.relayAgent == null -> 0
+        else -> 1
+    }
+
+    private fun relaySortName(row: DomainRow): String =
+        row.relayAgent?.name?.ifBlank { row.relayAgent.id }?.lowercase(Locale.US).orEmpty()
 
     val countLabel: String
         get() = "${rows.size} domains"
@@ -510,7 +577,12 @@ class RulesViewModel @Inject constructor(
                     kind = egress.kind,
                 )
             }
-            _state.update { it.copy(lists = it.lists.copy(egresses = metadata)) }
+            _state.update {
+                val relay = it.relayFilter?.takeIf { key ->
+                    !key.startsWith("egress:") || metadata.containsKey(key)
+                }
+                it.copy(lists = it.lists.copy(egresses = metadata), relayFilter = relay)
+            }
         }
     }
 
@@ -615,16 +687,30 @@ class RulesViewModel @Inject constructor(
             try {
                 val lists = repository.load()
                 _state.update {
+                    // An agent deleted in another session must not leave the list
+                    // filtered to a relay that no longer exists. Egress filters are
+                    // validated by loadEgresses, which owns that metadata.
+                    val relay = it.relayFilter?.takeIf { key ->
+                        key == RELAY_LOCAL || key == RELAY_NONE ||
+                            key.startsWith("egress:") || lists.relayAgents.containsKey(key)
+                    }
                     it.copy(
-                        lists = lists,
+                        // The rules body does not carry egress metadata; loadEgresses
+                        // owns that map. Replacing lists wholesale would wipe it, and
+                        // the relay filter then showed agents only.
+                        lists = lists.copy(egresses = it.lists.egresses),
                         isLoading = false,
                         isRefreshing = false,
+                        relayFilter = relay,
                         selectedDomains = it.selectedDomains.intersect(lists.managedPatterns),
                     )
                 }
                 // The override dialog's upstream picker is only as fresh as this
                 // snapshot; a resolver added on the dashboard enables new choices.
                 loadResolution()
+                // Keep the egress labels in step with the Agents screen: an egress
+                // added or renamed there must appear in the relay filter here.
+                loadEgresses()
             } catch (e: ApiException) {
                 _state.update { it.copy(isLoading = false, isRefreshing = false, error = e.userMessage) }
             } catch (e: IOException) {
@@ -646,6 +732,11 @@ class RulesViewModel @Inject constructor(
     /** Narrow the list to one service. Null shows every service, [NO_SERVICE] the unlabelled. */
     fun setServiceFilter(value: String?) = _state.update {
         it.copy(serviceFilter = value).withVisibleSelection()
+    }
+
+    /** Narrow the list to one relay. Null shows every relay. */
+    fun setRelayFilter(value: String?) = _state.update {
+        it.copy(relayFilter = value?.takeIf { key -> key.isNotBlank() }).withVisibleSelection()
     }
 
     /**
@@ -1207,6 +1298,10 @@ private const val WILDCARD_MIN_LABELS = 2
 
 /** A parent wildcard needs a real parent above host.tld. */
 private const val PARENT_WILDCARD_MIN_LABELS = 3
+
+/** The relay filter's virtual entries: the local relay and rows with no relay. */
+const val RELAY_LOCAL = "__local__"
+const val RELAY_NONE = "__none__"
 
 /** The service filter's virtual "unlabelled" entry; never a stored service id. */
 const val NO_SERVICE = "__none__"

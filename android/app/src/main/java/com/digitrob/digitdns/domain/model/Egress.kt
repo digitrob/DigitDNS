@@ -38,10 +38,12 @@ data class EgressInfo(
             else -> "unknown"
         }
     val detail: String
-        get() = if (isWireGuard) {
-            if (configSet) "Configuration saved" else "No configuration"
-        } else {
-            address.ifBlank { "no address" }
+        get() = when {
+            // The hub fills address with the WireGuard peer's host:port, so both
+            // kinds show an endpoint once one is known.
+            address.isNotBlank() -> address
+            isWireGuard -> if (configSet) "Configuration saved" else "No configuration"
+            else -> "no address"
         }
     val latencyLabel: String
         get() = if (latencyMs > 0) String.format(Locale.US, "%.0f ms", latencyMs) else "—"

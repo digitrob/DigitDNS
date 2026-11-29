@@ -72,6 +72,12 @@
     <!-- Relay choosers. -->
     <string name="relay_inherit_service">Inherit service</string>
     <string name="relay_this_server">This Server</string>
+    <string name="domains_relay_filter">Relay</string>
+    <string name="domains_relay_all">All relays</string>
+    <string name="domains_relay_none">No Relay</string>
+    <string name="domains_empty_relay">No domains via %1$s.</string>
+    <string name="domains_empty_relay_none">No domains without a relay.</string>
+    <string name="agent_domains">Domains</string>
     <string name="relay_picker_title">Relay for %1$s</string>
     <string name="relay_picker_body">A domain override wins over the service default. Inherit follows the service; This Server forces the local exit.</string>
     <string name="relay_bulk_title">Relay %1$d domains through</string>
@@ -296,6 +302,7 @@
     <string name="domains_sort_az">Name A–Z</string>
     <string name="domains_sort_za">Name Z–A</string>
     <string name="domains_sort_status">Status (on first)</string>
+    <string name="domains_sort_relay">Relay (grouped)</string>
     <string name="domains_status_pill">Override Resolving</string>
     <string name="card_drag_reorder">Drag to reorder %1$s</string>
     <string name="theme_system">Follow system</string>
@@ -849,9 +856,10 @@
     <string name="egress_username">Username (optional)</string>
     <string name="egress_password">Password (write-only)</string>
     <string name="egress_password_saved">Saved — leave blank to keep</string>
-    <string name="egress_config">WireGuard configuration</string>
+    <string name="egress_config">WireGuard / AmneziaWG configuration or vpn:// link</string>
     <string name="egress_config_saved">Saved configuration — paste a new one to replace it</string>
     <string name="egress_config_hint">[Interface]\nPrivateKey = ...\nAddress = 10.9.0.2/32\n\n[Peer]\nPublicKey = ...\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0</string>
+    <string name="egress_config_link_hint">Paste a vpn:// client link from Amnezia, or an INI. The link is converted to a configuration on save.</string>
     <string name="egress_resolve">DNS resolution</string>
     <string name="egress_resolve_remote">Remote — the proxy resolves the hostname (recommended)</string>
     <string name="egress_resolve_local">Local — send the hub-vetted address</string>

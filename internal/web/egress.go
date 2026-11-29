@@ -306,9 +306,14 @@ func (ws *WebServer) egressFromRequest(current database.Egress, req egressReques
 		if item.Name == "" {
 			return item, errors.New("a name is required")
 		}
-		if strings.TrimSpace(item.Config) == "" {
-			return item, errors.New("a WireGuard configuration is required")
+		// Accepts a wg-quick/AmneziaWG INI or a vpn:// link. The link is
+		// decoded and replaced by the INI here, so the raw link (which can carry
+		// an API key) is never stored.
+		normalized, err := service.NormalizeWireGuardEgress(item.Config)
+		if err != nil {
+			return item, err
 		}
+		item.Config = normalized
 	default:
 		return item, errors.New("kind must be socks5 or wireguard")
 	}

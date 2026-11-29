@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -104,7 +105,10 @@ import java.util.Locale
  */
 @Composable
 @Suppress("LongMethod", "CyclomaticComplexMethod")
-fun RelayAgentsScreen(viewModel: RelayAgentsViewModel = hiltViewModel()) {
+fun RelayAgentsScreen(
+    onOpenRelayDomains: (String) -> Unit = {},
+    viewModel: RelayAgentsViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
@@ -270,6 +274,7 @@ fun RelayAgentsScreen(viewModel: RelayAgentsViewModel = hiltViewModel()) {
                             onCopyKey = { viewModel.copyKey(agent.id) },
                             onRotateKey = { viewModel.rotateKey(agent.id) },
                             onTest = { viewModel.test(agent.id) },
+                            onDomains = { onOpenRelayDomains(agent.id) },
                         )
                     }
                 }
@@ -297,6 +302,7 @@ fun RelayAgentsScreen(viewModel: RelayAgentsViewModel = hiltViewModel()) {
                             onDelete = { deletingEgress = egress },
                             onTest = { viewModel.testEgress(egress.id) },
                             onRefresh = viewModel::refresh,
+                            onDomains = { onOpenRelayDomains("egress:" + egress.id) },
                         )
                     }
                 }
@@ -324,6 +330,7 @@ fun RelayAgentsScreen(viewModel: RelayAgentsViewModel = hiltViewModel()) {
                             onDelete = { deletingEgress = egress },
                             onTest = { viewModel.testEgress(egress.id) },
                             onRefresh = viewModel::refresh,
+                            onDomains = { onOpenRelayDomains("egress:" + egress.id) },
                         )
                     }
                 }
@@ -734,6 +741,7 @@ private fun EgressCard(
     onDelete: () -> Unit,
     onTest: () -> Unit,
     onRefresh: () -> Unit,
+    onDomains: () -> Unit,
 ) {
     val statusColor = when {
         !egress.enabled -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -783,6 +791,11 @@ private fun EgressCard(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    AgentActionButton(
+                        icon = Icons.Filled.Public,
+                        label = stringResource(R.string.agent_domains),
+                        onClick = onDomains,
+                    )
                     AgentActionButton(
                         icon = Icons.Filled.Autorenew,
                         label = stringResource(R.string.egress_refresh),
@@ -964,6 +977,11 @@ private fun EgressFormDialog(
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.egress_upload_conf), maxLines = 1)
                     }
+                    Text(
+                        text = stringResource(R.string.egress_config_link_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
                     OutlinedTextField(
                         value = address,
@@ -1126,6 +1144,7 @@ private fun AgentCard(
     onCopyKey: () -> Unit,
     onRotateKey: () -> Unit,
     onTest: () -> Unit,
+    onDomains: () -> Unit,
 ) {
     val online = agent.isOnline()
     val status = when {
@@ -1181,6 +1200,11 @@ private fun AgentCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
+                    AgentActionButton(
+                        icon = Icons.Filled.Public,
+                        label = stringResource(R.string.agent_domains),
+                        onClick = onDomains,
+                    )
                     AgentActionButton(
                         icon = Icons.Filled.Edit,
                         label = stringResource(R.string.agents_edit),

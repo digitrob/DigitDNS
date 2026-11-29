@@ -3342,6 +3342,10 @@ let proxiedSort = 'added-desc';
 // null means all statuses; the chips toggle one of these on and off. The default
 // view shows everything, with active rules first and paused rows sorted last.
 let proxiedStatusFilter = null;
+// '' = every relay, '__local__' = This Server, '__none__' = blocked/direct rows,
+// otherwise an agent id or an "egress:<id>" value. The key is the *effective*
+// relay: a per-domain override wins over a service default.
+let proxiedRelayFilter = '';
 let proxiedVisible = PROXIED_BATCH;
 let proxiedHasMore = false;
 // Created once and left watching the sentinel. It is not rebuilt on render,
@@ -3380,6 +3384,15 @@ const DOMAIN_STATUS_META = {
 
 // The four routing lists, in the order a status takes precedence.
 const DOMAIN_RULE_LISTS = ['custom_proxied', 'custom_proxied_disabled', 'custom_blocked', 'custom_direct'];
+
+// rowRelaySortInfo groups the relay sort by exit, with This Server first and
+// blocked/direct (which have no relay) last.
+function rowRelaySortInfo(row) {
+  if (row.status === 'blocked' || row.status === 'direct') return { rank: 2, name: '' };
+  const relay = effectiveRelay(row.domain);
+  if (relay.local) return { rank: 0, name: '' };
+  return { rank: 1, name: String(relay.egress?.name || relay.agent?.name || relay.id || '').toLowerCase() };
+}
 
 function proxiedOrderedRows() {
   const rules = currentConfig?.rules || {};
@@ -3437,6 +3450,12 @@ function proxiedOrderedRows() {
     case 'za': return rows.slice().sort((a, b) => byBase(b, a));
     case 'status':
       return rows.slice().sort((a, b) => DOMAIN_STATUS_RANK[a.status] - DOMAIN_STATUS_RANK[b.status]);
+    case 'relay':
+      return rows.slice().sort((a, b) => {
+        const ra = rowRelaySortInfo(a);
+        const rb = rowRelaySortInfo(b);
+        return ra.rank - rb.rank || ra.name.localeCompare(rb.name) || byBase(a, b);
+      });
     case 'added-desc':
     default:
       return anyStamp
@@ -3566,24 +3585,35 @@ function updateProxiedAddHint() {
   el.hidden = false;
 }
 
-// proxiedFilteredRows is proxiedOrderedRows in the operator's order, narrowed to
-// the rows matching proxiedFilterNeedle. Everything that draws or selects rows
-// reads this, so the count, the empty state, the select-all box and the bulk
-// selection all agree on what "the list" means while a filter is active.
+// domainRelayKey maps one row to the relay that actually carries it. A blocked
+// or direct name has no relay at all, which is its own filter entry rather than
+// being folded into This Server.
+function domainRelayKey(row) {
+  if (row.status === 'blocked' || row.status === 'direct') return '__none__';
+  const relay = effectiveRelay(row.domain);
+  if (relay.local) return '__local__';
+  return relay.id || '__local__';
+}
+
+// proxiedFilteredRows applies the status chip, a search and the relay filter.
+// proxiedScopedRows then narrows that set to the active service unless a search
+// is active (search spans every service). Keeping the two steps separate is what
+// the selection tests extract, and it keeps the bulk tick honest.
 function proxiedFilteredRows() {
   let ordered = proxiedOrderedRows();
   if (proxiedStatusFilter) {
     ordered = ordered.filter((r) => r.status === proxiedStatusFilter);
   }
   const needle = proxiedFilterNeedle();
-  if (!needle) return ordered;
-  return ordered.filter((r) => r.domain.toLowerCase().includes(needle));
+  if (needle) {
+    ordered = ordered.filter((r) => r.domain.toLowerCase().includes(needle));
+  }
+  if (proxiedRelayFilter) {
+    ordered = ordered.filter((r) => domainRelayKey(r) === proxiedRelayFilter);
+  }
+  return ordered;
 }
 
-// proxiedScopedRows is exactly the set renderProxiedList draws: the ordered,
-// search/status-filtered list, narrowed to the active service unless a search is
-// active (search spans every service). The table, the count and the two select
-// checkboxes all read this, so they cannot disagree about what "this view" is.
 function proxiedScopedRows() {
   const needle = proxiedFilterNeedle();
   const ordered = proxiedFilteredRows();
@@ -3594,10 +3624,45 @@ function proxiedScopedRows() {
   });
 }
 
+// The same status/search/service scope as above, but without the relay filter:
+// every relay option's count answers "how many rows would this reveal?".
+function proxiedRowsForRelayCounts() {
+  let ordered = proxiedOrderedRows();
+  if (proxiedStatusFilter) {
+    ordered = ordered.filter((r) => r.status === proxiedStatusFilter);
+  }
+  const needle = proxiedFilterNeedle();
+  if (needle) {
+    ordered = ordered.filter((r) => r.domain.toLowerCase().includes(needle));
+  } else if (activeService) {
+    ordered = ordered.filter(({ domain }) => {
+      const sid = serviceOfDomain(domain);
+      return activeService === '__none__' ? !sid : sid === activeService;
+    });
+  }
+  return ordered;
+}
+
+function proxiedRelayCounts() {
+  const counts = new Map();
+  for (const row of proxiedRowsForRelayCounts()) {
+    const key = domainRelayKey(row);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+function proxiedRelayLabel(key) {
+  if (!key) return '';
+  if (key === '__local__') return 'This Server';
+  if (key === '__none__') return 'No Relay';
+  return egressValueLabel(key);
+}
+
 // The plain "all domains" view folds the Custom Blocklist into one entry. A status
-// chip or a search flattens it, so there is no group to tick then.
+// chip, a search or a relay filter flattens it, so there is no group to tick then.
 function proxiedSinkholeGrouped() {
-  return !proxiedFilterNeedle() && !proxiedStatusFilter;
+  return !proxiedFilterNeedle() && !proxiedStatusFilter && !proxiedRelayFilter;
 }
 
 // Rows the header checkbox owns: everything in view except the folded sinkhole,
@@ -5231,9 +5296,74 @@ function domainCopyButton(domain) {
   return `<button type="button" class="domain-copy-btn" data-copy-value="${escapeHTML(domain)}" aria-label="Copy ${escapeHTML(domain)}" title="Copy domain">${DOMAIN_COPY_ICON}</button>`;
 }
 
+// renderRelayFilterOptions rebuilds the relay select from the live agent and
+// egress caches, with counts over the current status/service/search scope.
+function renderRelayFilterOptions() {
+  const menu = document.getElementById('proxied-relay-filter-menu');
+  if (!menu) return;
+  const counts = proxiedRelayCounts();
+  const total = Array.from(counts.values()).reduce((a, b) => a + b, 0);
+  const group = (label) => `<div class="proxied-bulk-group">${escapeHTML(label)}</div>`;
+  const option = (value, label, count, icon, offline = false) => `
+    <button type="button" class="proxied-bulk-option relay-filter-option"
+      role="option" data-relay-filter="${escapeHTML(value)}" aria-selected="${proxiedRelayFilter === value}">
+      ${icon}
+      <span class="truncate">${escapeHTML(label)}</span>
+      <span class="relay-filter-count">${count}</span>
+      ${offline ? '<span class="relay-filter-offline">offline</span>' : ''}
+      ${proxiedRelayFilter === value ? '<i data-feather="check" class="relay-filter-check"></i>' : ''}
+    </button>`;
+  const serverFlag = countryFlagHTML(currentConfig?.server?.country, 'agent-flag relay-flag');
+  let html = option('', 'All relays', total, '<i data-feather="globe" class="w-3.5 h-3.5"></i>');
+  html += option('__local__', 'This Server', counts.get('__local__') || 0,
+    serverFlag || '<i data-feather="server" class="w-3.5 h-3.5"></i>');
+  const agents = (agentsCache || []).slice()
+    .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+  if (agents.length) {
+    html += group('Relay agents');
+    for (const a of agents) {
+      html += option(a.id, a.name || a.id, counts.get(a.id) || 0,
+        agentFlagHTML(a, 'agent-flag relay-flag') || '<i data-feather="globe" class="w-3.5 h-3.5"></i>',
+        !agentIsOnline(a));
+    }
+  }
+  const egresses = (egressesCache || []).slice()
+    .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
+  if (egresses.length) {
+    html += group('Egresses');
+    for (const e of egresses) {
+      const value = egressValue(e);
+      html += option(value, `${e.name || e.id} · ${egressKindLabel(e.kind)}`, counts.get(value) || 0,
+        egressFlagHTML(e, 'agent-flag relay-flag') || '<i data-feather="shuffle" class="w-3.5 h-3.5"></i>',
+        !egressIsOnline(e));
+    }
+  }
+  if ((counts.get('__none__') || 0) > 0) {
+    html += option('__none__', 'No Relay', counts.get('__none__') || 0,
+      '<i data-feather="slash" class="w-3.5 h-3.5"></i>');
+  }
+  menu.innerHTML = html;
+  // A relay deleted since it was chosen must not leave the table empty forever.
+  if (proxiedRelayFilter) {
+    const known = proxiedRelayFilter === '__local__' || proxiedRelayFilter === '__none__' ||
+      (agentsCache || []).some((a) => a.id === proxiedRelayFilter) ||
+      (egressesCache || []).some((e) => egressValue(e) === proxiedRelayFilter);
+    if (!known) proxiedRelayFilter = '';
+  }
+  const label = document.getElementById('proxied-relay-filter-label');
+  if (label) label.textContent = proxiedRelayFilter ? proxiedRelayLabel(proxiedRelayFilter) : 'All relays';
+  if (typeof safeFeatherReplace === 'function') safeFeatherReplace(menu);
+}
+
+function closeRelayFilterMenu() {
+  document.getElementById('proxied-relay-filter-menu')?.classList.add('hidden');
+  document.getElementById('proxied-relay-filter')?.setAttribute('aria-expanded', 'false');
+}
+
 function renderProxiedList() {
   const container = document.getElementById('custom-proxied-rows');
   if (!container) return;
+  renderRelayFilterOptions();
   closeServicePicker();
   closeRelayPicker();
   proxiedPruneSelection();
@@ -5248,6 +5378,10 @@ function renderProxiedList() {
   const serviceScope = (!needle && activeService === '__none__')
     ? 'No service'
     : (!needle && activeService ? serviceName(activeService) : '');
+  const relayScope = proxiedRelayFilter ? proxiedRelayLabel(proxiedRelayFilter) : '';
+  const relaySuffix = proxiedRelayFilter
+    ? (proxiedRelayFilter === '__none__' ? ' · No Relay' : ` via ${relayScope}`)
+    : '';
   const countEl = document.getElementById('proxied-count');
   const moreBtn = document.getElementById('proxied-load-more');
   const statusLabel = proxiedStatusFilter
@@ -5260,19 +5394,25 @@ function renderProxiedList() {
     // the selected status chip. They mean different things to the operator.
     const empty = needle
       ? `No domains match “${escapeHTML(needle)}”`
-      : serviceScope
-        ? `No ${statusLabel ? statusLabel + ' ' : ''}domains in ${escapeHTML(serviceScope)} yet.`
-        : proxiedStatusFilter
-          ? `No ${statusLabel} domains yet.`
-          : 'No domains yet.';
+      : relayScope
+        ? (proxiedRelayFilter === '__none__'
+            ? 'No domains without a relay.'
+            : `No domains via ${escapeHTML(relayScope)}.`)
+        : serviceScope
+          ? `No ${statusLabel ? statusLabel + ' ' : ''}domains in ${escapeHTML(serviceScope)} yet.`
+          : proxiedStatusFilter
+            ? `No ${statusLabel} domains yet.`
+            : 'No domains yet.';
     container.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-500 text-xs">${empty}</td></tr>`;
     proxiedHasMore = false;
     if (countEl) {
       countEl.textContent = needle
         ? '0 matches'
-        : serviceScope
-          ? `0 domains in ${serviceScope}`
-          : (proxiedStatusFilter ? `0 ${statusLabel} domains` : '');
+        : relayScope
+          ? `0 domains${proxiedRelayFilter === '__none__' ? ' · No Relay' : ` via ${relayScope}`}`
+          : serviceScope
+            ? `0 domains in ${serviceScope}`
+            : (proxiedStatusFilter ? `0 ${statusLabel} domains` : '');
     }
     if (moreBtn) moreBtn.classList.add('hidden');
     updateProxiedBulkBar();
@@ -5307,6 +5447,7 @@ function renderProxiedList() {
       countEl.textContent = `${total} domain${total === 1 ? '' : 's'}` +
         (serviceScope ? ` in ${serviceScope}` : '');
     }
+    if (relaySuffix) countEl.textContent += relaySuffix;
   }
   if (moreBtn) moreBtn.classList.toggle('hidden', !proxiedHasMore);
 
@@ -5397,7 +5538,12 @@ function renderProxiedList() {
       svcCell.appendChild(trigger);
     }
     const relayCell = row.children[3];
-    if (relayCell) {
+    if (relayCell && (status === 'blocked' || status === 'direct')) {
+      // Blocked and direct names have no relay. Android already omits the chip
+      // here; the relay filter files these rows under "Blocked / direct".
+      relayCell.innerHTML = '<span class="text-slate-600" title="Blocked and direct rows have no relay">No Relay</span>';
+    }
+    if (relayCell && status !== 'blocked' && status !== 'direct') {
       const relay = effectiveRelay(domain);
       const trigger = document.createElement('button');
       trigger.type = 'button';
@@ -5436,6 +5582,9 @@ function renderProxiedList() {
           '<i data-feather="chevron-down" class="w-3 h-3"></i>';
         trigger.querySelector('.proxied-relay-name').textContent = name;
         if (!isOnline) trigger.classList.add('is-offline');
+      }
+      if (relay.source === 'service' && relay.service) {
+        trigger.title = `${trigger.title} — via ${serviceName(relay.service)}`;
       }
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -12273,6 +12422,24 @@ function egressValueLabel(value) {
   return value;
 }
 
+// openRelayDomains is the "Domains" action on an agent or egress card: switch to
+// the Domains tab with that relay selected and every other scope cleared, so the
+// list answers "what exits through here?" in one click.
+function openRelayDomains(key) {
+  proxiedRelayFilter = String(key || '');
+  proxiedStatusFilter = null;
+  activeService = '';
+  const search = document.getElementById('proxied-search');
+  if (search) search.value = '';
+  const add = document.getElementById('new-proxied-input');
+  if (add) add.value = '';
+  proxiedVisible = PROXIED_BATCH;
+  proxiedSelected.clear();
+  updateDomainFilterChips();
+  switchTab('proxied');
+  renderProxiedList();
+}
+
 // Populate a client egress <select> from the live agent and egress caches.
 // Rebuilt on every open so a newly added exit appears without a reload, and a
 // saved value that no longer exists stays visible as an unavailable option
@@ -12554,6 +12721,9 @@ function renderAgents() {
               <div class="agent-meta mt-0.5 truncate">${escapeHTML(a.country || '—')}${a.country ? ' · ' + escapeHTML(countryName(a.country)) : ''} · ${escapeHTML(a.id)}</div>
             </div>
             <div class="flex items-center gap-1 shrink-0">
+              <button type="button" class="agent-icon-btn" data-agent-domains="${escapeHTML(a.id)}" title="Show domains for this relay" aria-label="Show domains for ${escapeHTML(a.name || a.id)}">
+                <i data-feather="list" class="w-3.5 h-3.5"></i>
+              </button>
               <button type="button" class="agent-icon-btn" data-agent-refresh="${escapeHTML(a.id)}" title="Refresh agent" aria-label="Refresh agent ${escapeHTML(a.name || a.id)}">
                 <i data-feather="refresh-cw" class="w-3.5 h-3.5"></i>
               </button>
@@ -13034,6 +13204,8 @@ function initAgentPage() {
     btn.addEventListener('click', () => setAgentPlatform(btn.dataset.agentPlatform));
   });
   document.getElementById('agents-list')?.addEventListener('click', (e) => {
+    const domains = e.target.closest('[data-agent-domains]');
+    if (domains) { openRelayDomains(domains.dataset.agentDomains); return; }
     const refresh = e.target.closest('[data-agent-refresh]');
     if (refresh) { refreshAgentCard(refresh.dataset.agentRefresh, refresh); return; }
     const edit = e.target.closest('[data-agent-edit]');
@@ -13128,9 +13300,11 @@ function renderEgressSubcard(e) {
   const traffic = humanBytes(Number(e.bytes_in || 0) + Number(e.bytes_out || 0));
   const age = egressRelativeAge(e.last_seen);
   const latencyBadge = egressLatencyBadge(e);
-  const detail = e.kind === 'socks5'
-    ? (e.address || 'no address')
-    : (e.config_set ? 'Configuration saved' : 'No configuration');
+  // The hub derives a WireGuard peer's host:port into address, so the card
+  // shows an endpoint for both kinds instead of a generic "saved" label.
+  const detail = e.address || (e.kind === 'socks5'
+    ? 'no address'
+    : (e.config_set ? 'Configuration saved' : 'No configuration'));
   const failMode = e.fail_closed ? 'Fail closed' : 'Fallback';
   const failModeClass = e.fail_closed ? 'text-amber-300' : 'text-slate-300';
   const failClosed = e.fail_closed
@@ -13155,6 +13329,9 @@ function renderEgressSubcard(e) {
             <div class="agent-meta mt-0.5 truncate" title="${escapeHTML(detail)}">${escapeHTML(detail)}${e.country ? ' · ' + escapeHTML(e.country) : ''}</div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="agent-icon-btn" data-egress-domains="${escapeHTML(e.id)}" title="Show domains for this egress" aria-label="Show domains for ${escapeHTML(e.name || e.id)}">
+              <i data-feather="list" class="w-3.5 h-3.5"></i>
+            </button>
             <button type="button" class="agent-icon-btn" data-egress-refresh="${escapeHTML(e.id)}" title="Refresh egress" aria-label="Refresh egress ${escapeHTML(e.name || e.id)}">
               <i data-feather="refresh-cw" class="w-3.5 h-3.5"></i>
             </button>
@@ -13410,6 +13587,8 @@ async function deleteEgress(id) {
 }
 
 function handleEgressListClick(e) {
+  const domains = e.target.closest('[data-egress-domains]');
+  if (domains) { openRelayDomains('egress:' + domains.dataset.egressDomains); return; }
   const refresh = e.target.closest('[data-egress-refresh]');
   if (refresh) { testEgress(refresh.dataset.egressRefresh, refresh); return; }
   const test = e.target.closest('[data-egress-test]');
@@ -16398,7 +16577,29 @@ function initEventListeners() {
     proxiedSort = e.target.value || 'added-desc';
     proxiedResetSlice();
   });
+  document.getElementById('proxied-relay-filter')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = document.getElementById('proxied-relay-filter-menu');
+    const wasOpen = menu && !menu.classList.contains('hidden');
+    closeRelayFilterMenu();
+    if (!wasOpen && menu) {
+      menu.classList.remove('hidden');
+      e.currentTarget.setAttribute('aria-expanded', 'true');
+    }
+  });
+  document.getElementById('proxied-relay-filter-menu')?.addEventListener('click', (e) => {
+    const option = e.target.closest('[data-relay-filter]');
+    if (!option) return;
+    proxiedRelayFilter = option.dataset.relayFilter || '';
+    closeRelayFilterMenu();
+    proxiedResetSlice();
+  });
   document.getElementById('proxied-load-more')?.addEventListener('click', proxiedShowMore);
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#proxied-relay-filter') && !e.target.closest('#proxied-relay-filter-menu')) {
+      closeRelayFilterMenu();
+    }
+  });
   setupProxiedObserver();
 
   // Both boxes above the table feed the same filter: the search box is the obvious

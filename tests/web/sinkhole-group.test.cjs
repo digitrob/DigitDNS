@@ -75,6 +75,7 @@ const selectionCode = source.slice(
 function selection(rows, opts = {}) {
   const context = vm.createContext({
     proxiedStatusFilter: opts.status || null,
+    proxiedRelayFilter: opts.relay || '',
     activeService: opts.service || '',
     proxiedFilterNeedle: () => opts.needle || '',
     proxiedFilteredRows: () => (opts.status ? rows.filter((row) => row.status === opts.status) : rows),

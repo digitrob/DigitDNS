@@ -1,5 +1,6 @@
 package com.digitrob.digitdns.ui.rules
 
+import com.digitrob.digitdns.domain.model.RelayAgent
 import com.digitrob.digitdns.domain.model.RuleLists
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -435,3 +436,97 @@ class RulesUiStateTest {
         assertEquals(rows, projection.flat)
     }
 }
+
+    // --- relay filter -------------------------------------------------------
+
+    private val relayLists = RuleLists(
+        proxied = listOf("local.com", "agent.com", "service.com", "egress.com"),
+        proxiedDisabled = listOf("paused-local.com"),
+        blocked = listOf("blocked.com"),
+        direct = listOf("direct.com"),
+        domainAgents = mapOf(
+            "agent.com" to "agent-1",
+            "egress.com" to "egress:e1",
+            "service.com" to "__local__",
+        ),
+        domainServices = mapOf("service.com" to "svc"),
+        serviceAgents = mapOf("svc" to "agent-1"),
+        relayAgents = mapOf("agent-1" to RelayAgent(id = "agent-1", name = "Agent One", country = "DE")),
+        egresses = mapOf(
+            "egress:e1" to RelayAgent(id = "egress:e1", name = "Egress One", country = "GB", kind = "socks5"),
+        ),
+    )
+
+    @Test
+    fun `relay filter on an agent includes an explicit assignment and excludes local rows`() {
+        val state = RulesUiState(lists = relayLists, relayFilter = "agent-1", sort = DomainSort.AZ)
+        assertEquals(listOf("agent.com"), state.rows.map { it.domain })
+    }
+
+    @Test
+    fun `a service default is attributed to the service relay unless the domain overrides it`() {
+        // service.com explicitly inherits to local; inherited.com has no override
+        // and picks up svc's agent.
+        val lists = relayLists.copy(
+            proxied = relayLists.proxied + "inherited.com",
+            domainServices = relayLists.domainServices + ("inherited.com" to "svc"),
+            domainAgents = relayLists.domainAgents - "service.com",
+        )
+        val byAgent = RulesUiState(lists = lists, relayFilter = "agent-1", sort = DomainSort.AZ)
+        assertEquals(listOf("agent.com", "inherited.com"), byAgent.rows.map { it.domain })
+
+        val byLocal = RulesUiState(lists = lists, relayFilter = RELAY_LOCAL, sort = DomainSort.AZ)
+        assertEquals(listOf("local.com", "service.com"), byLocal.rows.map { it.domain })
+    }
+
+    @Test
+    fun `relay filter on an egress matches the stored egress prefix`() {
+        val state = RulesUiState(lists = relayLists, relayFilter = "egress:e1")
+        assertEquals(listOf("egress.com"), state.rows.map { it.domain })
+    }
+
+    @Test
+    fun `local and no-relay filters split proxied rows from blocked and direct`() {
+        val local = RulesUiState(lists = relayLists, relayFilter = RELAY_LOCAL, sort = DomainSort.AZ)
+        assertEquals(listOf("local.com", "paused-local.com", "service.com"), local.rows.map { it.domain })
+
+        val none = RulesUiState(lists = relayLists, relayFilter = RELAY_NONE, sort = DomainSort.AZ)
+        assertEquals(listOf("blocked.com", "direct.com"), none.rows.map { it.domain })
+    }
+
+    @Test
+    fun `relay counts are taken before the relay filter and cover every group`() {
+        val state = RulesUiState(lists = relayLists, relayFilter = "agent-1")
+        assertEquals(2, state.relayCounts[RELAY_LOCAL]) // local.com + paused-local.com
+        assertEquals(1, state.relayCounts["agent-1"])
+        assertEquals(1, state.relayCounts["egress:e1"])
+        assertEquals(2, state.relayCounts[RELAY_NONE])
+    }
+
+    @Test
+    fun `relay counts respect the status and service scope`() {
+        val state = RulesUiState(lists = relayLists, filter = DomainFilter.BLOCKED)
+        assertEquals(mapOf(RELAY_NONE to 1), state.relayCounts)
+
+        val service = RulesUiState(lists = relayLists, serviceFilter = "svc")
+        assertEquals(1, service.relayCounts["agent-1"])
+    }
+
+    @Test
+    fun `relay sort puts local first, named relays next and no-relay last`() {
+        val lists = relayLists.copy(
+            proxied = listOf("z.com", "a.com", "m.com"),
+            proxiedDisabled = emptyList(),
+            blocked = listOf("x.com"),
+            direct = emptyList(),
+            domainAgents = mapOf("a.com" to "agent-1", "z.com" to "egress:e1"),
+        )
+        val state = RulesUiState(lists = lists, sort = DomainSort.RELAY)
+        assertEquals(listOf("m.com", "a.com", "z.com", "x.com"), state.rows.map { it.domain })
+    }
+
+    @Test
+    fun `relay filter composes with search`() {
+        val state = RulesUiState(lists = relayLists, relayFilter = "agent-1", search = "age")
+        assertEquals(listOf("agent.com"), state.rows.map { it.domain })
+    }

@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.13.6] — AmneziaWG 3.x egress and a relay-aware Domains list
+
+A feature release. Egress can now leave through AmneziaWG, imported from the link the Amnezia app already produces, and the Domains table answers the question an operator asks first: what actually exits through this relay?
+
+### Added
+- **AmneziaWG 3.x egress.** The WireGuard egress now runs on `amneziawg-go`, so an egress config may carry `Jc`, `Jmin`/`Jmax`, `S1`–`S4`, `H1`–`H4`, `I1`–`I5`, header protection, content padding, random trailers, cookie suppression and the AWG timings. A plain WireGuard config is unchanged: with no AWG fields the device behaves exactly like upstream WireGuard.
+- **`vpn://` link import.** Paste the client link exported by the Amnezia app into the egress form, or the plain base64/INI form used by the standalone AmneziaWG app. The hub decodes the Qt-compressed envelope, picks the AmneziaWG/WireGuard container, fills the DNS tokens and the client private key when they are placeholders, and stores only the resulting INI. A server-installation link (`api_endpoint`/`api_key`) is rejected with an explanation instead of being stored.
+- **Relay filter on the Domains table** in the panel and the Android app. It filters by the effective relay — a per-domain override wins over a service default, otherwise This Server — with per-relay counts, flags, offline markers and a `No Relay` entry for blocked/direct rows. The panel control sits in the status-chip row; Android mirrors it beside the service filter.
+- **Sort by relay** groups the list by exit, This Server first and No Relay last.
+- **View domains** on an agent or egress card opens the Domains tab with that relay already selected.
+
+### Fixed
+- **WireGuard egress defaults to MTU 1280.** A config without an `MTU` line used to get 1420, which some paths do not carry once WireGuard's overhead is added: the handshake and small requests pass, then full TLS records vanish. A config that knows its path can still ask for more.
+- **The WireGuard health probe completes a TLS handshake.** A bare TCP connect proved only that the peer answered a SYN; a path that drops full-size packets still reported `online`. Health now means bytes flow.
+- **The egress card shows the WireGuard endpoint.** The peer's `host:port` is derived from the stored config and displayed like a SOCKS5 address.
+- **Android kept the egress metadata on the Domains screen.** A rules reload replaced the lists with a body that does not carry egress metadata, so the relay filter could show agents only. The saved map is preserved and refreshed after each reload.
+
+### Notes
+- No database schema migration is required.
+- The Android companion moves to `android-v5.13.6`, version code 600.
+
+---
+
 ## 🏷️ [v5.13.5] — Upstream errors only count real failures
 
 An upstream-accounting patch. The resolver's error column counted queries the pool itself had abandoned, so a healthy upstream looked worse the more it was used.

@@ -1971,6 +1971,7 @@
                 <option value="az">Name A–Z</option>
                 <option value="za">Name Z–A</option>
                 <option value="status">Status (on first)</option>
+                <option value="relay">Relay (grouped)</option>
               </select>
             </label>
             <!-- Filters the table as it is typed, the same interaction and logic as the
@@ -2037,6 +2038,16 @@
               <button type="button" class="domain-filter-chip" data-status="blocked" aria-pressed="false">Blocked</button>
               <button type="button" class="domain-filter-chip" data-status="paused" aria-pressed="false">Paused</button>
               <button type="button" class="domain-filter-chip" data-status="direct" aria-pressed="false">Direct</button>
+            </div>
+            <div class="proxied-bulk-service-wrap">
+              <button type="button" id="proxied-relay-filter" class="proxied-bulk-service"
+                title="Filter domains by relay" aria-haspopup="listbox" aria-expanded="false">
+                <i data-feather="map-pin" class="w-3.5 h-3.5"></i>
+                <span id="proxied-relay-filter-label">All relays</span>
+                <i data-feather="chevron-down" class="w-3.5 h-3.5"></i>
+              </button>
+              <div id="proxied-relay-filter-menu" class="proxied-bulk-menu hidden"
+                role="listbox" aria-label="Filter domains by relay"></div>
             </div>
             <span id="proxied-count" class="proxied-count shrink-0 text-[11px] text-slate-500"></span>
           </div>
@@ -4782,10 +4793,14 @@ async function onBuySubscription(ctx, username) {
 
       <div id="egress-wireguard-fields" class="space-y-3 hidden">
         <label class="block">
-          <span class="block text-[11px] font-semibold text-slate-400 mb-1">WireGuard configuration</span>
+          <span class="block text-[11px] font-semibold text-slate-400 mb-1">WireGuard / AmneziaWG configuration or vpn:// link</span>
           <textarea id="egress-config" rows="9" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.9.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = vpn.example.com:51820&#10;AllowedIPs = 0.0.0.0/0"
             class="panel-field w-full font-mono text-[11px]"></textarea>
         </label>
+        <p class="text-[10px] leading-relaxed text-slate-500">
+          Paste an INI, or a <span class="font-mono">vpn://</span> client link exported from Amnezia.
+          The link is converted to a configuration when you save; only the configuration is stored.
+        </p>
         <div class="flex items-center gap-2 flex-wrap">
           <label class="panel-btn panel-btn-sm panel-btn-neutral cursor-pointer">
             <i data-feather="upload" class="w-3.5 h-3.5"></i> Upload .conf

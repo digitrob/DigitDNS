@@ -1,33 +1,40 @@
-# DigitDNS v5.13.5 — upstream errors only count real failures
+# DigitDNS v5.13.6 — AmneziaWG 3.x egress and a relay-aware Domains list
 
-An upstream-accounting patch. The resolver's error column counted queries the pool itself had abandoned, so a healthy upstream looked worse the more it was used.
+A feature release. Egress can now leave through AmneziaWG, imported from the link the Amnezia app already produces, and the Domains table answers the question an operator asks first: what actually exits through this relay?
 
-## What the dashboard was counting
+## AmneziaWG 3.x, imported from a link
 
-When the pool hedges or races a query, the first usable answer wins and every other in-flight query is cancelled. That is the design: the client gets the fastest answer instead of waiting for the slowest resolver.
+The WireGuard egress now runs on AmneziaWG's Go implementation, so a stored configuration may carry the whole 3.x parameter set: `Jc`, `Jmin`/`Jmax`, `S1`–`S4`, `H1`–`H4`, `I1`–`I5`, header protection, content padding, random trailers, cookie suppression and the AWG timings. A plain WireGuard configuration is unchanged — with no AWG fields the device behaves exactly like upstream WireGuard — and an existing egress keeps working without an edit.
 
-The statistics did not follow that rule. The transports report an abandoned query in their own words — plain UDP returns `i/o timeout` after waiting out its read deadline, DoT returns `EOF`, DoQ returns a cancelled stream — and none of those is `context.Canceled`. The pool only filtered that one sentinel, so every loser was recorded as a transport failure on the resolver that lost the race.
+The egress form accepts the client `vpn://` link the Amnezia app exports. The hub:
 
-The effect scaled with use. DNSSEC validation multiplies upstream queries — a single NXDOMAIN under a signed TLD fans out into DS, DNSKEY and NSEC lookups — so one client question creates several hedge opportunities and several fake errors. A 300-query synthetic run against healthy upstreams with zero packet loss produced six new timeouts and six new transport errors; the health monitor then warned about an 11% error rate on a resolver that had answered every direct probe.
+- decodes the Qt envelope (base64url + a four-byte length + zlib),
+- picks the AmneziaWG/WireGuard container,
+- prefers the verbatim INI and fills the DNS tokens (`$PRIMARY_DNS`, `$SECONDARY_DNS`) and the client private key when the export leaves them as placeholders,
+- rebuilds the INI from the structured fields when a container has no `config` block,
+- rejects a server-installation link (`api_endpoint`/`api_key`) with an explanation instead of storing it.
 
-## What changed
+The raw link is not stored: the server converts it to the INI at save time and keeps only that, encrypted like every other egress secret. The standalone AmneziaWG app's plain base64 INI and a pasted INI both continue to work.
 
-- **The exchange is marked abandoned before the cancel.** Both the hedged and the racing path set a flag the moment a usable answer is accepted, and a loser checks it before recording anything. A genuine failure that happened *before* the winner is still recorded, so the dashboard does not lose real trouble.
-- **A cancelled UDP query closes its socket.** `miekg/dns` applies the context's deadline to the socket but never watches `Done()`, so cancelling the context alone left the query blocked until the full pool timeout — two seconds by default — before it reported `i/o timeout`. The pool now owns the UDP socket and closes it on cancellation: the loser returns in milliseconds, releases its source port, and is classified as abandoned. A real deadline still closes nothing and keeps its timeout classification.
+## WireGuard health that means something
 
-## Measured on a live resolver
+Three related fixes:
 
-The same 300 unique NXDOMAIN queries through the local resolver, before and after:
+- **The default MTU is 1280.** A config without an `MTU` line used to get 1420, which some paths do not carry once WireGuard's overhead is added. The symptom is distinctive: the handshake and small requests pass, then full TLS records vanish and services hang. A config that knows its path can still ask for more.
+- **The health probe completes a TLS handshake.** A bare TCP connect proved only that the peer answered a SYN, so a path that drops full-size packets still reported `online`. Health now means bytes flow in both directions.
+- **The egress card shows the peer's `host:port`**, derived from the stored config, in the same place a SOCKS5 egress shows its address.
 
-```
-before:  timeouts +6   UDP errors +3 on 9.9.9.9, +3 on 149.112.112.112
-after:   timeouts  0   UDP errors  0,  0
-```
+## A Domains list you can audit by relay
 
-Direct probes of the same upstreams showed zero packet loss and ~8 ms latency throughout. The errors that remained after the fix were genuine: a DNSCrypt endpoint that failed every attempt, and one DoT failure in nine queries.
+Both the panel and the Android app can now filter by the relay a domain effectively exits through: a per-domain override wins, then a service default, otherwise This Server. The filter shows a count per relay, country flags, offline markers, and a `No Relay` entry for blocked and direct rows.
+
+- The panel's control sits in the status-chip row, not beside the search field.
+- `Sort → Relay (grouped)` orders This Server first, named relays next, and blocked/direct last.
+- **View domains** on an agent or egress card opens the Domains tab with that relay already selected.
+- Android keeps the egress metadata across rules reloads, so the filter lists every hub-side egress next to the relay agents rather than agents alone.
 
 ## Upgrade
 
 - Server: pull the new image (`docker compose pull && docker compose up -d`) or use the one-liner / in-dashboard self-updater.
-- Android: `android-v5.13.5`, version code 599.
+- Android: `android-v5.13.6`, version code 600.
 - No database schema migration is required.

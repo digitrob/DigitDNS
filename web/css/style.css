@@ -1873,6 +1873,9 @@ input:checked + .slider:before {
 /* A narrow, fixed sort control: "Added (newest)" still fits, but it no longer
    pushes the search and bulk buttons onto a second line. */
 .proxied-sort-select { width: 7.5rem; }
+/* The relay names are longer ("Harleston UK-1 · SOCKS5"), so this select gets
+   a wider floor while still yielding to the search box on a narrow row. */
+.proxied-relay-select { width: 11rem; }
 /* The bulk buttons are compact so the whole toolbar fits one row on a desktop.
    They carry .panel-btn-sm for that; only the disabled state is styled here. */
 .proxied-search-box {
@@ -5341,6 +5344,24 @@ textarea.panel-field {
   align-self: center;
 }
 .proxied-bulk-option .relay-flag { margin-top: 0; }
+/* The relay filter sits in the chip row. The selected state is carried by
+   aria-selected so the class attribute stays static (the escaping sweep treats
+   every class interpolation as potentially operator-controlled). */
+.relay-filter-option[aria-selected="true"] { background: rgba(34, 211, 238, 0.10); }
+.relay-filter-count {
+  margin-left: auto;
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.relay-filter-offline {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+.relay-filter-check { width: 14px; height: 14px; color: #22d3ee; flex: none; }
 .proxied-relay-trigger .proxied-relay-name {
   flex: 1;
   min-width: 0;

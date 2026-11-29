@@ -25,11 +25,14 @@ type egressConfig struct {
 	Enabled    bool
 	FailClosed bool
 	Address    string
-	Username   string
-	Password   string
-	Config     string
-	Resolve    string
-	TestHost   string
+	// Endpoint is the WireGuard peer's host:port, shown on the egress card in
+	// place of the SOCKS address. It is derived from Config, never stored.
+	Endpoint string
+	Username string
+	Password string
+	Config   string
+	Resolve  string
+	TestHost string
 }
 
 // EgressView is the safe, display-only shape the panel and API receive.
@@ -127,12 +130,18 @@ func configFromEgress(e database.Egress) egressConfig {
 	if resolve != "local" {
 		resolve = "remote"
 	}
-	return egressConfig{
+	cfg := egressConfig{
 		ID: e.ID, Kind: e.Kind, Name: e.Name, Country: e.Country,
 		Enabled: e.Enabled, FailClosed: e.FailClosed,
 		Address: e.Address, Username: e.Username, Password: e.Password,
 		Config: e.Config, Resolve: resolve, TestHost: e.TestHost,
 	}
+	if e.Kind == database.EgressKindWireGuard {
+		if conf, err := parseWireGuardConf(e.Config); err == nil && len(conf.peers) > 0 {
+			cfg.Endpoint = conf.peers[0].endpoint
+		}
+	}
+	return cfg
 }
 
 func sameEgressConfig(a, b egressConfig) bool {
@@ -338,10 +347,14 @@ func (rt *egressRuntime) view() EgressView {
 	if ns := rt.lastSeen.Load(); ns > 0 {
 		lastSeen = time.Unix(0, ns).UTC()
 	}
+	address := rt.cfg.Address
+	if rt.cfg.Kind == database.EgressKindWireGuard && rt.cfg.Endpoint != "" {
+		address = rt.cfg.Endpoint
+	}
 	return EgressView{
 		ID: rt.cfg.ID, Kind: rt.cfg.Kind, Name: rt.cfg.Name, Country: rt.cfg.Country,
 		Enabled: rt.cfg.Enabled, FailClosed: rt.cfg.FailClosed,
-		Address: rt.cfg.Address, Username: rt.cfg.Username,
+		Address: address, Username: rt.cfg.Username,
 		PasswordSet: rt.cfg.Password != "", ConfigSet: rt.cfg.Config != "",
 		Resolve: rt.cfg.Resolve, Health: health, LatencyMs: latency,
 		LastError: lastError,

@@ -172,6 +172,7 @@ fun SettingsHubScreen(
     onLoggedOut: () -> Unit,
     onAddServer: () -> Unit,
     onOpenSubscriber: () -> Unit = {},
+    onOpenRelayDomains: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var section by rememberSaveable { mutableStateOf(SettingsSection.App) }
@@ -202,7 +203,7 @@ fun SettingsHubScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            SettingsSectionContent(section, onLoggedOut, onAddServer, onOpenSubscriber)
+            SettingsSectionContent(section, onLoggedOut, onAddServer, onOpenSubscriber, onOpenRelayDomains)
         }
         return
     }
@@ -289,6 +290,7 @@ private fun SettingsSectionContent(
     onLoggedOut: () -> Unit,
     onAddServer: () -> Unit,
     onOpenSubscriber: () -> Unit,
+    onOpenRelayDomains: (String) -> Unit,
 ) {
     when (section) {
         SettingsSection.App -> AppSettingsScreen()
@@ -305,7 +307,7 @@ private fun SettingsSectionContent(
             onAddServer = onAddServer,
             onOpenSubscriber = onOpenSubscriber,
         )
-        SettingsSection.RelayAgents -> RelayAgentsScreen()
+        SettingsSection.RelayAgents -> RelayAgentsScreen(onOpenRelayDomains = onOpenRelayDomains)
         SettingsSection.SystemLog -> SystemLogScreen()
         SettingsSection.ConnectGuide -> ConnectScreen()
         SettingsSection.Diagnostics -> DiagnosticsScreen()

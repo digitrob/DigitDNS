@@ -126,9 +126,23 @@ private const val MAX_IMPORT_BYTES = 1 shl 20
 private const val READ_BUFFER_BYTES = 8 * 1024
 
 @Composable
-fun ProxiedDomainsScreen(viewModel: RulesViewModel = hiltViewModel()) {
+fun ProxiedDomainsScreen(
+    initialRelayFilter: String? = null,
+    onInitialRelayFilterConsumed: () -> Unit = {},
+    viewModel: RulesViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+
+    // An "open domains" action on a relay card navigates here with the filter
+    // already chosen. Consume it once so returning to the tab later is not
+    // re-filtered by a stale click.
+    LaunchedEffect(initialRelayFilter) {
+        if (initialRelayFilter != null) {
+            viewModel.setRelayFilter(initialRelayFilter)
+            onInitialRelayFilterConsumed()
+        }
+    }
 
     // The message floats over the list and needs no acknowledgement: a removal asks
     // first, and once it is done the toast only reports what happened.
@@ -240,13 +254,20 @@ private fun DomainsList(
         // RulesUiState.rows rebuilds and sorts every rule on each read. The list
         // reads it several times per composition; compute it once per relevant
         // change instead of re-scanning the whole domain set for each access.
-        val rows = remember(state.lists, state.search, state.sort, state.filter, state.serviceFilter) {
+        val rows = remember(
+            state.lists,
+            state.search,
+            state.sort,
+            state.filter,
+            state.serviceFilter,
+            state.relayFilter,
+        ) {
             state.rows
         }
         // The Custom Blocklist can hold hundreds of names. In the plain view the
         // blocked set collapses into one expandable entry so the proxied and direct
         // rows are not buried; a status chip or a search keeps it flat.
-        val groupSinkhole = state.filter == null && state.search.isBlank()
+        val groupSinkhole = state.filter == null && state.search.isBlank() && state.relayFilter == null
         val projection = remember(rows, groupSinkhole) { projectDomainRows(rows, groupSinkhole) }
         // The header tick owns the view minus the folded sinkhole; the group tick
         // owns the sinkhole alone. Both are computed from the same rows the list
@@ -298,6 +319,7 @@ private fun DomainsList(
                     ServicesSortRow(
                         state = state,
                         onServiceFilter = viewModel::setServiceFilter,
+                        onRelayFilter = viewModel::setRelayFilter,
                         onSort = viewModel::setSort,
                         selectedCount = selectedDomains.size,
                         onAssignSelected = { onOpenBulkAssign() },
@@ -1033,6 +1055,7 @@ private fun BulkImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) 
 private fun ServicesSortRow(
     state: RulesUiState,
     onServiceFilter: (String?) -> Unit,
+    onRelayFilter: (String?) -> Unit,
     onSort: (DomainSort) -> Unit,
     selectedCount: Int,
     onAssignSelected: () -> Unit,
@@ -1057,6 +1080,21 @@ private fun ServicesSortRow(
                 )
             }
             SortDropdown(state.sort, onSort)
+        }
+        // The relay filter gets its own row: the service and sort dropdowns already
+        // fill a phone's width, and a second row is clearer than truncating names.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                RelayFilterDropdown(
+                    state = state,
+                    onSelect = onRelayFilter,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         // One line either way: the result count normally, the bulk controls while
         // a selection exists, so the list below never jumps.
@@ -1105,7 +1143,10 @@ private fun DomainErrorLine(message: String) {
 private fun emptyListText(state: RulesUiState): String {
     val service = state.serviceFilter
     val filter = state.filter
+    val relay = relayFilterLabel(state)
     return when {
+        state.relayFilter == RELAY_NONE -> stringResource(R.string.domains_empty_relay_none)
+        relay != null -> stringResource(R.string.domains_empty_relay, relay)
         service != null -> stringResource(
             R.string.domains_empty_service,
             if (service == NO_SERVICE) stringResource(R.string.services_none) else state.serviceName(service),
@@ -1130,9 +1171,25 @@ private fun countText(state: RulesUiState): String {
         state.rows.size == 1 -> stringResource(R.string.domains_count_one)
         else -> stringResource(R.string.domains_count, state.rows.size)
     }
-    val service = state.serviceFilter ?: return base
-    val name = if (service == NO_SERVICE) stringResource(R.string.services_none) else state.serviceName(service)
-    return "$base · $name"
+    val parts = mutableListOf<String>()
+    val service = state.serviceFilter
+    if (service != null) {
+        parts += if (service == NO_SERVICE) {
+            stringResource(R.string.services_none)
+        } else {
+            state.serviceName(service)
+        }
+    }
+    relayFilterLabel(state)?.let { parts += it }
+    return if (parts.isEmpty()) base else "$base · ${parts.joinToString(" · ")}"
+}
+
+@Composable
+private fun relayFilterLabel(state: RulesUiState): String? = when (val key = state.relayFilter) {
+    null -> null
+    RELAY_LOCAL -> stringResource(R.string.relay_this_server)
+    RELAY_NONE -> stringResource(R.string.domains_relay_none)
+    else -> state.lists.relayById(key)?.name?.ifBlank { key } ?: key
 }
 
 /** Bulk import and the sort selector share a width so the two row-ends align. */
