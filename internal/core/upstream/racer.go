@@ -2134,6 +2134,11 @@ func (p *UpstreamPool) exchangeHedgedOrder(req *dns.Msg, order []string, delay, 
 	defer cancel()
 	resChan := make(chan result, len(order))
 	inFlightAddrs := make(map[string]struct{}, len(order))
+	// abandoned is set before cancel() when an answer is accepted (or a policy
+	// fallback is returned). A loser that reports a timeout, EOF or a canceled
+	// stream afterwards was abandoned, not broken; see the matching comment in
+	// exchangeRacing for why this is a flag and not ctx.Err().
+	var abandoned atomic.Bool
 
 	start := func(addr string) {
 		inFlightAddrs[addr] = struct{}{}
@@ -2141,7 +2146,7 @@ func (p *UpstreamPool) exchangeHedgedOrder(req *dns.Msg, order []string, delay, 
 			defer safego.Recover("upstream.hedged")
 			resp, rtt, err := p.safeQueryOne(ctx, req, addr)
 			// A canceled loser is not a resolver failure; a real error is.
-			if err == nil || !errors.Is(err, context.Canceled) {
+			if !abandoned.Load() && (err == nil || !errors.Is(err, context.Canceled)) {
 				outcome, reason := classifyStat(resp, err)
 				// Record the transport round trip, not the goroutine's wall time:
 				// scheduling and race bookkeeping are not upstream latency.
@@ -2199,6 +2204,7 @@ collect:
 						p.recordHedgeLoss(addr)
 					}
 				}
+				abandoned.Store(true)
 				cancel()
 				return res.resp, res.duration, res.upstream, nil
 			}
@@ -2227,6 +2233,7 @@ collect:
 	}
 
 	if fallback != nil {
+		abandoned.Store(true)
 		return fallback.resp, fallback.duration, fallback.upstream, nil
 	}
 	if lastErr != nil {
@@ -2456,7 +2463,7 @@ func (p *UpstreamPool) queryOne(ctx context.Context, req *dns.Msg, addr string) 
 		// entropy. The dial is a few microseconds; the poisoning risk is not
 		// worth trading for it.
 		q.Id = dns.Id()
-		resp, rtt, err = p.udpClient.ExchangeContext(ctx, q, endpoint)
+		resp, rtt, err = p.exchangeUDP(ctx, q, endpoint)
 		if err == nil && resp != nil && resp.Truncated {
 			if tcpResp, tcpRTT, tcpErr := p.exchangePlainTCP(ctx, q, endpoint); tcpErr == nil && tcpResp != nil {
 				resp, rtt, err = tcpResp, tcpRTT, nil
@@ -2596,6 +2603,42 @@ func (p *UpstreamPool) exchangeDoH(ctx context.Context, client *http.Client, q *
 	return out, time.Since(start), nil
 }
 
+// exchangeUDP sends one query over a fresh UDP socket.
+//
+// A query abandoned by a hedge or a race is cancelled through its context, but
+// miekg/dns only applies the context's *deadline* to the socket: it does not
+// watch Done(). Without closing the socket here, a losing query sits on the
+// read deadline for the full timeout and then reports "i/o timeout", which the
+// pool records as an upstream failure. Closing on cancellation makes the read
+// return immediately and lets the caller classify the result as abandoned.
+func (p *UpstreamPool) exchangeUDP(ctx context.Context, q *dns.Msg, endpoint string) (*dns.Msg, time.Duration, error) {
+	conn, err := p.udpClient.DialContext(ctx, endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer conn.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			// A deadline is the upstream's failure and must keep its timeout
+			// classification, so only an explicit cancel closes the socket.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				_ = conn.Close()
+			}
+		case <-done:
+		}
+	}()
+
+	resp, rtt, err := p.udpClient.ExchangeWithConnContext(ctx, q, conn)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return nil, rtt, context.Canceled
+	}
+	return resp, rtt, err
+}
+
 func (p *UpstreamPool) exchangeRacing(req *dns.Msg, upstreams []string, timeout time.Duration) (*dns.Msg, time.Duration, string, error) {
 	type result struct {
 		resp     *dns.Msg
@@ -2608,6 +2651,12 @@ func (p *UpstreamPool) exchangeRacing(req *dns.Msg, upstreams []string, timeout 
 	defer cancel()
 
 	resChan := make(chan result, len(upstreams))
+	// abandoned is set the moment a usable answer is accepted, before cancel().
+	// A query that returns after that point lost the race and is not an upstream
+	// failure, whatever error its transport reports. Testing this flag instead of
+	// ctx.Err() keeps a genuine failure that happened *before* the winner: its
+	// goroutine records it while abandoned is still false.
+	var abandoned atomic.Bool
 
 	for _, u := range upstreams {
 		go func(addr string) {
@@ -2621,12 +2670,12 @@ func (p *UpstreamPool) exchangeRacing(req *dns.Msg, upstreams []string, timeout 
 			// upstream looked the most broken the more it was used. A deadline
 			// that expired is still counted: that one is the upstream's fault.
 			//
-			// v2.1.0 B-12 remediation: the classification tests the ERROR, not
-			// the shared context's current state. A genuine failure at t=1ms
-			// raced a winner at t=5ms used to reach this line after cancel()
-			// and read ctx.Err()==Canceled, silently dropping a real failure
-			// from the dashboard. errors.Is(err, ...) answers per-goroutine.
-			if err == nil || !errors.Is(err, context.Canceled) {
+			// v2.1.0 B-12 remediation: the classification tests the ERROR and the
+			// abandonment flag, not the shared context's current state. A genuine
+			// failure at t=1ms raced a winner at t=5ms used to reach this line
+			// after cancel() and read ctx.Err()==Canceled, silently dropping a
+			// real failure from the dashboard.
+			if !abandoned.Load() && (err == nil || !errors.Is(err, context.Canceled)) {
 				outcome, reason := classifyStat(resp, err)
 				// The transport RTT, not goroutine wall time.
 				p.recordStat(addr, rtt, outcome, reason, false)
@@ -2648,6 +2697,7 @@ collect:
 		select {
 		case res := <-resChan:
 			if res.err == nil && usableRcode(res.resp) {
+				abandoned.Store(true)
 				cancel() // immediately cancel other upstreams to free CPU
 				return res.resp, res.duration, res.upstream, nil
 			}
@@ -2669,6 +2719,7 @@ collect:
 	}
 
 	if fallback != nil {
+		abandoned.Store(true)
 		return fallback.resp, fallback.duration, fallback.upstream, nil
 	}
 	if lastErr != nil {

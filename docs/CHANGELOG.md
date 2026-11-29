@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.13.5] — Upstream errors only count real failures
+
+An upstream-accounting patch. The resolver's error column counted queries the pool itself had abandoned, so a healthy upstream looked worse the more it was used.
+
+### Fixed
+- **An abandoned hedge or race query no longer counts as an upstream error.** When another resolver answered first, the losing query was cancelled — but the transports do not all report that as `context.Canceled`: plain UDP still waited out the read deadline and returned `i/o timeout`, while DoT and DoQ returned `EOF` or a cancelled stream. Those outcomes were recorded as transport failures, so the dashboard counted how often an upstream *lost a race*. The pool now marks the exchange abandoned before cancelling and skips the statistic for queries that were still in flight. A real failure that happened before the winner is still recorded.
+- **A cancelled UDP query closes its socket immediately.** `miekg/dns` applies the context deadline to the socket but never watches `Done()`, so a cancelled query used to sit on the read deadline for the full pool timeout before reporting a timeout. Closing the socket on cancellation releases the goroutine and the source port at once and gives the caller a clean cancellation; a real deadline still keeps its timeout classification.
+
+### Notes
+- No database schema migration is required.
+- The Android companion moves to `android-v5.13.5`, version code 599.
+
+---
+
 ## 🏷️ [v5.13.4] — Egress traffic no longer dies in the TLS handshake
 
 An egress-correctness patch. A SOCKS5 or WireGuard path could report `online` while every connection through it carried bytes one way and returned none.
