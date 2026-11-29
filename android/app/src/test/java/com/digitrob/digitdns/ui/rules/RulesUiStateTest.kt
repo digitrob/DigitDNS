@@ -435,8 +435,6 @@ class RulesUiStateTest {
         assertTrue(projection.sinkhole.isEmpty())
         assertEquals(rows, projection.flat)
     }
-}
-
     // --- relay filter -------------------------------------------------------
 
     private val relayLists = RuleLists(
@@ -473,10 +471,10 @@ class RulesUiStateTest {
             domainAgents = relayLists.domainAgents - "service.com",
         )
         val byAgent = RulesUiState(lists = lists, relayFilter = "agent-1", sort = DomainSort.AZ)
-        assertEquals(listOf("agent.com", "inherited.com"), byAgent.rows.map { it.domain })
+        assertEquals(listOf("agent.com", "inherited.com", "service.com"), byAgent.rows.map { it.domain })
 
         val byLocal = RulesUiState(lists = lists, relayFilter = RELAY_LOCAL, sort = DomainSort.AZ)
-        assertEquals(listOf("local.com", "service.com"), byLocal.rows.map { it.domain })
+        assertEquals(listOf("local.com", "paused-local.com"), byLocal.rows.map { it.domain })
     }
 
     @Test
@@ -497,7 +495,7 @@ class RulesUiStateTest {
     @Test
     fun `relay counts are taken before the relay filter and cover every group`() {
         val state = RulesUiState(lists = relayLists, relayFilter = "agent-1")
-        assertEquals(2, state.relayCounts[RELAY_LOCAL]) // local.com + paused-local.com
+        assertEquals(3, state.relayCounts[RELAY_LOCAL]) // local.com + service.com + paused-local.com
         assertEquals(1, state.relayCounts["agent-1"])
         assertEquals(1, state.relayCounts["egress:e1"])
         assertEquals(2, state.relayCounts[RELAY_NONE])
@@ -509,7 +507,7 @@ class RulesUiStateTest {
         assertEquals(mapOf(RELAY_NONE to 1), state.relayCounts)
 
         val service = RulesUiState(lists = relayLists, serviceFilter = "svc")
-        assertEquals(1, service.relayCounts["agent-1"])
+        assertEquals(1, service.relayCounts[RELAY_LOCAL]) // service.com is an explicit local override
     }
 
     @Test
@@ -530,3 +528,5 @@ class RulesUiStateTest {
         val state = RulesUiState(lists = relayLists, relayFilter = "agent-1", search = "age")
         assertEquals(listOf("agent.com"), state.rows.map { it.domain })
     }
+
+}

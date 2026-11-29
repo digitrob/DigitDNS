@@ -356,6 +356,49 @@ mkdir -p data certs && docker compose up -d
 docker logs -f digitdns
 ```
 
+#### After the first start: port, admin path and password
+
+The daemon starts on **port 8080** and generates two things on its first boot:
+
+- an admin password, printed to the container's **stdout once**;
+- a hidden 16-character admin path, printed to the log.
+
+Read both before the json-file log rotates:
+
+```bash
+docker logs digitdns | sed -n '/DigitDNS first-run credentials/,/────/p'
+docker logs digitdns | grep 'admin panel path' -A 2
+```
+
+With no panel domain configured the dashboard serves plain HTTP and binds to **127.0.0.1 only**. Reach it through an SSH tunnel:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 user@your-server
+# then open http://127.0.0.1:8080/<ADMIN_PATH>/login
+```
+
+Setting a panel domain (Settings → TLS, or `tls.domain` in `data/config.json`) makes the panel listen on all interfaces with HTTPS on the same `web_port`.
+
+**Choose the port and password before the first start** by seeding `data/config.json`:
+
+```json
+{
+  "server": {
+    "web_port": 8080,
+    "admin_username": "admin",
+    "admin_password": "replace-with-a-long-random-password"
+  }
+}
+```
+
+To move the port, append the flag after the image name — Docker appends it to the image's ENTRYPOINT:
+
+```bash
+docker run ... ghcr.io/digitrob/digitdns:latest -web-port 9000
+```
+
+In Compose, use `command: ["-web-port", "9000"]`. The `CHANGE-ME-BEFORE-FIRST-RUN` placeholder in `config.example.json` is treated as "no password": the daemon generates one and prints it once, so do not deploy the example unchanged.
+
 **Host networking is required**, not a preference: the resolver must see real client addresses for whitelisting, subscriber recognition and rate limiting, and DNS/DoT/DoH are not simple `-p` mappings.
 
 | Tag | Meaning |
@@ -472,14 +515,17 @@ On a fresh install the daemon generates:
 
 - an admin password, printed **once**;
 - a hidden 16-character admin path;
-- a dashboard port between 20000 and 60000;
-- `master.key`, `data.db` and `config.json` under `/opt/digitdns`.
+- `master.key`, `data.db` and `config.json` in the data directory.
 
-The panel is at:
+The installer additionally picks a random panel port between 20000 and 60000 and sets up a certificate. The Docker image starts on **8080** and, until a panel domain is configured, binds the dashboard to loopback only — see [Docker](#2-docker) above for the SSH tunnel and the first-run commands.
+
+With a panel domain the panel is at:
 
 ```
 https://YOUR_DOMAIN:PANEL_PORT/ADMIN_PATH/login
 ```
+
+For the loopback-only first boot of a container, that is `http://127.0.0.1:8080/ADMIN_PATH/login` through the tunnel.
 
 The bare hostname intentionally shows nothing, so scanners cannot discover the panel. Bookmark the full URL.
 

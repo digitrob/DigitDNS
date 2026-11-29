@@ -126,6 +126,7 @@ private const val MAX_IMPORT_BYTES = 1 shl 20
 private const val READ_BUFFER_BYTES = 8 * 1024
 
 @Composable
+@Suppress("LongMethod")
 fun ProxiedDomainsScreen(
     initialRelayFilter: String? = null,
     onInitialRelayFilterConsumed: () -> Unit = {},

@@ -732,7 +732,7 @@ private fun EmptyEgress(body: String) {
 }
 
 @Composable
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LongParameterList")
 private fun EgressCard(
     egress: EgressInfo,
     testing: Boolean,

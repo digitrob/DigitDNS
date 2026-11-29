@@ -40,6 +40,7 @@ import com.digitrob.digitdns.ui.theme.DigitDnsTheme
  * entry shows exactly how many rows selecting it would reveal.
  */
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 internal fun RelayFilterDropdown(
     state: RulesUiState,
     onSelect: (String?) -> Unit,
