@@ -855,6 +855,7 @@
     <string name="egress_resolve">DNS resolution</string>
     <string name="egress_resolve_remote">Remote — the proxy resolves the hostname (recommended)</string>
     <string name="egress_resolve_local">Local — send the hub-vetted address</string>
+    <string name="egress_fragment_hint">TLS fragmentation is not used through an egress: the proxy opens its own connection, so splitting the record only risks a handshake timeout.</string>
     <string name="egress_fail_closed">Fail closed</string>
     <string name="egress_fail_closed_hint">Refuse, never fall back to this server</string>
     <string name="egress_enabled">Enabled</string>

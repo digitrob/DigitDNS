@@ -57,7 +57,7 @@ func benchmarkCopyIdle(b *testing.B, metered bool) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	close(start)
-	n := copyIdle(dstServer, srcServer, payload, 0, report)
+	n, _ := copyIdle(dstServer, srcServer, payload, 0, report)
 	b.StopTimer()
 
 	if err := <-feedErr; err != nil {

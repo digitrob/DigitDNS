@@ -32,7 +32,7 @@ func TestDialTargetFailClosedEgressRefuses(t *testing.T) {
 		}
 	}, dialer)
 
-	_, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{netip.MustParseAddr("203.0.113.10")}, 443, "198.51.100.7")
+	_, _, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{netip.MustParseAddr("203.0.113.10")}, 443, "198.51.100.7")
 	if err == nil {
 		t.Fatal("a fail-closed offline egress must refuse the relay")
 	}
@@ -53,13 +53,16 @@ func TestDialTargetHealthyEgressIsUsed(t *testing.T) {
 		}
 	}, dialer)
 
-	conn, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{netip.MustParseAddr("203.0.113.10")}, 443, "198.51.100.7")
+	conn, viaEgress, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{netip.MustParseAddr("203.0.113.10")}, 443, "198.51.100.7")
 	if err != nil {
 		t.Fatalf("dialTarget: %v", err)
 	}
 	_ = conn.Close()
 	if !dialer.called {
 		t.Fatal("a healthy egress must carry the dial")
+	}
+	if !viaEgress {
+		t.Fatal("a dial through an egress must be reported as such")
 	}
 }
 
@@ -91,14 +94,83 @@ func TestDialTargetFailOpenEgressFallsBack(t *testing.T) {
 	}, dialer)
 
 	ip, _ := netip.AddrFromSlice(addr.IP)
-	conn, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{ip}, addr.Port, "198.51.100.7")
+	conn, viaEgress, err := s.dialTarget(context.Background(), "example.com", []netip.Addr{ip}, addr.Port, "198.51.100.7")
 	if err != nil {
 		t.Fatalf("dialTarget fallback: %v", err)
 	}
 	_ = conn.Close()
+	if viaEgress {
+		t.Fatal("a fail-open fallback to the direct path must not be reported as an egress dial")
+	}
 	select {
 	case <-accepted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the fail-open fallback did not dial the direct path")
+	}
+}
+
+// writeRecorder is a net.Conn that only counts writes, so a test can tell one
+// unfragmented handshake write from a long series of chunks.
+type writeRecorder struct {
+	writes int
+	bytes  int
+}
+
+func (w *writeRecorder) Write(p []byte) (int, error) {
+	w.writes++
+	w.bytes += len(p)
+	return len(p), nil
+}
+func (w *writeRecorder) Read([]byte) (int, error)    { return 0, errors.New("no reads") }
+func (w *writeRecorder) Close() error                { return nil }
+func (w *writeRecorder) LocalAddr() net.Addr         { return &net.TCPAddr{} }
+func (w *writeRecorder) RemoteAddr() net.Addr        { return &net.TCPAddr{} }
+func (w *writeRecorder) SetDeadline(time.Time) error { return nil }
+func (w *writeRecorder) SetReadDeadline(time.Time) error {
+	return nil
+}
+func (w *writeRecorder) SetWriteDeadline(time.Time) error { return nil }
+
+// TestWriteHandshakeSkipsFragmentationOnEgress is the regression test for a
+// SOCKS5 egress where CONNECT succeeded but the TLS handshake never completed:
+// a 1.5 KiB ClientHello split into 64 chunks over ~300 ms was dropped, while the
+// same record in one write was relayed immediately. Fragmentation buys nothing
+// behind a proxy that terminates TCP, so an egress dial must not use it, while a
+// direct TLS dial must keep the DPI-evasion behaviour.
+func TestWriteHandshakeSkipsFragmentationOnEgress(t *testing.T) {
+	settings := database.SNIProxySettings{
+		EnableFragmentation: true,
+		FragmentSize:        2,
+		FragmentDelayMs:     0,
+	}
+	s := NewServer(settings, "127.0.0.1", "", nil)
+	payload := make([]byte, 512)
+
+	egress := &writeRecorder{}
+	if err := s.writeHandshake(egress, payload, true, true); err != nil {
+		t.Fatalf("egress handshake: %v", err)
+	}
+	if egress.writes != 1 || egress.bytes != len(payload) {
+		t.Fatalf("egress handshake used %d writes / %d bytes, want one write of %d",
+			egress.writes, egress.bytes, len(payload))
+	}
+
+	direct := &writeRecorder{}
+	if err := s.writeHandshake(direct, payload, true, false); err != nil {
+		t.Fatalf("direct handshake: %v", err)
+	}
+	if direct.writes < 2 {
+		t.Fatalf("direct TLS handshake used %d writes, want fragmentation", direct.writes)
+	}
+	if direct.bytes != len(payload) {
+		t.Fatalf("direct handshake wrote %d bytes, want %d", direct.bytes, len(payload))
+	}
+
+	plain := &writeRecorder{}
+	if err := s.writeHandshake(plain, payload, false, false); err != nil {
+		t.Fatalf("HTTP handshake: %v", err)
+	}
+	if plain.writes != 1 {
+		t.Fatalf("HTTP handshake used %d writes, want one", plain.writes)
 	}
 }

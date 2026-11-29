@@ -389,7 +389,10 @@ func TestCopySpliceIdleMovesBytesAndHonoursIdle(t *testing.T) {
 	defer dstClient.Close()
 
 	done := make(chan uint64, 1)
-	go func() { done <- copySpliceIdle(dstServer, srcServer, 200*time.Millisecond) }()
+	go func() {
+		n, _ := copySpliceIdle(dstServer, srcServer, 200*time.Millisecond)
+		done <- n
+	}()
 
 	if _, err := srcClient.Write([]byte("hello")); err != nil {
 		t.Fatalf("write to source: %v", err)
@@ -426,7 +429,8 @@ func TestCopyIdleKeepsMeteredPathBuffered(t *testing.T) {
 	var metered uint64
 	done := make(chan uint64, 1)
 	go func() {
-		done <- copyIdle(dstServer, srcServer, make([]byte, relayBufSize), 200*time.Millisecond, func(n uint64) { metered += n })
+		n, _ := copyIdle(dstServer, srcServer, make([]byte, relayBufSize), 200*time.Millisecond, func(n uint64) { metered += n })
+		done <- n
 	}()
 
 	if _, err := srcClient.Write([]byte("metered")); err != nil {

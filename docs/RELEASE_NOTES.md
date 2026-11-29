@@ -1,38 +1,41 @@
-# DigitDNS v5.13.3 — a rewrite can no longer bypass the relay
+# DigitDNS v5.13.4 — egress traffic no longer dies in the TLS handshake
 
-A relay-correctness patch. Two rules that looked right in isolation were quietly wrong in combination: a DNS rewrite outranked the proxy assignment, and locally built replies were missing the envelope fields a forwarder uses to decide whether to trust them.
+An egress-correctness patch. A SOCKS5 or WireGuard egress could report `online`, accept a connection, carry bytes one way — and return none. The panel stayed green while every client behind it timed out.
 
-## A DNS rewrite no longer cancels a proxy assignment
+## The symptom: a CONNECT that succeeds and a handshake that never finishes
 
-Custom A Records and imported `$dnsrewrite` rules were evaluated **before** the proxy rule. A rewrite on a proxied name therefore won, and the client was handed the rewrite's address instead of the relay — while the panel still showed the domain as proxied. The bypass was invisible: no counter moved and the live log said `CUSTOM`.
+A relayed connection through a SOCKS5 egress looked healthy at every layer the old code checked. The proxy answered the greeting, accepted the credentials, replied `success` to the CONNECT, and reported a bound address. The hub then wrote the client's TLS ClientHello into the tunnel and waited.
 
-Now a proxied name answers its **A/AAAA from the relay** and a rewrite is ignored for those types. TXT, CNAME and other rewrites still apply, because proxying controls addresses, not every record type. The panel's `explain` answer names the conflict instead of pretending the rewrite is in effect:
+Nothing came back.
 
-```
-PROXY  Custom Proxy  record=203.0.113.9
-       conflict=custom record is ignored for A/AAAA because the name is proxied
-```
-
-## Every reply the resolver builds now carries a complete envelope
-
-A proxied A, an AAAA or HTTPS sink, a block and a custom record are all replies the resolver writes itself. They went out with `RA=0`, no OPT and, for NODATA, no SOA, while real upstream answers carried all three:
+Measured on a home UK proxy, the relay log showed the split plainly:
 
 ```
-before:  flags: qr rd            ANSWER: 0  AUTHORITY: 0  ADDITIONAL: 0
-after:   flags: qr rd ra         ANSWER: 0  AUTHORITY: 1  ADDITIONAL: 1
-         OPT udp: 1232
-         SOA  ns.digitdns.invalid. hostmaster.digitdns.invalid. 1 60 60 60 60
+relay host=signaler-pa.googleapis.com target=<egress-proxy>:1080 dur=1m30s up=0 down=0
 ```
 
-That gap matters on two paths:
+Egress counters told the same story: tens of kilobytes out, zero bytes in. The same two hostnames relayed fine when they left through a direct dial or a relay agent.
 
-- A forwarding resolver that reads `RA=0` as "this server does not recurse" may retry against another resolver, and that answer carries the origin's real IPv6 or HTTPS hints — exactly what the sink exists to remove.
-- A NODATA without an SOA is not negative-cached, so every page load asks again and can race a fallback on each connection.
+## Fragmentation is no longer applied through an egress
 
-Replies now advertise recursion, echo the client's EDNS0 footprint, and a NODATA carries a synthetic SOA. Refusals stay deliberately record-free so they cannot become an amplification reflector, and a validated answer (`AD=1`) is never touched, so DNSSEC stays honest.
+The hub fragments the ClientHello to defeat on-path SNI inspection. Behind an egress that fragmentation bought nothing: a SOCKS5 proxy terminates the hub's TCP connection and opens its own, so the origin never sees the hub's chunking. On some paths it also actively hurt. A 1.5 KiB ClientHello split into 64 chunks over ~300 ms was dropped by a proxy path with a short handshake budget; the same record in a single write was relayed in under a second.
+
+The relay now writes the opening record in one call whenever the connection went through an egress. Direct dials keep the existing fragmentation behaviour, so DPI evasion where it is actually useful is unchanged.
+
+## The health probe now proves that bytes flow
+
+The old probe stopped after the CONNECT reply. A proxy that accepted the request and then stalled therefore reported `online` at a reassuring 75 ms — the exact state that hid this bug.
+
+The probe now completes a TLS handshake with the origin, so a green egress means the tunnel carries data in both directions. The same proxy that used to report 75 ms now reports ~114 ms and, when it is broken, returns an error that reaches `last_error` in the web panel and the Android app.
+
+## Debug tracing when a relay path misbehaves
+
+Set `DIGITDNS_RELAY_DEBUG=1` to log one line per completed relay: host, client, target address, duration, bytes in each direction, and why each copy ended (`eof`, `timeout`, `closed`, or the socket error). It is off by default.
+
+The SNI proxy also prints its effective idle timeout, fragmentation and QUIC settings at startup, so a "why is this host behaving differently" question can be answered from the log rather than from the database.
 
 ## Upgrade
 
 - Server: pull the new image (`docker compose pull && docker compose up -d`) or use the one-liner / in-dashboard self-updater.
-- Android: `android-v5.13.3`, version code 597.
+- Android: `android-v5.13.4`, version code 598.
 - No database schema migration is required.

@@ -1005,6 +1005,11 @@ private fun EgressFormDialog(
                         checked = resolveLocal,
                         onCheckedChange = { resolveLocal = it },
                     )
+                    Text(
+                        text = stringResource(R.string.egress_fragment_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 ToggleRow(
                     title = stringResource(R.string.egress_fail_closed),

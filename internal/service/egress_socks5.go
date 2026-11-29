@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -165,8 +166,15 @@ func socks5Connect(conn net.Conn, host string, port int) error {
 	return nil
 }
 
-// probeSOCKS5 checks that the proxy accepts a CONNECT for a public host. It is
-// used by the Test action and the health loop.
+// probeSOCKS5 checks that the proxy carries data, not merely that it accepts a
+// CONNECT. It is used by the Test action and the health loop.
+//
+// The original probe stopped after the CONNECT reply. A SOCKS5 proxy can accept
+// that request and then never connect upstream (or connect and stall), which
+// reports "online" for a path every relay through it will time out. A home UK
+// proxy did exactly that: 75 ms, green, and zero bytes for every real client. So
+// when the probe target speaks TLS, complete a handshake; that exercises the
+// same bytes a browser sends and fails loudly when they do not flow.
 func probeSOCKS5(ctx context.Context, cfg egressConfig) (time.Duration, error) {
 	start := time.Now()
 	host := strings.TrimSpace(cfg.TestHost)
@@ -188,6 +196,18 @@ func probeSOCKS5(ctx context.Context, cfg egressConfig) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	_ = conn.Close()
+	defer conn.Close()
+
+	if port == 443 {
+		tlsConn := tls.Client(conn, &tls.Config{
+			ServerName: host,
+			// Reachability, not the origin's trust chain, is under test here.
+			InsecureSkipVerify: true, //nolint:gosec // connectivity probe
+			MinVersion:         tls.VersionTLS12,
+		})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return 0, fmt.Errorf("TLS handshake through egress: %w", err)
+		}
+	}
 	return time.Since(start), nil
 }

@@ -4773,6 +4773,11 @@ async function onBuySubscription(ctx, username) {
             <option value="local">Local — send the hub-vetted address</option>
           </select>
         </label>
+        <p class="text-[10px] leading-relaxed text-slate-500">
+          TLS ClientHello fragmentation is not applied through an egress: the proxy terminates the
+          connection and opens its own, so splitting the record buys no DPI evasion and can time out
+          paths with a short handshake budget.
+        </p>
       </div>
 
       <div id="egress-wireguard-fields" class="space-y-3 hidden">

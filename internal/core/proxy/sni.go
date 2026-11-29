@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -259,6 +261,30 @@ func (s *Server) SetChallengeResponder(r ChallengeResponder) {
 	s.acme = r
 }
 
+// relayDebugLog enables one line per completed relay: host, client, target
+// address, lifetime, bytes in each direction and why each copy ended. It is off
+// by default; set DIGITDNS_RELAY_DEBUG=1 to trace a relay path end to end when a
+// name resolves here but never reaches its origin.
+var relayDebugLog = os.Getenv("DIGITDNS_RELAY_DEBUG") == "1"
+
+// relayCloseReason turns a copy's terminal error into the word an operator
+// reads in the diagnostic line. nil and io.EOF are a clean close by the peer;
+// a timeout means the idle deadline fired; a closed socket usually means the
+// quota path closed both ends.
+func relayCloseReason(err error) string {
+	switch {
+	case err == nil, errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, net.ErrClosed):
+		return "closed"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	return err.Error()
+}
+
 func NewServer(
 	settings database.SNIProxySettings,
 	bindHost string,
@@ -387,6 +413,9 @@ func (s *Server) Start() error {
 	} else {
 		log.Printf("[SNI Proxy] Target resolution uses the system resolver")
 	}
+	log.Printf("[SNI Proxy] Settings: idle_timeout=%s fragmentation=%v frag_size=%d frag_delay_ms=%d quic_reject=%v",
+		s.idleTimeout(), s.settings.EnableFragmentation, s.settings.FragmentSize,
+		s.settings.FragmentDelayMs, s.settings.QUICRejectEnabled())
 
 	ports := []struct {
 		port  int
@@ -713,7 +742,7 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 		return
 	}
 
-	targetConn, err := s.dialTarget(ctx, hostname, addrs, listenPort, clientIP)
+	targetConn, viaEgress, err := s.dialTarget(ctx, hostname, addrs, listenPort, clientIP)
 	if err != nil {
 		return
 	}
@@ -726,15 +755,11 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 
 	idle := s.idleTimeout()
 	_ = targetConn.SetWriteDeadline(time.Now().Add(idle))
-	if isTLS && s.settings.EnableFragmentation && s.settings.FragmentSize > 0 {
-		err = SendFragmented(targetConn, buf[:n], s.settings.FragmentSize, s.settings.FragmentDelayMs)
-	} else {
-		_, err = targetConn.Write(buf[:n])
-	}
-	_ = targetConn.SetWriteDeadline(time.Time{})
-	if err != nil {
+	if err = s.writeHandshake(targetConn, buf[:n], isTLS, viaEgress); err != nil {
+		_ = targetConn.SetWriteDeadline(time.Time{})
 		return
 	}
+	_ = targetConn.SetWriteDeadline(time.Time{})
 	// The handshake is the first thing the client spent, so it is counted like
 	// any other relayed byte rather than being absorbed silently.
 	s.bytesSent.Add(uint64(n))
@@ -758,6 +783,7 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 				cur = fresh
 			}
 			if s.meter.QuotaExceeded(cur) {
+				log.Printf("[SNI Proxy] quota exceeded for client %s, closing relay to %s", clientIP, hostname)
 				// Closing both sockets makes the next read and write in each
 				// direction fail, so both copies unwind on their own.
 				_ = clientConn.Close()
@@ -780,37 +806,68 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 		}
 	}
 
-	s.relay(clientConn, targetConn, idle, report, relayReport)
+	relayStart := time.Now()
+	targetAddr := ""
+	if ta := targetConn.RemoteAddr(); ta != nil {
+		targetAddr = ta.String()
+	}
+	sent, recv, sendErr, recvErr := s.relay(clientConn, targetConn, idle, report, relayReport)
+	if relayDebugLog {
+		log.Printf("[SNI Proxy] relay host=%s client=%s target=%s dur=%s up=%d down=%d send=%s recv=%s",
+			hostname, clientIP, targetAddr, time.Since(relayStart).Round(time.Millisecond),
+			sent, recv, relayCloseReason(sendErr), relayCloseReason(recvErr))
+	}
 }
 
 // dialTarget chooses between the direct dial and a configured hub-side egress.
 // A fail-closed egress never falls back to the direct path: the operator asked
 // for this name to leave through it, and a silent local dial would leak the
-// hub's address. A fail-open egress falls back after a dial error.
-func (s *Server) dialTarget(ctx context.Context, hostname string, addrs []netip.Addr, port int, clientIP string) (net.Conn, error) {
+// hub's address. A fail-open egress falls back after a dial error. The bool
+// reports whether the returned connection actually went through an egress, so
+// the caller can skip TLS fragmentation on that path.
+func (s *Server) dialTarget(ctx context.Context, hostname string, addrs []netip.Addr, port int, clientIP string) (net.Conn, bool, error) {
 	target := RelayDialTarget{Kind: "local"}
 	if s.relayTarget != nil {
 		target = s.relayTarget(hostname, clientIP)
 	}
 	if target.Kind != "egress" || s.egressDialer == nil {
-		return s.dialVetted(ctx, addrs, port)
+		conn, err := s.dialVetted(ctx, addrs, port)
+		return conn, false, err
 	}
 	if target.FailClosed && !target.Healthy {
 		s.refused.Add(1)
 		log.Printf("[SNI Proxy] Refused relay from %s for %s: egress %q is offline and fail-closed", clientIP, hostname, target.EgressName)
-		return nil, errors.New("proxy: fail-closed egress is offline")
+		return nil, false, errors.New("proxy: fail-closed egress is offline")
 	}
 	conn, err := s.egressDialer.Dial(ctx, target.EgressID, hostname, addrs, port)
 	if err == nil {
-		return conn, nil
+		return conn, true, nil
 	}
 	if target.FailClosed {
 		s.refused.Add(1)
 		log.Printf("[SNI Proxy] Refused relay from %s for %s: egress %q failed: %v", clientIP, hostname, target.EgressName, err)
-		return nil, err
+		return nil, false, err
 	}
 	log.Printf("[SNI Proxy] Egress %q failed for %s, falling back to direct: %v", target.EgressName, hostname, err)
-	return s.dialVetted(ctx, addrs, port)
+	conn, err = s.dialVetted(ctx, addrs, port)
+	return conn, false, err
+}
+
+// writeHandshake sends the opening TLS record or HTTP request to the origin.
+//
+// Fragmentation is skipped on an egress dial even when the setting is on. The
+// chunks a SOCKS5 proxy receives are not what the origin sees: the proxy
+// terminates this TCP connection and opens its own, so splitting here buys no
+// DPI evasion. It also actively breaks paths with a short ClientHello budget —
+// a home UK proxy answered CONNECT and then never completed the handshake when
+// 1.5 KiB arrived as 64 chunks spread over 300 ms, while the same record in one
+// write was relayed in under a second. Direct dials keep the old behaviour.
+func (s *Server) writeHandshake(conn net.Conn, data []byte, isTLS, viaEgress bool) error {
+	if isTLS && !viaEgress && s.settings.EnableFragmentation && s.settings.FragmentSize > 0 {
+		return SendFragmented(conn, data, s.settings.FragmentSize, s.settings.FragmentDelayMs)
+	}
+	_, err := conn.Write(data)
+	return err
 }
 
 // relayDialFunc is the injectable dial primitive used by the vetted-dial tests.
@@ -906,7 +963,7 @@ func dialAddress(addr netip.Addr, port int) string {
 // will never produce another byte. report, when non-nil, is called from both
 // directions with each chunk of accounted traffic and must be safe for concurrent
 // use.
-func (s *Server) relay(clientConn, targetConn net.Conn, idle time.Duration, report func(uint64), relayReport func(uint64, bool)) {
+func (s *Server) relay(clientConn, targetConn net.Conn, idle time.Duration, report func(uint64), relayReport func(uint64, bool)) (sent, recv uint64, sendErr, recvErr error) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 
@@ -943,7 +1000,10 @@ func (s *Server) relay(clientConn, targetConn net.Conn, idle time.Duration, repo
 			defer relayBufPool.Put(b)
 			buf = *b
 		}
-		s.bytesSent.Add(copyIdle(targetConn, clientConn, buf, idle, sendReport))
+		n, err := copyIdle(targetConn, clientConn, buf, idle, sendReport)
+		s.bytesSent.Add(n)
+		sent = n
+		sendErr = err
 	}()
 
 	go func() {
@@ -956,10 +1016,14 @@ func (s *Server) relay(clientConn, targetConn net.Conn, idle time.Duration, repo
 			defer relayBufPool.Put(b)
 			buf = *b
 		}
-		s.bytesRecv.Add(copyIdle(clientConn, targetConn, buf, idle, recvReport))
+		n, err := copyIdle(clientConn, targetConn, buf, idle, recvReport)
+		s.bytesRecv.Add(n)
+		recv = n
+		recvErr = err
 	}()
 
 	wg.Wait()
+	return sent, recv, sendErr, recvErr
 }
 
 // copyIdle is io.CopyBuffer with an inactivity deadline refreshed per chunk. It
@@ -972,7 +1036,7 @@ func (s *Server) relay(clientConn, targetConn net.Conn, idle time.Duration, repo
 // hook the meter needs. It still honours the idle timeout — a ReadFrom call with
 // no data within idle returns a timeout, and only a call that also moved bytes
 // resets the window.
-func copyIdle(dst, src net.Conn, buf []byte, idle time.Duration, report func(uint64)) uint64 {
+func copyIdle(dst, src net.Conn, buf []byte, idle time.Duration, report func(uint64)) (uint64, error) {
 	if report == nil {
 		if dt, ok := dst.(*net.TCPConn); ok {
 			if st, ok := src.(*net.TCPConn); ok {
@@ -1016,11 +1080,11 @@ func copyIdle(dst, src net.Conn, buf []byte, idle time.Duration, report func(uin
 				}
 			}
 			if werr != nil {
-				return total
+				return total, werr
 			}
 		}
 		if rerr != nil {
-			return total
+			return total, rerr
 		}
 	}
 }
@@ -1030,7 +1094,7 @@ func copyIdle(dst, src net.Conn, buf []byte, idle time.Duration, report func(uin
 // twice. The idle deadline is still refreshed per ReadFrom call: the call only
 // returns after an idle timeout, and a call that moved bytes is treated as
 // activity and retried.
-func copySpliceIdle(dst, src *net.TCPConn, idle time.Duration) uint64 {
+func copySpliceIdle(dst, src *net.TCPConn, idle time.Duration) (uint64, error) {
 	var total uint64
 	for {
 		if idle > 0 {
@@ -1044,12 +1108,12 @@ func copySpliceIdle(dst, src *net.TCPConn, idle time.Duration) uint64 {
 			total += uint64(n)
 		}
 		if err == nil {
-			return total
+			return total, nil
 		}
 		if ne, ok := err.(net.Error); ok && ne.Timeout() && n > 0 {
 			continue
 		}
-		return total
+		return total, err
 	}
 }
 

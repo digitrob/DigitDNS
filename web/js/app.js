@@ -13194,7 +13194,7 @@ function renderEgressSubcard(e) {
       </div>
 
       <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-        <button type="button" class="panel-btn panel-btn-sm panel-btn-neutral" data-egress-test="${escapeHTML(e.id)}" title="Open a connection through this egress">
+        <button type="button" class="panel-btn panel-btn-sm panel-btn-neutral" data-egress-test="${escapeHTML(e.id)}" title="Complete a TLS handshake through this egress">
           <i data-feather="activity" class="w-3.5 h-3.5"></i> Test connection
         </button>
         <span class="shrink-0 px-2 py-0.5 rounded border ${escapeHTML(latencyBadge.cls)} text-[10px] font-bold font-mono whitespace-nowrap" title="${escapeHTML(latencyBadge.title)}">${escapeHTML(latencyBadge.text)}</span>

@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.13.4] — Egress traffic no longer dies in the TLS handshake
+
+An egress-correctness patch. A SOCKS5 or WireGuard path could report `online` while every connection through it carried bytes one way and returned none.
+
+### Fixed
+- **SOCKS5 and WireGuard egress no longer fragment the TLS ClientHello.** Fragmentation is meant to defeat on-path SNI inspection, but an egress proxy terminates the hub's TCP connection and opens its own, so splitting the record there bought nothing — and broke paths with a short ClientHello budget. A home UK SOCKS5 proxy accepted the CONNECT, reported success, and then never completed the handshake when a 1.5 KiB ClientHello arrived as 64 chunks over ~300 ms; the same record in one write was relayed in under a second. Direct dials keep the DPI-evasion behaviour unchanged.
+- **The egress health probe now completes a TLS handshake.** It used to stop after the CONNECT reply, so a proxy that accepted the request and then stalled still reported `online` — exactly the state that made a dead egress look healthy in the panel. Health now means bytes flow, and the failure reason reaches `last_error` in the web panel and the Android app.
+
+### Added
+- **`DIGITDNS_RELAY_DEBUG=1`** traces one line per completed relay (host, client, target, duration, bytes each way, close reason). Off by default.
+- The SNI proxy logs its effective idle timeout, fragmentation and QUIC settings at startup.
+
+### Notes
+- No database schema migration is required.
+- The Android companion moves to `android-v5.13.4`, version code 598.
+
+---
+
 ## 🏷️ [v5.13.3] — A rewrite can no longer bypass the relay, and every reply carries a complete envelope
 
 A relay-correctness patch. Two rules that looked right in isolation were quietly wrong in combination: a DNS rewrite outranked the proxy assignment, and locally built replies were missing the envelope fields a forwarder uses to decide whether to trust them.
