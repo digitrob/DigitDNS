@@ -26,7 +26,8 @@ and how to report a problem.
 
 | Version | Status | Security fixes |
 | :--- | :--- | :--- |
-| `v5.14.0` | Current stable | ✅ Yes |
+| `v5.14.1` | Current stable | ✅ Yes |
+| `v5.14.0` | Superseded | ❌ Upgrade first |
 | `v5.13.6` | Superseded | ❌ Upgrade first |
 | `v5.13.2` | Superseded | ❌ Upgrade first |
 | `v5.13.1` | Superseded | ❌ Upgrade first |

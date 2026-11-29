@@ -211,8 +211,8 @@
   --c-teal-500: 20 184 166;
 
   --bg-main: rgb(var(--c-slate-900));
-  --bg-card: rgba(13, 20, 38, 0.72);
-  --bg-card-hover: rgba(20, 30, 58, 0.9);
+  --bg-card: rgb(13, 20, 38);
+  --bg-card-hover: rgb(20, 30, 58);
   --border-color: rgba(56, 189, 248, 0.16);
   --border-glow: rgba(0, 240, 255, 0.55);
   --text-main: rgb(var(--c-slate-50));
@@ -286,8 +286,8 @@
   --c-cyan-950: 39 39 42;
   --accent-cyan: rgb(var(--c-slate-200));
 
-  --bg-card: rgba(39, 39, 42, 0.78);
-  --bg-card-hover: rgba(45, 45, 48, 0.92);
+  --bg-card: rgb(39, 39, 42);
+  --bg-card-hover: rgb(45, 45, 48);
   --border-color: rgba(161, 161, 170, 0.18);
   --border-glow: rgba(255, 255, 255, 0.22);
   --page-glow-cyan: rgba(255, 255, 255, 0.04);
@@ -434,11 +434,14 @@
   --c-rose-500: 190 18 60;
   --c-teal-500: 17 94 89;
 
-  /* Cards are opaque here on purpose. The glass effect is a dark-theme device: a 72%
-     translucent white card over a white page shows nothing through it but costs the
-     same backdrop-filter repaint, and on a phone that repaint is the scroll jank. */
-  --bg-card: rgba(255, 255, 255, 0.92);
-  --bg-card-hover: rgba(255, 255, 255, 1);
+  /* Cards are opaque in every theme on purpose: a translucent card over a fixed
+     gradient cost a backdrop-filter capture and a 24px blur on every repaint, on
+     every card. The stats poll runs at 1 Hz and the Domains table re-renders, so
+     that was the most expensive thing on the page — and on Chromium-based
+     browsers it surfaced as flicker. The borders, glow and shadows carry the look;
+     the sidebar and modal backdrops keep their blur. */
+  --bg-card: rgb(255, 255, 255);
+  --bg-card-hover: rgb(255, 255, 255);
   --border-color: rgba(15, 23, 42, 0.1);
   --border-glow: rgba(8, 145, 178, 0.45);
   --accent-cyan: rgb(var(--c-cyan-400));
@@ -546,28 +549,26 @@ body::before {
   pointer-events: none;
   /* 0 in the light theme, which also lets the browser skip compositing the layer. */
   opacity: var(--scanline-opacity);
-  /* Promote the overlay to its own composited layer and box its invalidation to
-     itself, so a repaint underneath it (the stats poll, the chart, the stream)
-     cannot force Chromium to re-rasterize the whole fixed layer in step.
+  /* Contain the overlay's invalidation without promoting it for the page's
+     lifetime. `will-change: opacity` used to sit here, but nothing animates the
+     opacity after load: the promotion only made the compositor blend a
+     full-viewport layer on every frame, on top of the blurred cards, which is
+     exactly the work that produced flicker in Chromium-based browsers.
      layout paint, not strict: strict adds size containment, which is wrong for
      a fixed inset:0 overlay whose size comes from its offsets. */
-  will-change: opacity;
   contain: layout paint;
 }
 
 /* Glassmorphic Cyber Panels */
 .glass-panel {
   background: var(--bg-card);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);
   /* Only the two properties the hover state actually changes are transitioned.
      `transition: all` also animated layout (height) whenever a panel's content
-     changed size, which forced a reflow each stats tick; `contain: paint` boxes
-     a child text update so it cannot invalidate the blurred backdrop region
-     beyond this panel. */
+     changed size, which forced a reflow each stats tick; `contain: paint` still
+     boxes a child text update so it cannot invalidate the rest of the page. */
   transition: border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   contain: paint;
   position: relative;
@@ -580,8 +581,6 @@ body::before {
 
 .glass-card-static {
   background: var(--bg-card);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);
@@ -3958,8 +3957,6 @@ html[data-boot-tab] #tab-stream:not(.hidden) {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--card-shadow);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
   contain: paint;
 }
 
@@ -5344,6 +5341,27 @@ textarea.panel-field {
   align-self: center;
 }
 .proxied-bulk-option .relay-flag { margin-top: 0; }
+/* The relay menu is wider than the shared bulk menu: an egress row carries a
+   name, a kind suffix ("· WireGuard") and a count, and 14rem truncated names
+   that fit everywhere else. It also has to stay inside the card: .panel-card
+   uses `contain: paint`, which clips anything past the card edge, so the menu
+   cannot hang over it. On widths where the trigger sits at the right end of the
+   chip row it opens right-aligned and grows leftwards; once the chip row wraps
+   (phones and narrow tablets) the trigger can sit at the left edge instead, and
+   the menu switches to left-aligned. The viewport cap keeps it on screen either
+   way. */
+#proxied-relay-filter-menu {
+  left: auto;
+  right: 0;
+  min-width: 16.5rem;
+  max-width: min(24rem, calc(100vw - 2.5rem));
+}
+@media (max-width: 1023px) {
+  #proxied-relay-filter-menu {
+    left: 0;
+    right: auto;
+  }
+}
 /* The relay filter sits in the chip row. The selected state is carried by
    aria-selected so the class attribute stays static (the escaping sweep treats
    every class interpolation as potentially operator-controlled). */

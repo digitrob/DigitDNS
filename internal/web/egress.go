@@ -110,6 +110,39 @@ func (ws *WebServer) handleEgressByID(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if action == "secret" {
+			item, ok, err := ws.db.GetEgress(id)
+			if err != nil {
+				httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if !ok {
+				httpx.WriteJSONError(w, http.StatusNotFound, "egress not found")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			switch item.Kind {
+			case database.EgressKindSOCKS5:
+				if item.Password == "" {
+					httpx.WriteJSONError(w, http.StatusConflict, "this egress has no stored password")
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"kind": "socks5", "address": item.Address,
+					"username": item.Username, "password": item.Password,
+				})
+			case database.EgressKindWireGuard:
+				if item.Config == "" {
+					httpx.WriteJSONError(w, http.StatusConflict, "this egress has no stored configuration")
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"kind": "wireguard", "config": item.Config})
+			default:
+				httpx.WriteJSONError(w, http.StatusConflict, "this egress has no copyable credential")
+			}
+			return
+		}
 		if action != "" {
 			httpx.WriteJSONError(w, http.StatusBadRequest, "unexpected action "+action)
 			return

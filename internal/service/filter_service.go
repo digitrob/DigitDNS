@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	filterFetchTimeout   = 30 * time.Second
+	filterFetchTimeout   = 2 * time.Minute
 	filterMaxBytes       = 64 << 20
 	filterUpdateCheck    = 15 * time.Minute
 	filterListNameMax    = 80
@@ -766,6 +766,30 @@ func (s *FilterService) rebuild() {
 }
 
 func (s *FilterService) fetch(rawURL, etag, lastModified string) (body, newETag, newLastModified string, notModified bool, err error) {
+	body, newETag, newLastModified, notModified, err = s.fetchOnce(rawURL, etag, lastModified)
+	if err == nil {
+		return body, newETag, newLastModified, notModified, nil
+	}
+	// GitHub's raw host is the source of every bundled preset, and a host whose
+	// resolver is a VPN's or a filtering DNS server can fail to reach it while a
+	// CDN still answers. The mirror is a fallback, not a replacement: the
+	// primary error is what surfaces when both fail.
+	mirror := githubRawMirror(rawURL)
+	if mirror == "" {
+		return "", "", "", false, err
+	}
+	mBody, mETag, mModified, mNotModified, mErr := s.fetchOnce(mirror, "", "")
+	if mErr != nil {
+		return "", "", "", false, err
+	}
+	log.Printf("[Filters] %s: primary download failed (%v); used the CDN mirror", rawURL, err)
+	return mBody, mETag, mModified, mNotModified, nil
+}
+
+// fetchOnce performs one list download against one URL. Kept separate from the
+// mirror wrapper so a failed primary keeps its own error and the retry does not
+// carry a validator that belongs to a different host.
+func (s *FilterService) fetchOnce(rawURL, etag, lastModified string) (body, newETag, newLastModified string, notModified bool, err error) {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", "", "", false, err
@@ -797,6 +821,25 @@ func (s *FilterService) fetch(rawURL, etag, lastModified string) (body, newETag,
 		return "", "", "", false, fmt.Errorf("list is larger than %d bytes", filterMaxBytes)
 	}
 	return string(data), resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"), false, nil
+}
+
+// githubRawMirror rewrites a raw.githubusercontent.com URL to jsDelivr's CDN
+// form. jsDelivr serves the same repository bytes from a different host, which
+// is what lets an install whose DNS cannot resolve GitHub keep updating its
+// blocklists. Any other URL returns "" and keeps the original error.
+func githubRawMirror(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if !strings.EqualFold(u.Host, "raw.githubusercontent.com") {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 {
+		return ""
+	}
+	return "https://cdn.jsdelivr.net/gh/" + parts[0] + "/" + parts[1] + "@" + parts[2] + "/" + strings.Join(parts[3:], "/")
 }
 
 func validateListURL(raw string) error {

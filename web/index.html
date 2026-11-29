@@ -845,7 +845,7 @@
 
       <div>
         <label for="bulk-import-file" class="block text-[11px] font-semibold text-slate-400 mb-1">Load from a file (optional)</label>
-        <input type="file" id="bulk-import-file" accept=".txt,.csv,.list,text/plain"
+        <input type="file" id="bulk-import-file" accept=".txt,.csv,.list,.json,text/plain,application/json"
           class="w-full text-xs text-slate-300 file:me-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-200 file:text-xs file:font-semibold hover:file:bg-slate-700">
       </div>
 
@@ -3380,6 +3380,19 @@ async function onBuySubscription(ctx, username) {
                 <span class="slider"></span>
               </label>
             </div>
+          </div>
+
+          <div class="space-y-2 border-t border-slate-800 pt-4">
+            <label for="server-public-ip-input" class="block text-[11px] font-semibold text-slate-400">
+              Public IPv4 <span class="text-slate-500">(proxied redirects and subscriber links)</span>
+            </label>
+            <div class="flex gap-2">
+              <input id="server-public-ip-input" type="text" inputmode="decimal" spellcheck="false" autocomplete="off"
+                placeholder="203.0.113.10" class="panel-field flex-1 font-mono text-[11px]">
+              <button id="save-server-public-ip-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0">Save</button>
+            </div>
+            <p class="text-[10px] text-slate-500">Detected at startup. Set it explicitly when the server is behind NAT and the startup probe cannot reach the internet.</p>
+            <p id="server-public-ip-status" class="text-[11px] text-slate-400"></p>
           </div>
 
           <div class="space-y-2 border-t border-slate-800 pt-4">

@@ -215,6 +215,9 @@ func TestGeneratedPasswordShapePassesPolicy(t *testing.T) {
 // attacker can impose. This is not a strict assertion about hardware; it fails
 // only if the work factor has drifted somewhere absurd.
 func TestVerifyPasswordCostIsBounded(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("timing assertion is not meaningful with the race detector's instrumentation")
+	}
 	encoded, err := HashPassword("timing-probe-pass-5")
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)

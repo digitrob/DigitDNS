@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.14.1] — DoT crash fix, certificate card, and background fetches that finish
+
+A patch release for 5.14.0's first-run wizard.
+
+### Fixed
+- **A remote DoT crash.** Clearing the dedicated DoH/DoT domain installed a typed-nil `CertSource`: the interface was non-nil, the nil check passed, and `tls.Config.GetCertificate` was bound to a nil receiver. The next handshake on port 853 panicked the daemon. The source is normalised in main's rebind closure, in the DNS server's setter and with a nil-receiver guard on the holder, covered by regression tests.
+- **The Certificate source card now applies to DoH/DoT.** Applying a PEM pair under `DoH / DoT` always sets `tls.dot_domain`, installs the holder and rebinds the listeners; previously the certificate could be recorded while the DoT domain stayed empty, so the listeners kept the panel pair until the card above was used.
+- **The plain-HTTP notice disappears once a domain is configured.** It was keyed to `panel_exposure`, which remains `public-http` after the listener switched to HTTPS.
+- **Public IPv4 detection.** `1.1.1.1/cdn-cgi/trace` is probed first (IP literal, no DNS), the budget is 12 seconds, a placeholder is retried in the background after boot, an operator value is never overwritten, and `-public-ip` is persisted.
+- **Editable Public IPv4 in Settings.** The API already accepted `public_ip`; the dashboard now has the field.
+- **GeoIP updates.** Mirrors are tried in order (jsDelivr first, GitHub last), failures retry on a 15-minute-to-daily backoff, and a shutdown's `context canceled` is no longer recorded as a GeoIP failure.
+- **Blocklist downloads.** The fetch budget is two minutes instead of thirty seconds, `raw.githubusercontent.com` falls back to the jsDelivr mirror, and a list can be deleted while an update is running instead of the delete button being disabled for the whole download.
+- **The Add hub form no longer disappears.** The agents poll rebuilt the relay-hub list every few seconds and wiped an in-progress card; unsaved and focused cards now win over the poll, and explicit saves/deletes/toggles repaint immediately.
+
+### Added
+- **Copy credentials between installs.** An egress card's key button copies the SOCKS5 password or the WireGuard configuration, and a relay hub card copies its stored agent key, so the same exit or relay can be registered on another instance without re-typing it. Both endpoints are admin-authenticated and `no-store`; list responses still expose only whether a secret is set.
+- **Bulk import accepts the JSON configuration export.** The file picker now takes `.json` and extracts the target's list (`custom_proxied`, `custom_blocked`, or `custom_records` as rewrite lines), so an export can be re-imported without converting it to CSV.
+
+### Notes
+- No database schema migration is required.
+- The Android companion moves to `android-v5.14.1`, version code 602.
+
+---
+
 ## 🏷️ [v5.14.0] — first-run wizard for every install method
 
 A first-run release. A fresh install starts as a setup wizard instead of a panel with a printed password, in a terminal and in the browser, for every install method.

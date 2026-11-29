@@ -118,3 +118,28 @@ func TestFilterServiceRejectsPrivateURLs(t *testing.T) {
 		t.Fatal("plain HTTP URL was accepted")
 	}
 }
+
+func TestGithubRawMirror(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt",
+			want: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@main/adblock/pro.txt",
+		},
+		{
+			in:   "https://example.com/list.txt",
+			want: "",
+		},
+		{
+			in:   "https://raw.githubusercontent.com/owner/repo",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		if got := githubRawMirror(tc.in); got != tc.want {
+			t.Errorf("githubRawMirror(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

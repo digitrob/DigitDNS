@@ -190,3 +190,36 @@ func TestEgressListNeverCarriesSecrets(t *testing.T) {
 		t.Fatalf("list is missing a kind: %s", body)
 	}
 }
+
+// The copy action needs the password in clear, but only on an explicit,
+// authenticated request. The list and item responses keep masking it.
+func TestEgressSecretEndpointReturnsTheStoredPassword(t *testing.T) {
+	ws := newAgentWebServer(t)
+	id := createEgress(t, ws, `{
+		"kind":"socks5","name":"NL proxy","country":"NL",
+		"address":"10.0.0.5:1080","username":"alice","password":"hunter2"
+	}`)
+
+	rec := doJSON(t, ws.handleEgressByID, http.MethodGet, "/api/egresses/"+id+"/secret", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("secret: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var payload struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Password != "hunter2" || payload.Username != "alice" {
+		t.Fatalf("secret payload = %+v", payload)
+	}
+
+	missing := doJSON(t, ws.handleEgressByID, http.MethodGet, "/api/egresses/egress-does-not-exist/secret", "", nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown egress secret: %d, want 404", missing.Code)
+	}
+}

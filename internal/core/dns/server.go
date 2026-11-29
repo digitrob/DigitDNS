@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -459,11 +460,30 @@ func (s *Server) startDoT() error {
 // so the live listener resolves the pair at handshake time — a Swap on the
 // holder reaches every already-serving listener with no rebind.
 func applyDOTCertSource(cfg *tls.Config, src CertSource) {
-	if src == nil {
+	if isNilCertSource(src) {
 		return
 	}
 	cfg.GetCertificate = src.GetCertificate
 	cfg.Certificates = nil
+}
+
+// isNilCertSource reports whether src is nil or a typed nil pointer inside the
+// interface. The distinction is load-bearing: the web layer passes a
+// *certHolder through a *certHolder-typed callback, so "no dedicated DoH/DoT
+// certificate" arrives as a nil pointer wrapped in a non-nil CertSource. The
+// plain `src == nil` test missed it, installed src.GetCertificate (a method
+// value bound to a nil receiver), and the first DoT handshake panicked the
+// daemon. Every path that installs a source goes through this check.
+func isNilCertSource(src CertSource) bool {
+	if src == nil {
+		return true
+	}
+	v := reflect.ValueOf(src)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
 }
 
 // SetDOTCertSource wires the dedicated DoH/DoT certificate source. Call
@@ -471,6 +491,9 @@ func applyDOTCertSource(cfg *tls.Config, src CertSource) {
 // Passing nil detaches a dedicated source so the listeners fall back to the
 // panel certificate — the clear-the-dot-domain gesture depends on that.
 func (s *Server) SetDOTCertSource(src CertSource) {
+	if isNilCertSource(src) {
+		src = nil
+	}
 	s.tlsMu.Lock()
 	s.dotCertSource = src
 	s.tlsMu.Unlock()

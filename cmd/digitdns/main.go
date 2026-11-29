@@ -394,14 +394,16 @@ func main() {
 	if *webPort > 0 {
 		serverSettings.WebPort = *webPort
 	}
-	if *publicIP != "" {
+	publicIPOverridden := false
+	if *publicIP != "" && serverSettings.PublicIP != *publicIP {
 		serverSettings.PublicIP = *publicIP
+		publicIPOverridden = true
 	}
 
 	// settingsDirty collects every reason the "server" record needs rewriting, so
 	// the daemon persists once, at the end, after the password has been hashed.
 	// Writing earlier would put the plaintext on disk on the very first run.
-	settingsDirty := !serverWasPersisted
+	settingsDirty := !serverWasPersisted || publicIPOverridden
 
 	// A missing master API key is not the same failure as a wrong one, and it used
 	// to look identical from outside — see ensureAPIKey.
@@ -509,6 +511,9 @@ func main() {
 		if err := db.SetSetting("server", serverSettings); err != nil {
 			log.Printf("[Main] Warning: could not persist server settings: %v", err)
 		}
+	}
+	if isPlaceholderPublicIP(serverSettings.GetPublicIP()) {
+		go retryPublicIPDetection(db, serverSettings)
 	}
 	// 5. Initialize Core Engine & Services
 	c := cache.NewCache(dnsSettings.CacheSize, dnsSettings.CacheMinTTL, dnsSettings.CacheMaxTTL)
@@ -1163,7 +1168,16 @@ func main() {
 	// back to the panel pair. Set + rebind under the DNS server's own lock is
 	// what keeps the stored record and the live listeners the same fact.
 	webServer.SetDOTCertHolder(dotHolder, func(src *internalWeb.CertHolder) error {
-		dnsServer.SetDOTCertSource(src)
+		// src is *certHolder-typed, so a cleared dedicated domain arrives as a
+		// typed nil. Passing it straight through made the interface non-nil and
+		// installed a method value on a nil receiver — a panic on the next DoT
+		// handshake. The DNS server also normalises this now; converting here
+		// keeps the call site honest.
+		if src == nil {
+			dnsServer.SetDOTCertSource(nil)
+		} else {
+			dnsServer.SetDOTCertSource(src)
+		}
 		return dnsServer.RebindTLS()
 	})
 	// The transport card applies DoQ/DoH3 changes to the running server. Tokens
@@ -1785,33 +1799,81 @@ func loadPersistedRules(db *database.DB, m *matcher.Matcher) {
 // detectPublicIP probes well-known echo services for this host's public IPv4.
 // Bounded by a total budget so a hung endpoint cannot delay daemon start.
 func detectPublicIP() string {
-	endpoints := []string{
-		"https://api.ipify.org",
-		"https://ifconfig.me/ip",
-		"https://icanhazip.com",
-		"https://checkip.amazonaws.com",
+	// 1.1.1.1/cdn-cgi/trace is first on purpose: it is an IP literal, so a host
+	// whose system resolver is slow, filtered, or still coming up (containers
+	// start alongside their network) can still answer. The DNS-based echo
+	// services below were the only probes before, and a resolver timeout at boot
+	// left 127.0.0.1 in the record until the next restart.
+	type probe struct {
+		url    string
+		prefix string
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	deadline := time.Now().Add(5 * time.Second)
-	for _, ep := range endpoints {
+	probes := []probe{
+		{"https://1.1.1.1/cdn-cgi/trace", "ip="},
+		{"https://api.ipify.org", ""},
+		{"https://ifconfig.me/ip", ""},
+		{"https://icanhazip.com", ""},
+		{"https://checkip.amazonaws.com", ""},
+	}
+	client := &http.Client{Timeout: 4 * time.Second}
+	deadline := time.Now().Add(12 * time.Second)
+	for _, p := range probes {
 		if time.Now().After(deadline) {
 			break
 		}
-		resp, err := client.Get(ep)
+		resp, err := client.Get(p.url)
 		if err != nil {
 			continue
 		}
-		buf, readErr := io.ReadAll(io.LimitReader(resp.Body, 128))
+		buf, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
 		_ = resp.Body.Close()
 		if readErr != nil || resp.StatusCode != http.StatusOK {
 			continue
 		}
 		ipStr := strings.TrimSpace(string(buf))
+		if p.prefix != "" {
+			ipStr = ""
+			for _, line := range strings.Split(string(buf), "\n") {
+				if strings.HasPrefix(line, p.prefix) {
+					ipStr = strings.TrimSpace(strings.TrimPrefix(line, p.prefix))
+					break
+				}
+			}
+		}
 		if parsed := net.ParseIP(ipStr); parsed != nil && parsed.To4() != nil && !parsed.IsLoopback() && !parsed.IsPrivate() {
 			return ipStr
 		}
 	}
 	return ""
+}
+
+// retryPublicIPDetection fills in a placeholder public IPv4 after boot. The
+// first probe runs before a container's network is necessarily routable, so a
+// pass that failed once used to leave 127.0.0.1 in the record until the operator
+// restarted the daemon by hand. A value the operator sets in the dashboard (or
+// with -public-ip) is never overwritten: the loop stops the moment the stored
+// address is no longer a placeholder.
+func retryPublicIPDetection(db *database.DB, s *database.ServerSettings) {
+	for attempt := 0; attempt < 30; attempt++ {
+		time.Sleep(time.Minute)
+		if !isPlaceholderPublicIP(s.GetPublicIP()) {
+			return
+		}
+		ip := detectPublicIP()
+		if ip == "" {
+			continue
+		}
+		err := s.UpdateAndPersist(
+			func(m *database.MutableSettings) { m.PublicIP = ip },
+			func(cur *database.ServerSettings) error { return db.SetSetting("server", cur) },
+		)
+		if err != nil {
+			log.Printf("[Main] Detected public IP %s but could not persist it: %v", ip, err)
+			continue
+		}
+		log.Printf("[Main] Auto-detected public IP after boot: %s", ip)
+		return
+	}
 }
 
 // isPlaceholderPublicIP reports whether the configured public IP is a value that

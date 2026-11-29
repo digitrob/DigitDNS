@@ -62,3 +62,38 @@ func TestRelayModeValidation(t *testing.T) {
 		}
 	}
 }
+
+// The copy button fetches the stored key on demand; the list response keeps
+// masking it, so an operator can reuse the same relay on another hub without
+// the key being present in every list payload.
+func TestRelayHubKeyEndpointReturnsTheStoredKey(t *testing.T) {
+	ws := newAgentWebServer(t)
+	hubs := []database.RelayHubSettings{{
+		ID: "hub-1", HubURL: "https://hub.example:8080", AgentKey: "agt_uk:secret",
+	}}
+	if err := ws.db.SetSetting("relay_hubs", hubs); err != nil {
+		t.Fatalf("seed relay hubs: %v", err)
+	}
+
+	rec := doJSON(t, ws.handleRelayModeByID, http.MethodGet, "/api/relay-mode/hub-1/key", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("key endpoint = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var body struct {
+		AgentKey string `json:"agent_key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AgentKey != "agt_uk:secret" {
+		t.Fatalf("agent_key = %q", body.AgentKey)
+	}
+
+	missing := doJSON(t, ws.handleRelayModeByID, http.MethodGet, "/api/relay-mode/nope/key", "", nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown hub = %d, want 404", missing.Code)
+	}
+}

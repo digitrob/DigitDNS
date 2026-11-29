@@ -140,6 +140,7 @@ func TestUpdateRejectsGarbageAndKeepsOldDatabase(t *testing.T) {
 	dir := t.TempDir()
 	svc := loadFixture(t, dir)
 	svc.source = srv.URL
+	svc.sources = []string{srv.URL}
 
 	if err := svc.Update(context.Background()); err == nil {
 		t.Fatal("Update accepted an HTML page as a database")
@@ -171,6 +172,7 @@ func TestConcurrentLookupDuringSwap(t *testing.T) {
 
 	svc := loadFixture(t, t.TempDir())
 	svc.source = srv.URL
+	svc.sources = []string{srv.URL}
 	ip := net.ParseIP("203.0.113.5")
 
 	var wg sync.WaitGroup

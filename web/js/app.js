@@ -2285,6 +2285,10 @@ function renderConfig(cfg) {
   const pubIP = cfg.server.public_ip || '127.0.0.1';
   const headerIPEl = document.getElementById('header-public-ip');
   if (headerIPEl) headerIPEl.innerText = pubIP;
+  const publicIPInput = document.getElementById('server-public-ip-input');
+  if (publicIPInput && document.activeElement !== publicIPInput) {
+    publicIPInput.value = cfg.server.public_ip || '';
+  }
   // The country rides the same response, so the sidebar flag costs no request.
   renderServerLocation(cfg.server.country);
   if (!geoipStatusLoaded) {
@@ -3134,7 +3138,12 @@ function renderGlobalNotices() {
   // keeps the panel reachable on a LAN or a fresh VPS before a domain exists.
   // It still deserves a standing reminder, because an admin password typed into
   // an http:// form crosses the network in clear text.
-  if (String(currentConfig?.server?.panel_exposure || '') === 'public-http') {
+  // The exposure flag is the wizard's choice, not the live scheme: once a
+  // panel domain is configured Start() forces HTTPS and the flag is ignored.
+  // Reading the flag alone kept the warning on screen after the operator had
+  // already installed the certificate and domain it asks for.
+  const panelDomain = String(currentConfig?.tls?.domain || '').trim();
+  if (String(currentConfig?.server?.panel_exposure || '') === 'public-http' && panelDomain === '') {
     notices.push({
       tone: 'warning',
       text: 'The dashboard is served over plain HTTP. Add a panel domain and certificate in TLS settings — the login password is otherwise sent unencrypted.',
@@ -4371,6 +4380,47 @@ async function saveProxyIPv6Settings() {
   }
 }
 
+async function saveServerPublicIP() {
+  const input = document.getElementById('server-public-ip-input');
+  const status = document.getElementById('server-public-ip-status');
+  const btn = document.getElementById('save-server-public-ip-btn');
+  const ip = (input?.value || '').trim();
+  if (!ip) {
+    showToast('Enter the public IPv4 address.', 'error');
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = 'Saving…';
+  try {
+    const res = await fetch(api('/api/settings'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ public_ip: ip }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the public IP'));
+    const data = await res.json();
+    const saved = data.public_ip || ip;
+    if (!currentConfig.server) currentConfig.server = {};
+    currentConfig.server.public_ip = saved;
+    const headerIPEl = document.getElementById('header-public-ip');
+    if (headerIPEl) headerIPEl.innerText = saved;
+    if (typeof renderServerLocation === 'function') {
+      renderServerLocation(data.country || currentConfig.server.country);
+    }
+    if (status) status.textContent = 'Saved.';
+    markSettingsClean('proxy-ipv6-card');
+    showToast('Public IPv4 saved.', 'success');
+    // A reload refreshes the country flag, snippets and subscription links
+    // that were built from the old address.
+    if (typeof loadConfig === 'function') await loadConfig();
+  } catch (e) {
+    if (status) status.textContent = e.message || 'Could not save the public IP';
+    showToast(e.message || 'Could not save the public IP', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function initProxyIPv6Events() {
   const toggle = document.getElementById('proxy-ipv6-enabled');
   if (toggle && !toggle.dataset.bound) {
@@ -4391,6 +4441,11 @@ function initProxyIPv6Events() {
   if (btn && !btn.dataset.bound) {
     btn.dataset.bound = '1';
     btn.addEventListener('click', saveProxyIPv6Settings);
+  }
+  const ipBtn = document.getElementById('save-server-public-ip-btn');
+  if (ipBtn && !ipBtn.dataset.bound) {
+    ipBtn.dataset.bound = '1';
+    ipBtn.addEventListener('click', saveServerPublicIP);
   }
 }
 
@@ -5375,6 +5430,23 @@ function renderRelayFilterOptions() {
 function closeRelayFilterMenu() {
   document.getElementById('proxied-relay-filter-menu')?.classList.add('hidden');
   document.getElementById('proxied-relay-filter')?.setAttribute('aria-expanded', 'false');
+}
+
+// fitRelayFilterMenu caps the open menu to the room left inside the card.
+// .panel-card uses `contain: paint`, so a menu that reaches past the card's
+// bottom edge is clipped rather than overflowing. The CSS cap is 17rem, which
+// is taller than an empty Domains card: with a few relays the menu would lose
+// its last rows. Measuring the card keeps the menu whole on a short list and
+// leaves the configured cap in place on a full one.
+function fitRelayFilterMenu() {
+  const menu = document.getElementById('proxied-relay-filter-menu');
+  const trigger = document.getElementById('proxied-relay-filter');
+  if (!menu || !trigger) return;
+  menu.style.maxHeight = '';
+  const card = menu.closest('.panel-card');
+  if (!card) return;
+  const available = card.getBoundingClientRect().bottom - trigger.getBoundingClientRect().bottom - 16;
+  menu.style.maxHeight = Math.max(96, Math.min(272, available)) + 'px';
 }
 
 function renderProxiedList() {
@@ -10764,7 +10836,7 @@ function installedActions(list) {
     <button type="button" class="panel-btn panel-btn-neutral" data-filter-update ${updating ? 'disabled' : ''} title="Update now" aria-label="Update ${escapeHTML(name)}">
       <i data-feather="refresh-cw" class="w-3.5 h-3.5"></i>
     </button>
-    <button type="button" class="panel-btn panel-btn-danger" data-filter-delete ${updating ? 'disabled' : ''} title="Delete list" aria-label="Delete ${escapeHTML(name)}">
+    <button type="button" class="panel-btn panel-btn-danger" data-filter-delete title="Delete list" aria-label="Delete ${escapeHTML(name)}">
       <i data-feather="trash-2" class="w-3.5 h-3.5"></i>
     </button>`;
 }
@@ -13346,6 +13418,9 @@ function renderEgressSubcard(e) {
             <div class="agent-meta mt-0.5 truncate" title="${escapeHTML(detail)}">${escapeHTML(detail)}${e.country ? ' · ' + escapeHTML(e.country) : ''}</div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
+            ${(e.password_set || e.config_set) ? `<button type="button" class="agent-icon-btn" data-egress-secret="${escapeHTML(e.id)}" title="Copy credential for another instance" aria-label="Copy credential for ${escapeHTML(e.name || e.id)}">
+              <i data-feather="key" class="w-3.5 h-3.5"></i>
+            </button>` : ''}
             <button type="button" class="agent-icon-btn" data-egress-domains="${escapeHTML(e.id)}" title="Show domains for this egress" aria-label="Show domains for ${escapeHTML(e.name || e.id)}">
               <i data-feather="list" class="w-3.5 h-3.5"></i>
             </button>
@@ -13603,7 +13678,30 @@ async function deleteEgress(id) {
   await loadEgresses();
 }
 
+async function copyEgressSecret(id, btnElement) {
+  try {
+    const res = await fetch(api('/api/egresses/' + encodeURIComponent(id) + '/secret'), {
+      headers: { 'Authorization': `Bearer ${authToken}` }
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'No stored credential to copy.'), 'error');
+      return;
+    }
+    const data = await res.json();
+    const text = data.password || data.config || '';
+    if (!text) {
+      showToast('No stored credential to copy.', 'error');
+      return;
+    }
+    await copyClipboard(text, data.config ? 'WireGuard configuration copied.' : 'Egress password copied.', btnElement);
+  } catch (e) {
+    showToast(e.message || 'Could not copy the credential.', 'error');
+  }
+}
+
 function handleEgressListClick(e) {
+  const secret = e.target.closest('[data-egress-secret]');
+  if (secret) { copyEgressSecret(secret.dataset.egressSecret, secret); return; }
   const domains = e.target.closest('[data-egress-domains]');
   if (domains) { openRelayDomains('egress:' + domains.dataset.egressDomains); return; }
   const refresh = e.target.closest('[data-egress-refresh]');
@@ -13643,7 +13741,7 @@ function relayHubCard(v, isNew) {
   const traffic = humanBytes(Number(view.relay_bytes_in || 0) + Number(view.relay_bytes_out || 0));
   const lastSync = view.last_sync ? egressRelativeAge(view.last_sync) : '—';
   const keyPlaceholder = view.agent_key_set ? 'Saved — leave blank to keep' : 'id:secret from the hub';
-  return `<div class="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3" data-relay-hub data-hub-id="${escapeHTML(view.id || '')}">
+  return `<div class="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3" data-relay-hub data-hub-id="${escapeHTML(view.id || '')}"${isNew ? ' data-relay-new="1"' : ''}>
     <div class="flex items-start justify-between gap-2 flex-wrap">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
@@ -13666,7 +13764,10 @@ function relayHubCard(v, isNew) {
       </label>
       <label class="block">
         <span class="block text-[10px] font-semibold text-slate-400 mb-1">Agent key (write-only)</span>
-        <input data-relay-field="agent_key" type="password" placeholder="${escapeHTML(keyPlaceholder)}" autocomplete="new-password" class="panel-field w-full font-mono">
+        <div class="flex gap-2">
+          <input data-relay-field="agent_key" type="password" placeholder="${escapeHTML(keyPlaceholder)}" autocomplete="new-password" class="panel-field flex-1 min-w-0 font-mono">
+          ${isNew ? '' : `<button type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0" data-relay-action="copy-key" data-hub-id="${escapeHTML(view.id)}" title="Copy agent key" aria-label="Copy agent key"><i data-feather="copy" class="w-3.5 h-3.5"></i></button>`}
+        </div>
       </label>
       <label class="block">
         <span class="block text-[10px] font-semibold text-slate-400 mb-1">Enrolment token (first time only)</span>
@@ -13687,12 +13788,23 @@ function relayHubCard(v, isNew) {
   </div>`;
 }
 
-function renderRelayHubs(views) {
+function renderRelayHubs(views, force = false) {
   relayHubsCache = Array.isArray(views) ? views : [];
   const global = document.getElementById('relay-global-enabled');
   if (global) global.checked = !!relayGlobalEnabled;
   const list = document.getElementById('relay-hubs-list');
   if (!list) return;
+  // The agents poll refreshes this list every few seconds. Replacing the markup
+  // while an operator is filling in an "Add hub" card wiped the URL, key and
+  // token mid-entry — the form simply disappeared. A card that is still unsaved,
+  // or a field that currently has focus, wins over the poll; saving, deleting
+  // and the relay toggle pass force=true so their result is painted at once.
+  if (!force) {
+    const active = document.activeElement;
+    if (list.querySelector('[data-relay-new="1"]') || (active && list.contains(active))) {
+      return;
+    }
+  }
   if (!relayHubsCache.length) {
     list.innerHTML = `<div class="egress-empty"><p>No relay hubs yet — add one to let another DigitDNS use this server as a relay.</p></div>`;
   } else {
@@ -13756,7 +13868,7 @@ async function saveRelayHub(card) {
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the relay hub'));
     const data = await res.json();
-    renderRelayHubs(data.relay_hubs || []);
+    renderRelayHubs(data.relay_hubs || [], true);
     showToast(body.enabled ? 'Relay hub saved — syncing.' : 'Relay hub disabled.', 'success');
   } catch (e) {
     showToast(e.message || 'Could not save the relay hub', 'error');
@@ -13795,7 +13907,7 @@ async function testRelayHub(id, button, badge) {
 
 async function deleteRelayHub(id) {
   if (!id) return;
-  if (!confirmAction('Remove this relay hub? Its clients will stop being relayed.')) return;
+  if (!(await confirmAction('Remove this relay hub? Its clients will stop being relayed.'))) return;
   try {
     const res = await fetch(api('/api/relay-mode/' + encodeURIComponent(id)), {
       method: 'DELETE',
@@ -13803,10 +13915,27 @@ async function deleteRelayHub(id) {
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Could not remove the relay hub'));
     const data = await res.json();
-    renderRelayHubs(data.relay_hubs || []);
+    renderRelayHubs(data.relay_hubs || [], true);
     showToast('Relay hub removed.', 'success');
   } catch (e) {
     showToast(e.message || 'Could not remove the relay hub', 'error');
+  }
+}
+
+async function copyRelayHubKey(id, btnElement) {
+  if (!id) return;
+  try {
+    const res = await fetch(api('/api/relay-mode/' + encodeURIComponent(id) + '/key'), {
+      headers: { 'Authorization': `Bearer ${authToken}` }
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'The agent key is not available; re-enter it or re-enrol.'), 'error');
+      return;
+    }
+    const data = await res.json();
+    await copyClipboard(data.agent_key, 'Agent key copied — paste it into the other hub.', btnElement);
+  } catch (e) {
+    showToast(e.message || 'Could not copy the agent key.', 'error');
   }
 }
 
@@ -13817,6 +13946,7 @@ function handleRelayHubsClick(e) {
   switch (action.dataset.relayAction) {
     case 'save': saveRelayHub(card); break;
     case 'test': testRelayHub(action.dataset.hubId, action, card?.querySelector('[data-relay-ping]')); break;
+    case 'copy-key': copyRelayHubKey(action.dataset.hubId, action); break;
     case 'delete': deleteRelayHub(action.dataset.hubId); break;
   }
 }
@@ -13872,7 +14002,7 @@ function initEgressPage() {
       if (!res.ok) throw new Error(await errorMessage(res, 'Could not change relay mode'));
       const data = await res.json();
       relayGlobalEnabled = data.global_enabled !== false;
-      renderRelayHubs(data.relay_hubs || []);
+      renderRelayHubs(data.relay_hubs || [], true);
       showToast(enabled ? 'Relay mode enabled.' : 'Relay mode disabled.', 'success');
     } catch (err) {
       e.target.checked = !enabled;
@@ -16212,6 +16342,12 @@ function initEventListeners() {
               return;
             }
           }
+          if (purpose === 'dot' && out.domain) {
+            const dotInput = document.getElementById('dot-domain-input');
+            if (dotInput) dotInput.value = out.domain;
+            const served = document.getElementById('cert-domain');
+            if (served) served.value = out.domain;
+          }
           showToast(out.detail || 'Certificate issued and applied.', 'success');
         } else {
           const body = { purpose, source: 'files', domain };
@@ -16246,6 +16382,10 @@ function initEventListeners() {
             showToast(out.error || 'The certificate was refused.', 'error');
             if (statusEl) statusEl.textContent = out.error || 'refused';
             return;
+          }
+          if (purpose === 'dot' && out.domain) {
+            const dotInput = document.getElementById('dot-domain-input');
+            if (dotInput) dotInput.value = out.domain;
           }
           showToast(out.detail || 'Certificate installed and applied.', 'success');
         }
@@ -16437,6 +16577,35 @@ function initEventListeners() {
     return '';
   }
 
+  // domainsFromExportedJSON turns the panel's own configuration export into the
+  // line-per-domain text the bulk importer already understands. The export is a
+  // JSON snapshot (rules.custom_proxied, rules.custom_blocked, custom_records),
+  // and until now the file picker only offered .txt/.csv — so a list exported
+  // from one instance could not be loaded back into another.
+  function domainsFromExportedJSON(text, target) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      return null;
+    }
+    if (Array.isArray(data)) {
+      return data.filter((v) => typeof v === 'string').join('\n');
+    }
+    const rules = (data && data.rules) || {};
+    if (target === 'records') {
+      const records = rules.custom_records || {};
+      return Object.keys(records).sort().map((host) => `${host} ${records[host]}`).join('\n');
+    }
+    // The target decides which list is read. Falling back to another list
+    // would silently import proxied names as blocked (or the reverse), which is
+    // worse than reporting an empty file.
+    let list = [];
+    if (target === 'proxied') list = Array.isArray(rules.custom_proxied) ? rules.custom_proxied : [];
+    if (target === 'blocked') list = Array.isArray(rules.custom_blocked) ? rules.custom_blocked : [];
+    return list.filter((v) => typeof v === 'string').join('\n');
+  }
+
   function openBulkImport(target) {
     bulkImportTarget = target;
     const proxied = target === 'proxied';
@@ -16457,7 +16626,7 @@ function initEventListeners() {
     if (helpEl) {
       helpEl.innerHTML = records
         ? 'One record per line as <code>hostname target</code> — separated by spaces, commas, semicolons or <code>=</code>. Lines starting with <code>#</code> are ignored. A target may be an IPv4/IPv6 address or a hostname (served as a CNAME).'
-        : 'One name per line, or separated by commas, semicolons or spaces. Lines starting with <code>#</code> are ignored. A leading <code>*.</code> covers every subdomain.';
+        : 'One name per line, or separated by commas, semicolons or spaces. Lines starting with <code>#</code> are ignored. A leading <code>*.</code> covers every subdomain. A DigitDNS configuration export (<code>.json</code>) is also accepted.';
     }
     const ta = document.getElementById('bulk-import-textarea');
     if (ta) {
@@ -16601,6 +16770,7 @@ function initEventListeners() {
     closeRelayFilterMenu();
     if (!wasOpen && menu) {
       menu.classList.remove('hidden');
+      fitRelayFilterMenu();
       e.currentTarget.setAttribute('aria-expanded', 'true');
     }
   });
@@ -16768,8 +16938,18 @@ function initEventListeners() {
     const reader = new FileReader();
     reader.onload = () => {
       const ta = document.getElementById('bulk-import-textarea');
-      if (ta) ta.value = String(reader.result || '');
-      setBulkImportStatus('');
+      let text = String(reader.result || '');
+      const looksJSON = /\.json$/i.test(file.name) || /^\s*[\[{]/.test(text);
+      if (looksJSON) {
+        const extracted = domainsFromExportedJSON(text, bulkImportTarget);
+        if (extracted === null) {
+          setBulkImportStatus('That JSON file could not be read as a DigitDNS export.', 'error');
+          return;
+        }
+        text = extracted;
+      }
+      if (ta) ta.value = text;
+      setBulkImportStatus(text ? '' : 'That file contains no domains for this list.', text ? '' : 'error');
     };
     reader.onerror = () => setBulkImportStatus('Could not read that file.', 'error');
     reader.readAsText(file);

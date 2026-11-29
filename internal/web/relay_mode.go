@@ -122,6 +122,32 @@ func (ws *WebServer) handleRelayModeByID(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id, action, _ := strings.Cut(rest, "/")
+	if action == "key" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			httpx.WriteMethodNotAllowed(w, "GET, HEAD")
+			return
+		}
+		hubs, err := ws.loadRelayHubs()
+		if err != nil {
+			httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, h := range hubs {
+			if h.ID != id {
+				continue
+			}
+			if strings.TrimSpace(h.AgentKey) == "" {
+				httpx.WriteJSONError(w, http.StatusConflict, "this hub has no stored agent key; re-enter it or re-enrol")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"agent_key": h.AgentKey, "agent_id": h.AgentID})
+			return
+		}
+		httpx.WriteJSONError(w, http.StatusNotFound, "relay hub not found")
+		return
+	}
 	if action == "test" {
 		if r.Method != http.MethodPost {
 			httpx.WriteMethodNotAllowed(w, "POST")

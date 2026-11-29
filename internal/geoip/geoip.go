@@ -40,7 +40,20 @@ const FileName = "GeoLite2-Country.mmdb"
 // No account or licence key is needed. The data itself is GeoLite2, licensed
 // CC BY-SA 4.0 — see the attribution in NOTICE. Operators can point the service
 // at another URL (including MaxMind's authenticated endpoint) through New.
-const DefaultSource = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-Country.mmdb"
+const DefaultSource = "https://cdn.jsdelivr.net/gh/P3TERX/GeoLite.mmdb@download/GeoLite2-Country.mmdb"
+
+// defaultSources are tried in order when the operator has not pointed the
+// service at a specific URL. GitHub's raw endpoint is the historical default,
+// but a host whose resolver is a VPN's or a filtering DNS server (Tailscale's
+// 100.100.100.100, for example) can fail to resolve github.com while a CDN
+// still answers. The GitHub URLs stay at the end so an install that already
+// works keeps working.
+var defaultSources = []string{
+	DefaultSource,
+	"https://fastly.jsdelivr.net/gh/P3TERX/GeoLite.mmdb@download/GeoLite2-Country.mmdb",
+	"https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-Country.mmdb",
+	"https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-Country.mmdb",
+}
 
 const (
 	// maxDownload caps what an update is willing to read. The real file is ~4 MB;
@@ -74,14 +87,18 @@ type Status struct {
 
 // Service owns one database file and the reader currently answering from it.
 type Service struct {
-	dir    string
-	source string
-	client *http.Client
+	dir     string
+	source  string
+	sources []string
+	client  *http.Client
 
 	// updateMu serialises downloads. A manual "Update now" and the daily loop
 	// can otherwise race for the same temp file.
 	updateMu sync.Mutex
 	etag     string
+	// etagSource records which mirror the stored ETag came from. Sending one
+	// mirror's validator to another could earn a 304 for a file it never sent.
+	etagSource string
 
 	reader     atomic.Pointer[maxminddb.Reader]
 	buildEpoch atomic.Int64
@@ -92,11 +109,20 @@ type Service struct {
 // New creates a service rooted at dir. source may be empty to disable updates
 // (a hand-placed file still loads and answers lookups).
 func New(dir, source string) *Service {
-	return &Service{
+	s := &Service{
 		dir:    dir,
 		source: source,
 		client: &http.Client{Timeout: 75 * time.Second},
 	}
+	switch source {
+	case "":
+		// No update source: a hand-placed file still loads and answers.
+	case DefaultSource:
+		s.sources = append([]string(nil), defaultSources...)
+	default:
+		s.sources = []string{source}
+	}
+	return s
 }
 
 // Path is where the database lives on disk.
@@ -176,25 +202,51 @@ func (s *Service) Status() Status {
 // a failed download keeps the previous database and records the error for the
 // status card. Safe to call concurrently with lookups and other updates.
 func (s *Service) Update(ctx context.Context) error {
-	if s.source == "" {
+	if len(s.sources) == 0 {
 		return errors.New("geoip: no update source configured")
 	}
 
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.source, nil)
+	// Try every mirror before reporting a failure. A resolver that cannot reach
+	// github.com is exactly the environment this list exists for, and one dead
+	// mirror should not leave the status card red when the next one answers.
+	var problems []string
+	for _, source := range s.sources {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := s.updateFrom(ctx, source)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			// A shutdown or a superseded manual run is not a GeoIP failure;
+			// recording it turned a clean restart into a scary red card.
+			return ctx.Err()
+		}
+		problems = append(problems, err.Error())
+	}
+	return s.fail(errors.New(strings.Join(problems, "; ")))
+}
+
+// updateFrom performs one download attempt against one mirror. It never records
+// a status error itself: the caller only fails after every mirror has been
+// tried, so the status card describes the service, not the last mirror.
+func (s *Service) updateFrom(ctx context.Context, source string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		return s.fail(fmt.Errorf("geoip: build request: %w", err))
+		return fmt.Errorf("geoip: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/octet-stream")
-	if s.etag != "" {
+	if s.etag != "" && s.etagSource == source {
 		req.Header.Set("If-None-Match", s.etag)
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return s.fail(fmt.Errorf("geoip: download: %w", err))
+		return fmt.Errorf("geoip: download %s: %w", source, err)
 	}
 	defer resp.Body.Close()
 
@@ -203,38 +255,39 @@ func (s *Service) Update(ctx context.Context) error {
 		return nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return s.fail(fmt.Errorf("geoip: source answered %s", resp.Status))
+		return fmt.Errorf("geoip: %s answered %s", source, resp.Status)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
 	if err != nil {
-		return s.fail(fmt.Errorf("geoip: read body: %w", err))
+		return fmt.Errorf("geoip: read body from %s: %w", source, err)
 	}
 	if len(body) > maxDownload {
-		return s.fail(fmt.Errorf("geoip: database is larger than %d bytes", maxDownload))
+		return fmt.Errorf("geoip: database from %s is larger than %d bytes", source, maxDownload)
 	}
 
 	// Parse before persisting: a captive-portal HTML page must never replace a
 	// working database, and FromBytes validates the whole structure.
 	reader, err := maxminddb.FromBytes(body)
 	if err != nil {
-		return s.fail(fmt.Errorf("geoip: invalid database: %w", err))
+		return fmt.Errorf("geoip: invalid database from %s: %w", source, err)
 	}
 
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return s.fail(fmt.Errorf("geoip: create %s: %w", s.dir, err))
+		return fmt.Errorf("geoip: create %s: %w", s.dir, err)
 	}
 	path := s.Path()
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return s.fail(fmt.Errorf("geoip: write %s: %w", tmp, err))
+		return fmt.Errorf("geoip: write %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		return s.fail(fmt.Errorf("geoip: replace %s: %w", path, err))
+		return fmt.Errorf("geoip: replace %s: %w", path, err)
 	}
 
 	s.etag = resp.Header.Get("ETag")
+	s.etagSource = source
 	if s.etag != "" {
 		_ = os.WriteFile(path+".etag", []byte(s.etag), 0o644)
 	}
@@ -243,33 +296,50 @@ func (s *Service) Update(ctx context.Context) error {
 	s.updatedAt.Store(time.Now().Unix())
 	s.clearErr()
 
-	log.Printf("[GeoIP] database updated from %s (%s)", s.source, s.Status().DatabaseDate)
+	log.Printf("[GeoIP] database updated from %s (%s)", source, s.Status().DatabaseDate)
 	return nil
 }
 
 // StartUpdater refreshes the database in the background. It returns immediately;
 // the goroutine stops when ctx is cancelled. Nothing it does is fatal.
 func (s *Service) StartUpdater(ctx context.Context) {
-	if s.source == "" {
+	if len(s.sources) == 0 {
 		return
 	}
 	go func() {
-		select {
-		case <-time.After(initialDelay):
-		case <-ctx.Done():
-			return
-		}
+		delay := initialDelay
 		for {
-			if s.stale() {
-				if err := s.Update(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("[GeoIP] update failed: %v", err)
-				}
-			}
 			select {
-			case <-time.After(refreshInterval):
+			case <-time.After(delay):
 			case <-ctx.Done():
 				return
 			}
+			if ctx.Err() != nil {
+				return
+			}
+			if !s.stale() {
+				delay = refreshInterval
+				continue
+			}
+			if err := s.Update(ctx); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				log.Printf("[GeoIP] update failed: %v", err)
+				// A failed download is retried on a network-friendly schedule:
+				// 15 minutes, then doubling up to the daily refresh. The old
+				// loop waited a full day after one DNS hiccup at boot.
+				if delay < 15*time.Minute {
+					delay = 15 * time.Minute
+				} else {
+					delay *= 2
+					if delay > refreshInterval {
+						delay = refreshInterval
+					}
+				}
+				continue
+			}
+			delay = refreshInterval
 		}
 	}()
 }

@@ -38,6 +38,14 @@ func newCertHolder(cert *tls.Certificate) *certHolder {
 // certificate returns nil and the handshake itself errors, which is the
 // pre-v2.2.0 behaviour of a config with no pair.
 func (h *certHolder) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	// A nil receiver must not take the process down. This used to be reachable
+	// through a typed-nil CertSource: the interface compared non-nil, the method
+	// value bound a nil *certHolder, and the first DoT handshake crashed the
+	// daemon. The type systems upstream now normalise that, but a handshake is
+	// the wrong place to discover a second path to the same state.
+	if h == nil {
+		return nil, nil
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.cert, nil
