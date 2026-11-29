@@ -1,40 +1,59 @@
-# DigitDNS v5.13.6 — AmneziaWG 3.x egress and a relay-aware Domains list
+# DigitDNS v5.14.0 — first-run wizard for every install method
 
-A feature release. Egress can now leave through AmneziaWG, imported from the link the Amnezia app already produces, and the Domains table answers the question an operator asks first: what actually exits through this relay?
+A first-run release. A fresh install no longer starts as a panel with a password printed into a log: it starts as a setup wizard. The same wizard runs in a terminal and in the browser, creates the administrator, chooses how the panel is exposed, and seeds DNS — no JSON or YAML editing.
 
-## AmneziaWG 3.x, imported from a link
+## No default password, and no panel before setup
 
-The WireGuard egress now runs on AmneziaWG's Go implementation, so a stored configuration may carry the whole 3.x parameter set: `Jc`, `Jmin`/`Jmax`, `S1`–`S4`, `H1`–`H4`, `I1`–`I5`, header protection, content padding, random trailers, cookie suppression and the AWG timings. A plain WireGuard configuration is unchanged — with no AWG fields the device behaves exactly like upstream WireGuard — and an existing egress keeps working without an edit.
+A database that has never been configured now carries a `setup` marker and the daemon starts a **setup listener instead of the panel**. Nothing else is exposed: the DNS, DoH/DoT and relay listeners start only after the wizard is finished, and the panel starts in the same process — a container does not restart.
 
-The egress form accepts the client `vpn://` link the Amnezia app exports. The hub:
+- **Container or systemd:** the log carries a one-time link, `http://<host>:<port>/setup/<token>`.
+- **Terminal:** the same wizard runs inline (`docker run -it`, `digitdns -setup`, the interactive installer), with masked password entry.
 
-- decodes the Qt envelope (base64url + a four-byte length + zlib),
-- picks the AmneziaWG/WireGuard container,
-- prefers the verbatim INI and fills the DNS tokens (`$PRIMARY_DNS`, `$SECONDARY_DNS`) and the client private key when the export leaves them as placeholders,
-- rebuilds the INI from the structured fields when a container has no `config` block,
-- rejects a server-installation link (`api_endpoint`/`api_key`) with an explanation instead of storing it.
+The token is 32 random bytes, single-use, expires after an hour, and only reaches the wizard; there is no panel API behind it. The setup listener closes the moment the wizard completes.
 
-The raw link is not stored: the server converts it to the INI at save time and keeps only that, encrypted like every other egress secret. The standalone AmneziaWG app's plain base64 INI and a pasted INI both continue to work.
+## What the wizard configures
 
-## WireGuard health that means something
+1. **Administrator** — username and password (minimum 12 characters, predictable passwords rejected). There is no `admin/admin`.
+2. **Panel access** — the port, and the exposure:
+   - **public HTTP**, the default for a container so the logged link works, with a standing warning in the dashboard until a domain and certificate are added;
+   - **loopback only**, the historical fail-closed policy, reached through an SSH tunnel.
+   A configured panel domain still forces HTTPS regardless of this choice.
+3. **DNS** — upstream resolvers, the **DNS-over-HTTPS port** (8443 by default, changeable when 8443 is taken or blocked), and either "allow any client" (warned as an open resolver) or a first client registered from the browser's address.
+4. **Review** — nothing is written until Finish. The final page and the terminal print the hidden admin path and login URL once.
 
-Three related fixes:
+Every port is checked for availability before it is saved, and the panel port and the subscriber portal move together, so nothing is left listening on the old management port.
 
-- **The default MTU is 1280.** A config without an `MTU` line used to get 1420, which some paths do not carry once WireGuard's overhead is added. The symptom is distinctive: the handshake and small requests pass, then full TLS records vanish and services hang. A config that knows its path can still ask for more.
-- **The health probe completes a TLS handshake.** A bare TCP connect proved only that the peer answered a SYN, so a path that drops full-size packets still reported `online`. Health now means bytes flow in both directions.
-- **The egress card shows the peer's `host:port`**, derived from the stored config, in the same place a SOCKS5 egress shows its address.
+## Every install method
 
-## A Domains list you can audit by relay
+| Method | First run |
+| :--- | :--- |
+| Docker `-d` | setup URL in `docker logs`, web wizard |
+| Docker `-it` | terminal wizard |
+| `install.sh` interactive (including `curl … \| sudo bash`) | terminal wizard before the unit starts |
+| `install.sh --yes`, CI | generated password, printed once |
+| Offline bundle | same as `install.sh` |
+| systemd / bare binary | setup URL in the journal, or `digitdns -setup` |
 
-Both the panel and the Android app can now filter by the relay a domain effectively exits through: a per-domain override wins, then a service default, otherwise This Server. The filter shows a count per relay, country flags, offline markers, and a `No Relay` entry for blocked and direct rows.
+New flags:
 
-- The panel's control sits in the status-chip row, not beside the search field.
-- `Sort → Relay (grouped)` orders This Server first, named relays next, and blocked/direct last.
-- **View domains** on an agent or egress card opens the Domains tab with that relay already selected.
-- Android keeps the egress metadata across rules reloads, so the filter lists every hub-side egress next to the relay agents rather than agents alone.
+- `-setup` — run the terminal wizard and exit after writing the settings.
+- `-no-setup` — skip the wizard and keep the generated-password behaviour.
+- `-admin-user` / `-admin-password` — non-interactive credentials for platforms that inject secrets; they count as configured and skip the wizard.
+
+Existing installations are untouched: a database with an administrator record is treated as configured, so upgrading never shows the wizard.
+
+## Android
+
+The companion accepts the public-HTTP panel the wizard can deliberately create. Android refuses cleartext by default, so the HTTP/HTTPS switch the app already had did nothing on a release build; a network security config now permits cleartext for the operator-entered host while keeping normal certificate validation for HTTPS panels.
+
+## Smaller changes
+
+- The dashboard shows a persistent notice when it is served over plain HTTP, with a link to the TLS settings.
+- The Docker examples pass `-web-port 27586` and the image exposes it; a container started without the flag still defaults to 8080.
+- The installer's health gate can recover the admin path from the wizard output, because a later boot no longer prints it.
 
 ## Upgrade
 
 - Server: pull the new image (`docker compose pull && docker compose up -d`) or use the one-liner / in-dashboard self-updater.
-- Android: `android-v5.13.6`, version code 600.
-- No database schema migration is required.
+- Android: `android-v5.14.0`, version code 601.
+- No database schema migration is required. The setup marker is added on first start; an existing install is marked complete without any wizard.

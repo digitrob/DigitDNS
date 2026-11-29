@@ -54,6 +54,10 @@ func main() {
 	publicIP := flag.String("public-ip", "", "Override Server Public IP")
 	daemonMode := flag.Bool("daemon", false, "Run as background server engine (for systemd)")
 	serverMode := flag.Bool("server", false, "Run as background server engine")
+	setupOnly := flag.Bool("setup", false, "Run the interactive first-run wizard (requires a terminal)")
+	noSetup := flag.Bool("no-setup", false, "Skip the first-run wizard and generate credentials")
+	adminUser := flag.String("admin-user", "", "Administrator username for a non-interactive first run (skips the wizard)")
+	adminPassword := flag.String("admin-password", "", "Administrator password for a non-interactive first run (skips the wizard)")
 	showVersion := flag.Bool("version", false, "Print version information")
 	flag.Parse()
 
@@ -71,7 +75,7 @@ func main() {
 		return
 	}
 
-	if handled, exitCode := runPreDBCommand(preDBArgs(flag.Args(), *daemonMode, *serverMode), *configPath, os.Stdout, os.Stderr); handled {
+	if handled, exitCode := runPreDBCommand(preDBArgs(flag.Args(), *daemonMode || *setupOnly, *serverMode), *configPath, os.Stdout, os.Stderr); handled {
 		if exitCode != 0 {
 			os.Exit(exitCode)
 		}
@@ -98,7 +102,7 @@ func main() {
 	}
 
 	state, stateErr := bootstrap.ClassifyPaths(dPath, kPath)
-	_, policyErr := storageInitializationAllowed(state, stateErr, *daemonMode, *serverMode)
+	_, policyErr := storageInitializationAllowed(state, stateErr, *daemonMode || *setupOnly, *serverMode)
 	if policyErr != nil {
 		log.Fatalf("[Main] Refusing storage initialization: %v", policyErr)
 	}
@@ -231,6 +235,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("[Main] Could not inspect persisted server settings: %v", err)
 	}
+	// The first-run wizard is a separate marker, not the presence of a server
+	// record: a fresh install persists defaults early, and a database that dies
+	// mid-wizard must come back to the wizard rather than to a panel with no
+	// administrator. An upgraded database without the marker is complete.
+	setupSt, err := loadSetupState(db, serverWasPersisted)
+	if err != nil {
+		log.Fatalf("[Main] Could not inspect the first-run state: %v", err)
+	}
+	if setupSt.Pending && !setupSt.Complete && *noSetup {
+		if err := completeSetup(db); err != nil {
+			log.Fatalf("[Main] Could not close the first-run state: %v", err)
+		}
+		setupSt.Complete = true
+	}
+	setupPending := setupSt.Pending && !setupSt.Complete
 	// v2.2.0: an unknown source is refused by default. The file seed can still
 	// say true, and a persisted record always wins (see MigrateDefaultAllowAll
 	// below for how an upgrade converges), but the out-of-the-box contract is
@@ -256,6 +275,41 @@ func main() {
 		bootstrap.SettingSpec{Key: "access", Target: &accessSettings},
 	); err != nil {
 		log.Fatalf("[Main] Refusing to start with unreadable persisted settings: %v", err)
+	}
+	// Non-interactive credentials from flags win over the config file and count
+	// as a completed setup, so container platforms that inject secrets never see
+	// the wizard.
+	if *adminUser != "" || *adminPassword != "" {
+		user := serverSettings.AdminUsername
+		if *adminUser != "" {
+			user = strings.TrimSpace(*adminUser)
+		}
+		password := serverSettings.AdminPassword
+		if *adminPassword != "" {
+			password = *adminPassword
+		}
+		if err := validateAdminIdentity(user, password); err != nil {
+			log.Fatalf("[Main] Refusing the supplied administrator credentials: %v", err)
+		}
+		serverSettings.AdminUsername = user
+		serverSettings.AdminPassword = password
+	}
+	if setupPending && serverSettings.AdminPassword != "" &&
+		serverSettings.AdminPassword != exampleConfigPasswordPlaceholder &&
+		serverSettings.AdminPassword != generatedAdminPassword {
+		// Credentials supplied by the operator (an unattended installer, a
+		// hand-written config) are a deliberate setup: do not replace them with a
+		// wizard. Only a database with neither a server record nor a usable
+		// password is a fresh install.
+		if err := completeSetup(db); err != nil {
+			log.Fatalf("[Main] Could not close the first-run state: %v", err)
+		}
+		setupPending = false
+	}
+	if setupPending {
+		// The wizard creates the administrator; a generated password printed now
+		// would be replaced a line later and only confuse the operator.
+		serverSettings.AdminPassword = ""
 	}
 
 	// Retired strategy spellings ("", "fastest") become the explicit strategy
@@ -313,7 +367,7 @@ func main() {
 	// the public config.example.json is a password everyone can read. Both are
 	// treated as "no password supplied", so the generated one takes over and gets
 	// announced and persisted below.
-	if serverSettings.AdminPassword == "" || serverSettings.AdminPassword == exampleConfigPasswordPlaceholder {
+	if !setupPending && (serverSettings.AdminPassword == "" || serverSettings.AdminPassword == exampleConfigPasswordPlaceholder) {
 		log.Printf("[Main] config.json carries no usable admin password (%q); generating one instead.", serverSettings.AdminPassword)
 		serverSettings.AdminPassword = generatedAdminPassword
 	}
@@ -322,7 +376,7 @@ func main() {
 	// short password silently weakens every secret that protects it, so refuse
 	// it at boot with the fix in the message rather than booting a panel whose
 	// credential can be guessed.
-	if len(serverSettings.AdminPassword) < minAdminPasswordLength {
+	if !setupPending && len(serverSettings.AdminPassword) < minAdminPasswordLength {
 		log.Printf("[Main] Refusing to start: server.admin_password is shorter than %d characters. Set a strong one in config.json (or clear the field to have one generated and printed once).", minAdminPasswordLength)
 		os.Exit(1)
 	}
@@ -387,7 +441,7 @@ func main() {
 	// log file is readable by anything that can read the box's logs. The banner
 	// lines around it still go through log.Printf so they show up wherever the
 	// operator looks; only the credential itself is stdout-only.
-	if serverSettings.AdminPassword == generatedAdminPassword {
+	if !setupPending && serverSettings.AdminPassword == generatedAdminPassword {
 		log.Printf("[Main] No admin password was configured. Generated one for this install — printed to STDOUT below, NOT to this log.")
 		log.Printf("[Main]     username : %s", serverSettings.AdminUsername)
 		fmt.Println("──────────────────────────────────────────────────────────")
@@ -411,7 +465,7 @@ func main() {
 	// stays constant across restarts. It is a locator rather than a credential,
 	// so the log is an acceptable place for it — and the operator needs it in
 	// the same place the credentials were announced, which is the console.
-	if ensureAdminPath(serverSettings) {
+	if !setupPending && ensureAdminPath(serverSettings) {
 		log.Printf("[Main] ──────────────────────────────────────────────────────────")
 		log.Printf("[Main] Generated admin panel path for this install:")
 		log.Printf("[Main]     https://<domain>/%s/dash/login", serverSettings.AdminPath)
@@ -425,11 +479,13 @@ func main() {
 	// the subscriber links named before a separate origin existed, so they are
 	// the seed. The presence of the record stops a later restart from
 	// overwriting whatever the operator changed.
+	subscriptionAutoSeeded := false
 	if seeded, err := database.EnsureSubscriptionDefaults(subscriptionSettings, tlsSettings.Domain, serverSettings.WebPort, func(s *database.SubscriptionSettings) error {
 		return db.SetSetting("subscription", s)
 	}); err != nil {
 		log.Printf("[Main] Warning: could not persist subscription settings: %v", err)
 	} else if seeded {
+		subscriptionAutoSeeded = true
 		log.Printf("[Main] Subscription settings seeded from the panel origin (domain %q, port %d)", subscriptionSettings.Domain, subscriptionSettings.Port)
 	}
 
@@ -1002,6 +1058,28 @@ func main() {
 	// The control socket is also up by this point, and the DNS resolver is
 	// either started or fatally failed, so an issuance that takes a minute
 	// delays only the TLS-bearing listeners — port 53 is already answering.
+	if setupPending {
+		setupOpts := firstRunOptions{
+			DB: db, Server: serverSettings, DNS: dnsSettings, TLS: tlsSettings,
+			Clients: clientService, Upstreams: u,
+			Subscription: subscriptionSettings, SubscriptionAutoSeeded: subscriptionAutoSeeded,
+			SetupPort: serverSettings.WebPort, PublicIP: serverSettings.PublicIP,
+			Version: version.Get().Display,
+		}
+		terminal := *setupOnly || (!*daemonMode && stdinIsInteractive(os.Stdin)) || (inContainer() && stdinIsInteractive(os.Stdin))
+		if err := runFirstRunSetup(context.Background(), setupOpts, *setupOnly, terminal); err != nil {
+			log.Fatalf("[Setup] %v", err)
+		}
+		if *setupOnly {
+			log.Printf("[Setup] Complete; the service will serve the panel on port %d", serverSettings.WebPort)
+			return
+		}
+		log.Printf("[Setup] Complete; starting the panel on port %d", serverSettings.WebPort)
+	} else if *setupOnly {
+		log.Printf("[Setup] This installation is already configured; nothing to do.")
+		return
+	}
+
 	if sniSettings.Enabled {
 		if err := sniServer.Start(); err != nil {
 			log.Printf("[Main] Warning: SNI Proxy: %v", err)

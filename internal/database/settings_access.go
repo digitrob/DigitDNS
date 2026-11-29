@@ -56,6 +56,7 @@ type ServerSettingsSnapshot struct {
 	ProxyIPv6Enabled  bool
 	BindHost          string
 	WebPort           int
+	PanelExposure     string
 	AdminUsername     string
 	AdminPasswordWeak bool
 	APIKey            string
@@ -232,6 +233,7 @@ func (s *ServerSettings) Snapshot() ServerSettingsSnapshot {
 		ProxyIPv6Enabled:   s.ProxyIPv6Enabled,
 		BindHost:           s.BindHost,
 		WebPort:            s.WebPort,
+		PanelExposure:      s.PanelExposure,
 		AdminUsername:      s.AdminUsername,
 		AdminPasswordWeak:  s.AdminPasswordWeak,
 		APIKey:             s.APIKey,
@@ -350,6 +352,7 @@ func (s *ServerSettings) PersistWebPort(port int, persist func(*ServerSettings) 
 		ProxyIPv6Enabled:   s.ProxyIPv6Enabled,
 		BindHost:           s.BindHost,
 		WebPort:            port,
+		PanelExposure:      s.PanelExposure,
 		AdminUsername:      s.AdminUsername,
 		AdminPassword:      s.AdminPassword,
 		AdminPasswordWeak:  s.AdminPasswordWeak,

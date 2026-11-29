@@ -24,6 +24,11 @@ services:
     # same subscriber.
     network_mode: "host"
 
+    # The wizard and the panel share this port. Remove the line to let the
+    # wizard's own choice persist across restarts; while it is here the flag wins
+    # over the value saved in the database on every boot.
+    command: ["-web-port", "27586"]
+
     volumes:
       - ./data:/app/data
       - ./certs:/app/certs

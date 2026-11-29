@@ -1317,6 +1317,7 @@ async function loadConfig() {
     const weak = !!(meData.password_weak || meData.is_default_password);
     currentConfig = cfgData;
     renderConfig(currentConfig);
+    renderGlobalNotices();
     // The transport listener state is not in /api/config; fetch it once so the
     // card and the global listener notice reflect what is actually listening.
     refreshTransportView();
@@ -3129,6 +3130,19 @@ function renderGlobalNotices() {
     }
   }
 
+  // A deliberate plain-HTTP exposure is the wizard's choice, not an error: it
+  // keeps the panel reachable on a LAN or a fresh VPS before a domain exists.
+  // It still deserves a standing reminder, because an admin password typed into
+  // an http:// form crosses the network in clear text.
+  if (String(currentConfig?.server?.panel_exposure || '') === 'public-http') {
+    notices.push({
+      tone: 'warning',
+      text: 'The dashboard is served over plain HTTP. Add a panel domain and certificate in TLS settings — the login password is otherwise sent unencrypted.',
+      action: 'tls',
+      label: 'Open TLS',
+    });
+  }
+
   const signature = JSON.stringify(notices);
   if (signature === lastGlobalNoticeSignature) return;
   lastGlobalNoticeSignature = signature;
@@ -3163,6 +3177,9 @@ document.addEventListener('click', (e) => {
   } else if (action === 'upstreams') {
     switchTab('dashboard', false);
     requestAnimationFrame(() => document.querySelector('[data-dash-card="upstream"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  } else if (action === 'tls') {
+    switchTab('rules');
+    requestAnimationFrame(() => document.getElementById('tls-card')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }
 });
 

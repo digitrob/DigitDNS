@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.14.0] — first-run wizard for every install method
+
+A first-run release. A fresh install starts as a setup wizard instead of a panel with a printed password, in a terminal and in the browser, for every install method.
+
+### Added
+- **First-run wizard (web and terminal).** A fresh database carries a `setup` marker and the daemon serves only a token-gated setup page until the wizard finishes; the panel, DNS and relay listeners start afterwards in the same process, without a container restart. A terminal (`docker run -it`, `digitdns -setup`, the interactive installer) gets inline prompts with masked password entry.
+- **Administrator creation with no default password.** Username and password are chosen in the wizard (minimum 12 characters, predictable passwords rejected). The setup URL is single-use, 32-byte-token gated, expires after an hour, and its listener closes on completion.
+- **Panel exposure choice.** Public HTTP, with a standing dashboard warning until a domain and certificate are added, or loopback-only with an SSH tunnel. A configured panel domain still forces HTTPS.
+- **DNS step in the wizard.** Upstream resolvers, a custom **DNS-over-HTTPS port** (8443 by default; occupied, blocked or panel-conflicting ports are refused before the settings are written), and either open access (warned) or a first client registered from the browsing address.
+- **`-setup`, `-no-setup`, `-admin-user`, `-admin-password`.** Terminal-only wizard and exit; skip the wizard; non-interactive credentials for secret-injecting platforms.
+- **Installer integration.** Interactive installs (including `curl … | sudo bash`, which reads prompts from `/dev/tty`) run the wizard before the unit starts; `--yes`, `DIGITDNS_YES=1` and non-TTY runs keep the generated password. The offline bundle installer behaves the same.
+- **Docker examples on port 27586.** `-web-port 27586` in the documented `docker run`/Compose forms, with the port added to `EXPOSE`; a container without the flag still defaults to 8080.
+- **Android cleartext support for deliberate public HTTP.** A network security config permits cleartext to the operator-entered host, so the existing HTTP/HTTPS switch works on a release build; HTTPS panels keep normal certificate validation.
+
+### Changed
+- The panel now shows a persistent notice when it is served over plain HTTP, linking to the TLS settings.
+- The setup URL and the hidden admin path are printed by the wizard; the installer keeps them for its health gate and closing banner instead of re-reading a journal line that a later boot does not print.
+- The subscriber portal follows the panel port chosen in the wizard, instead of staying on the port the process started with.
+
+### Notes
+- No database schema migration is required. On first start a pre-wizard database is marked complete, so an existing installation never sees the wizard.
+- The Android companion moves to `android-v5.14.0`, version code 601.
+
+---
+
 ## 🏷️ [v5.13.6] — AmneziaWG 3.x egress and a relay-aware Domains list
 
 A feature release. Egress can now leave through AmneziaWG, imported from the link the Amnezia app already produces, and the Domains table answers the question an operator asks first: what actually exits through this relay?

@@ -977,6 +977,7 @@ type serverSettingsView struct {
 	Country           string `json:"country"`
 	BindHost          string `json:"bind_host"`
 	WebPort           int    `json:"web_port"`
+	PanelExposure     string `json:"panel_exposure,omitempty"`
 	AdminUsername     string `json:"admin_username"`
 	AdminPasswordWeak bool   `json:"admin_password_weak"`
 	APIKey            string `json:"api_key"`
@@ -1007,6 +1008,7 @@ func (ws *WebServer) settingsView() serverSettingsView {
 		Country:            ws.countryOfServer(),
 		BindHost:           s.BindHost,
 		WebPort:            s.WebPort,
+		PanelExposure:      s.PanelExposure,
 		AdminUsername:      s.AdminUsername,
 		AdminPasswordWeak:  s.AdminPasswordWeak,
 		APIKey:             s.APIKey,
@@ -1790,6 +1792,33 @@ func (ws *WebServer) portalThemeStyleOrigin() string {
 	return u.Scheme + "://" + u.Host
 }
 
+// panelListenAddress is the exposure policy in one place: where the dashboard
+// binds for a given domain and wizard choice.
+//
+//   - No domain and no deliberate choice: loopback only (the v2.1.0 policy).
+//   - A panel domain: dual-stack wildcard, because the certificate makes it
+//     HTTPS and a v6-only visitor to a v4-only bind gets connection refused.
+//   - Public HTTP chosen in the first-run wizard: the same wildcard, over plain
+//     HTTP, and Start logs a standing warning.
+//
+// An explicit BindHost other than 0.0.0.0 is always honoured.
+func panelListenAddress(domain string, settings *database.ServerSettings) (addr string, publicHTTP bool) {
+	if settings == nil {
+		return "127.0.0.1:0", false
+	}
+	publicHTTP = domain == "" && settings.PanelExposure == "public-http"
+	bindHost := settings.BindHost
+	if (domain != "" || publicHTTP) && (bindHost == "" || bindHost == "0.0.0.0") {
+		// Dual-stack on the wildcard: "::" accepts IPv4 and IPv6.
+		bindHost = "::"
+	}
+	addr = net.JoinHostPort(bindHost, strconv.Itoa(settings.WebPort))
+	if domain == "" && !publicHTTP {
+		addr = fmt.Sprintf("127.0.0.1:%d", settings.WebPort)
+	}
+	return addr, publicHTTP
+}
+
 func (ws *WebServer) Start() error {
 	// Panel exposure policy (v2.1.0 remediation, installer contract): the
 	// dashboard is an ADMIN surface and must not be reachable as a bare
@@ -1807,22 +1836,20 @@ func (ws *WebServer) Start() error {
 	if domain != "" {
 		ws.tlsSettings.PanelHTTPS = true
 	}
-	https := ws.tlsSettings != nil && ws.tlsSettings.PanelHTTPS
-
-	bindHost := ws.settings.BindHost
-	if domain != "" && (bindHost == "" || bindHost == "0.0.0.0") {
-		// Dual-stack on the wildcard: "::" accepts IPv4 and IPv6, so a host
-		// with AAAA records is reachable on both families (a v6-only visitor
-		// to a 0.0.0.0-bound panel gets connection refused). Loopback-only
-		// mode below keeps the explicit v4 loopback address.
-		bindHost = "::"
-	}
-	addr := net.JoinHostPort(bindHost, strconv.Itoa(ws.settings.WebPort))
-	if domain == "" {
-		addr = fmt.Sprintf("127.0.0.1:%d", ws.settings.WebPort)
+	// The first-run wizard can deliberately choose public HTTP. That is the one
+	// documented exception to the loopback-only policy; a configured domain still
+	// forces HTTPS, and an install that never ran the wizard keeps the old
+	// fail-closed behaviour.
+	https := domain != "" && ws.tlsSettings != nil && ws.tlsSettings.PanelHTTPS
+	addr, publicHTTP := panelListenAddress(domain, ws.settings)
+	if domain == "" && !publicHTTP {
 		log.Printf("[Web] SECURITY: no panel domain configured — the dashboard is bound to %s (loopback only). "+
 			"Reach it via an SSH tunnel (ssh -L %d:127.0.0.1:%d user@server) or set the panel domain to expose HTTPS.",
 			addr, ws.settings.WebPort, ws.settings.WebPort)
+	}
+	if publicHTTP {
+		log.Printf("[Web] WARNING: the dashboard is exposed over plain HTTP on %s because the first-run wizard chose it. "+
+			"Add a panel domain and certificate in Settings to switch to HTTPS.", addr)
 	}
 
 	// serverCtx is cancelled by Stop() (v2.1.0 B-22 remediation). http.Server.

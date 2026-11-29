@@ -174,7 +174,12 @@ type ServerSettings struct {
 	ProxyIPv6Enabled bool   `json:"proxy_ipv6_enabled"`
 	BindHost         string `json:"bind_host"`
 	WebPort          int    `json:"web_port"`
-	AdminUsername    string `json:"admin_username"`
+	// PanelExposure records how the first-run wizard deliberately exposed the
+	// dashboard: "" or "loopback" keeps the fail-closed loopback policy,
+	// "public-http" is an explicit operator choice from the wizard, and a
+	// configured TLS domain still forces HTTPS.
+	PanelExposure string `json:"panel_exposure,omitempty"`
+	AdminUsername string `json:"admin_username"`
 
 	// AdminPassword holds a PBKDF2-HMAC-SHA256 verifier in the encoded form
 	// produced by crypto.HashPassword, never the plaintext. Records written by

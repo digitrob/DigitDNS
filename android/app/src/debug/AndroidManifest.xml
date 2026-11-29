@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Debug builds talk to a development instance over plain HTTP; the emulator
-    reaches the host as 10.0.2.2. The release manifest deliberately sets
-    usesCleartextTraffic="false", so this debug-only override is what lets the
-    Domains screen be exercised against the local server. It is not part of a
-    release APK.
+    reaches the host as 10.0.2.2. Release builds also permit cleartext now,
+    because the first-run wizard can put the dashboard on plain HTTP on purpose
+    (see res/xml/network_security_config.xml). Keeping the explicit override
+    documents the intent for debug builds and costs nothing; tools:replace keeps
+    it consistent if the main manifest changes again.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">

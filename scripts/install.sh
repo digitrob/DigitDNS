@@ -40,6 +40,25 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
+# First-run wizard policy. A human at a console gets the wizard, which creates
+# the administrator, chooses the panel exposure and seeds DNS; an unattended run
+# (no TTY, CI, DIGITDNS_YES=1 or --yes) keeps the generated-credentials path.
+INTERACTIVE_SETUP=false
+# `curl ... | sudo bash` is the documented install command, and there stdin is
+# the script itself, not a keyboard. The terminal is still there, reachable as
+# /dev/tty — the same check this script already uses for its own prompts — so a
+# piped install still gets the wizard instead of silently falling back to a
+# generated password.
+if [ "${DIGITDNS_YES:-0}" != "1" ] && { [ -t 0 ] || (exec </dev/tty) 2>/dev/null; }; then
+    INTERACTIVE_SETUP=true
+fi
+for _arg in "$@"; do
+    case "${_arg}" in
+        --yes|-y|--non-interactive) INTERACTIVE_SETUP=false ;;
+    esac
+done
+WIZARD_NEEDED=false
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="/opt/digitdns"
 
@@ -281,7 +300,7 @@ echo -e "  ${GREEN}✓ Architecture detected: ${ARCH} (${BIN_ARCH})${NC}"
 # one-liner pins it to the tag the user is installing, so the binary, the config
 # template and version.json can never disagree with the installer itself.
 # RELEASE CHECKLIST: bump this to the new tag on every release.
-DIGITDNS_REF="${DIGITDNS_REF:-v5.13.6}"
+DIGITDNS_REF="${DIGITDNS_REF:-v5.14.0}"
 RAW_BASE="https://raw.githubusercontent.com/digitrob/DigitDNS/${DIGITDNS_REF}"
 RELEASE_BASE="https://github.com/digitrob/DigitDNS/releases/download/${DIGITDNS_REF}"
 
@@ -548,17 +567,28 @@ if [ -n "${FRESH_CONFIG_SOURCE}" ] && [ "${MIGRATED:-false}" != true ]; then
     # public too. Replace them with per-install random values before the daemon
     # ever reads the file. The password is printed once in the closing banner.
     # Both values are hex-only, so they are safe inside the sed replacement.
-    GENERATED_ADMIN_PASSWORD="$(openssl rand -hex 12 2>/dev/null || tr -dc 'a-f0-9' < /dev/urandom | head -c 24)"
+    #
+    # An interactive install leaves the password empty on purpose: the first-run
+    # wizard asks for it instead of printing a credential nobody asked for. The
+    # API key is still generated here because the wizard does not cover it.
     GENERATED_API_KEY="digitdns_live_$(openssl rand -hex 16 2>/dev/null || tr -dc 'a-f0-9' < /dev/urandom | head -c 32)"
-    sed -i "s|\"admin_password\": \"[^\"]*\"|\"admin_password\": \"${GENERATED_ADMIN_PASSWORD}\"|" "${INSTALL_DIR}/config.json"
-    sed -i "s|\"api_key\": \"[^\"]*\"|\"api_key\": \"${GENERATED_API_KEY}\"|" "${INSTALL_DIR}/config.json"
+    if [ "${INTERACTIVE_SETUP}" = true ]; then
+        GENERATED_ADMIN_PASSWORD=""
+        WIZARD_NEEDED=true
+        sed -i 's|"admin_password": "[^"]*"|"admin_password": ""|' "${INSTALL_DIR}/config.json"
+        echo -e "  ${CYAN}The first-run wizard will create the administrator account.${NC}"
+    else
+        GENERATED_ADMIN_PASSWORD="$(openssl rand -hex 12 2>/dev/null || tr -dc 'a-f0-9' < /dev/urandom | head -c 24)"
+        sed -i "s|\"admin_password\": \"[^\"]*\"|\"admin_password\": \"${GENERATED_ADMIN_PASSWORD}\"|" "${INSTALL_DIR}/config.json"
 
-    # Print the generated password the MOMENT it is set, not only in the closing
-    # banner: the banner sits after the service health check, and a fail-closed
-    # start (a configured domain whose certificate cannot be issued yet) exits
-    # before it — which silently lost the operator's only copy of the password
-    # (found in the v2.8 container install test).
-    echo -e "  ${BOLD}Generated admin password (save it now): ${YELLOW}${GENERATED_ADMIN_PASSWORD}${NC}"
+        # Print the generated password the MOMENT it is set, not only in the closing
+        # banner: the banner sits after the service health check, and a fail-closed
+        # start (a configured domain whose certificate cannot be issued yet) exits
+        # before it — which silently lost the operator's only copy of the password
+        # (found in the v2.8 container install test).
+        echo -e "  ${BOLD}Generated admin password (save it now): ${YELLOW}${GENERATED_ADMIN_PASSWORD}${NC}"
+    fi
+    sed -i "s|\"api_key\": \"[^\"]*\"|\"api_key\": \"${GENERATED_API_KEY}\"|" "${INSTALL_DIR}/config.json"
 
     # Pin the confirmed public IP into the fresh config so the daemon uses it
     # verbatim instead of auto-detecting (which, on a NAT'd/Iran-routed box,
@@ -963,6 +993,67 @@ BOOT_TIME=$(date +%s)
 BOOT_CURSOR="$(journalctl -u digitdns -n 0 --show-cursor 2>/dev/null | sed -n 's/^-- cursor: //p')"
 export BOOT_CURSOR BOOT_TIME
 
+# The wizard runs as its own short-lived process before the unit starts: it
+# validates the administrator, persists the panel exposure and the upstream
+# resolvers, then exits. The unit then boots with setup already complete, so the
+# panel never appears half-configured.
+if [ "${WIZARD_NEEDED}" = true ]; then
+    echo ""
+    echo -e "${CYAN}${BOLD}First-run setup: administrator, panel access and DNS${NC}"
+    WIZARD_LOG="$(mktemp)"
+    # Piped installer: the prompts must come from the terminal, not from the
+    # exhausted script on stdin. /dev/stdin is the same descriptor when the
+    # installer was started from a keyboard.
+    WIZARD_TTY="/dev/stdin"
+    if [ ! -t 0 ]; then
+        WIZARD_TTY="/dev/tty"
+    fi
+    # The pipeline's exit status is tee's, so the wizard's own status is read
+    # from PIPESTATUS: a wizard that refuses still leaves a complete log, and
+    # without this the install would continue to a service with no admin.
+    "${INSTALL_DIR}/digitdns" -setup \
+        -config "${INSTALL_DIR}/config.json" \
+        -db "${INSTALL_DIR}/data.db" \
+        -key "${INSTALL_DIR}/master.key" < "${WIZARD_TTY}" | tee "${WIZARD_LOG}"
+    WIZARD_STATUS=${PIPESTATUS[0]}
+    if [ "${WIZARD_STATUS}" -ne 0 ]; then
+        echo -e "${RED}[Error] First-run setup did not complete; the service was not started.${NC}"
+        echo -e "${YELLOW}Re-run it with: ${INSTALL_DIR}/digitdns -setup -config ${INSTALL_DIR}/config.json -db ${INSTALL_DIR}/data.db -key ${INSTALL_DIR}/master.key${NC}"
+        rm -f "${WIZARD_LOG}"
+        exit 1
+    fi
+    # The wizard's own output is the only place the generated admin path and the
+    # chosen username appear: the daemon prints neither on a later boot (the path
+    # already exists, so the "generated" banner is skipped). Keep them for the
+    # health probe and the closing banner instead of sending the operator hunting
+    # through the journal.
+    WIZARD_USER="$(sed -n 's/^Username: //p' "${WIZARD_LOG}" | tail -1)"
+    WIZARD_LOGIN_URL="$(sed -n 's/^Panel: //p' "${WIZARD_LOG}" | tail -1)"
+    WIZARD_ADMIN_PATH="$(printf '%s' "${WIZARD_LOGIN_URL}" | sed -n 's|.*://[^/]*/\([0-9a-f]\{16\}\)/.*|\1|p')"
+    PANEL_EXPOSURE="public-http"
+    case "${WIZARD_LOGIN_URL}" in
+        http://127.0.0.1:*|http://localhost:*) PANEL_EXPOSURE="loopback" ;;
+    esac
+    rm -f "${WIZARD_LOG}"
+    if [ -n "${WIZARD_USER}" ]; then
+        WIZARD_ADMIN_USER="${WIZARD_USER}"
+    fi
+    # The wizard may have picked a panel port other than the one drawn above.
+    # Keep the firewall rule (and the closing banner) pointed at the real port.
+    WIZARD_PORT="$(python3 -c "import json;print(json.load(open('${INSTALL_DIR}/config.json'))['server'].get('web_port',''))" 2>/dev/null || true)"
+    if [ -n "${WIZARD_PORT}" ] && [ "${WIZARD_PORT}" != "${PANEL_PORT:-}" ]; then
+        PANEL_PORT="${WIZARD_PORT}"
+        if command -v ufw >/dev/null 2>&1; then
+            ufw allow "${PANEL_PORT}" >/dev/null 2>&1 || true
+            grep -qxF "ufw ${PANEL_PORT}" "${FIREWALL_MARKER}" 2>/dev/null || echo "ufw ${PANEL_PORT}" >> "${FIREWALL_MARKER}"
+        elif command -v firewall-cmd >/dev/null 2>&1; then
+            firewall-cmd --permanent --add-port="${PANEL_PORT}/tcp" >/dev/null 2>&1 || true
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+        echo -e "  ${GREEN}✓ Firewall now allows the chosen panel port ${PANEL_PORT}${NC}"
+    fi
+fi
+
 systemctl restart digitdns
 
 sleep 2
@@ -1027,6 +1118,9 @@ for _ in $(seq 1 40); do
         _JOURNAL=$(journalctl -u digitdns --no-pager --since "@${BOOT_TIME}" 2>/dev/null)
     fi
     ADMIN_PATH=$(printf '%s' "${_JOURNAL}" | grep -oE "/[0-9a-f]{16}/dash/login" | tail -1 | cut -d'/' -f2)
+    if [ -z "${ADMIN_PATH}" ] && [ -n "${WIZARD_ADMIN_PATH:-}" ]; then
+        ADMIN_PATH="${WIZARD_ADMIN_PATH}"
+    fi
     PANEL_PORT_LIVE=$(printf '%s' "${_JOURNAL}" | grep -oE "Dashboard : https://0\.0\.0\.0:[0-9]+/" | grep -oE "[0-9]+" | tail -1)
     [ -n "$ADMIN_PATH" ] && [ -n "$PANEL_PORT_LIVE" ] && break
     # Narrate the issuance stage once the daemon has logged which one it is in,
@@ -1132,21 +1226,32 @@ if [ "$IS_HTTPS" = true ] && [ -n "$USER_DOMAIN" ]; then
     fi
     echo -e "  ${BOLD}?? Private DNS (DoT):${NC}      ${CYAN}${USER_DOMAIN}:853${NC}"
     echo -e "  ${BOLD}?? DNS-over-HTTPS (DoH):${NC}   ${CYAN}https://${USER_DOMAIN}:8443/dns-query${NC}"
+elif [ "${PANEL_EXPOSURE:-}" = "public-http" ]; then
+    _display_port="${PANEL_PORT:-8080}"
+    echo -e "  ${BOLD}?? Web Dashboard (HTTP):${NC}   ${CYAN}http://${PUBLIC_IP}:${_display_port}/${ADMIN_PATH:-<admin-path>}/login${NC}"
+    echo -e "  ${BOLD}?? Hidden admin path:${NC}      ${YELLOW}${ADMIN_PATH:-see the first-run setup output}${NC}"
+    echo -e "${YELLOW}  ??  Plain HTTP was chosen in the wizard. Add a domain and certificate in Settings → TLS to switch to HTTPS.${NC}"
 else
     _display_port="${PANEL_PORT:-8080}"
     echo -e "  ${BOLD}?? Web Dashboard:${NC}          ${CYAN}bound to 127.0.0.1:${_display_port} ONLY (no domain configured)${NC}"
-    echo -e "  ${BOLD}?? Reach it via tunnel:${NC}    ${CYAN}ssh -L ${_display_port}:127.0.0.1:${_display_port} root@${PUBLIC_IP}${NC} then open http://127.0.0.1:${_display_port}/<admin-path>/dash/"
+    if [ -n "${ADMIN_PATH:-}" ]; then
+        echo -e "  ${BOLD}?? Reach it via tunnel:${NC}    ${CYAN}ssh -L ${_display_port}:127.0.0.1:${_display_port} root@${PUBLIC_IP}${NC} then open http://127.0.0.1:${_display_port}/${ADMIN_PATH}/login"
+    else
+        echo -e "  ${BOLD}?? Reach it via tunnel:${NC}    ${CYAN}ssh -L ${_display_port}:127.0.0.1:${_display_port} root@${PUBLIC_IP}${NC} then open http://127.0.0.1:${_display_port}/<admin-path>/login"
+    fi
     echo -e "${YELLOW}  ??  Panel is NOT exposed publicly without a domain+HTTPS - by design.${NC}"
 fi
 
 echo ""
-echo -e "  ${BOLD}👤 Default Username:${NC}       ${YELLOW}admin${NC}"
+echo -e "  ${BOLD}👤 Default Username:${NC}       ${YELLOW}${WIZARD_ADMIN_USER:-admin}${NC}"
 if [ -n "${GENERATED_ADMIN_PASSWORD:-}" ]; then
     echo -e "  ${BOLD}🔑 Generated Password:${NC}     ${YELLOW}${GENERATED_ADMIN_PASSWORD}${NC}"
     echo -e "${YELLOW}     ⚠️  Shown once only — save it now, then change it in the Web UI.${NC}"
     if [ -n "${GENERATED_API_KEY:-}" ]; then
         echo -e "  ${BOLD}🗝️  Master API Key:${NC}        ${YELLOW}${GENERATED_API_KEY}${NC}"
     fi
+elif [ "${WIZARD_NEEDED}" = true ]; then
+    echo -e "  ${BOLD}🔑 Password:${NC}               ${YELLOW}set in the first-run setup above${NC}"
 else
     echo -e "  ${BOLD}🔑 Password:${NC}               ${YELLOW}(unchanged — your existing password)${NC}"
 fi

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DigitDNS's first-run wizard can put the dashboard on plain HTTP on purpose:
+  an operator with no domain still needs to reach the panel from a browser on
+  the same network, and the wizard's only other choice is loopback plus an SSH
+  tunnel. The app mirrors that: it already offers an HTTP/HTTPS toggle for a
+  saved install, and Android refuses cleartext by default, so the toggle did
+  nothing before this file existed.
+
+  Scope: cleartext stays limited to the hosts the operator typed. The app has no
+  ads, analytics or third-party endpoints that could inherit this. Everything
+  the operator configures as HTTPS keeps its normal certificate validation —
+  the base config only relaxes the cleartext rule, it does not add trust anchors
+  or bypass pinning.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

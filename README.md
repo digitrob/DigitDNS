@@ -43,7 +43,7 @@ If you have looked at Pi-hole or AdGuard Home, DigitDNS covers the same ground �
 It is a fork of [HyperDNS](https://github.com/IzumiRain/HyperDNS) by HyperRAIN, maintained by [Digitrob](https://github.com/digitrob), free and open source under AGPL-3.0. Use it only on servers and networks you are allowed to operate.
 
 > [!NOTE]
-> **v5.13.6 is out.** AmneziaWG 3.x egress can now be created straight from an Amnezia `vpn://` link, and the Domains table in both the panel and the Android app can be filtered by the relay each domain actually exits through. WireGuard egress also gets a safer default MTU, a real TLS health probe, and its endpoint on the card. See the [changelog](docs/CHANGELOG.md) for every release.
+> **v5.14.0 is out.** A fresh install now starts with a first-run wizard instead of a panel: it creates the administrator, chooses the panel port and exposure, sets the upstreams and the DNS-over-HTTPS port, and registers the first client — in a terminal or in the browser, for Docker, the installer, offline bundles and systemd. There is no default password, and nothing listens until you finish setup. See the [changelog](docs/CHANGELOG.md) for every release.
 
 ## Why people use it
 
@@ -161,7 +161,7 @@ The optional 90-day aggregate store answers "what did this server see last week?
 
 ### The Android app
 
-The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.13.6`) and is side-loaded; it is not on Play.
+The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.14.0`) and is side-loaded; it is not on Play.
 
 - **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, relay agents, diagnostics, certificates, settings and server switching.
 - **Client area:** account status, IP registration, traffic and expiry, every DNS endpoint, the setup guide for your device and saved subscriptions.
@@ -242,7 +242,7 @@ The subscriber portal is a private link with the account status, every DNS endpo
 You need a Linux server (1 vCPU / 1 GB is enough for personal use), root access, and one hostname whose **A record points at the server**. The panel is HTTPS-only and obtains its own Let's Encrypt certificate, so the domain is not optional for a normal install.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.13.6/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.14.0/scripts/install.sh | sudo bash
 ```
 
 The installer sets up the service, firewall, certificate, admin password and a random panel port/path, then prints the login URL. Open it, sign in, and point a device at the server's IP on port 53 (UDP and TCP).
@@ -288,18 +288,20 @@ An agent needs a public IPv4, inbound TCP **80/443**, outbound HTTPS to the hub,
 
 ### 1. One-line installer (Linux, recommended)
 
-Interactive:
+Interactive (a terminal is present, so the first-run wizard runs before the service starts):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.13.6/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.14.0/scripts/install.sh | sudo bash
 ```
 
-Non-interactive:
+The wizard asks for the administrator account, the panel port and exposure, and the upstream resolvers. Nothing is written until you confirm the review screen.
+
+Non-interactive (`--yes`, `DIGITDNS_YES=1`, or no TTY) skips the wizard and generates an admin password, printed once:
 
 ```bash
 DIGITDNS_DOMAIN=dns.example.com \
 DIGITDNS_EMAIL=you@example.com \
-bash install.sh
+bash install.sh --yes
 ```
 
 Optional environment variables:
@@ -328,8 +330,10 @@ mkdir -p data certs
 docker run -d --name digitdns --network host \
   -v "$PWD/data:/app/data" -v "$PWD/certs:/app/certs" \
   -e TZ=UTC \
-  ghcr.io/digitrob/digitdns:latest
+  ghcr.io/digitrob/digitdns:latest -web-port 27586
 ```
+
+The image's first start is a setup page, not a panel: the log prints a one-time link and nothing else is exposed until you finish it.
 
 Or with Compose:
 
@@ -345,6 +349,10 @@ services:
       - ./certs:/app/certs
     environment:
       - TZ=UTC
+    # The wizard's port. Remove this line if you want to change the panel port
+    # in the wizard and keep that choice across restarts; the flag overrides the
+    # saved value on every boot.
+    command: ["-web-port", "27586"]
     ulimits:
       nofile: { soft: 65535, hard: 65535 }
 ```
@@ -356,55 +364,68 @@ mkdir -p data certs && docker compose up -d
 docker logs -f digitdns
 ```
 
-#### After the first start: port, admin path and password
+#### First start: the setup wizard
 
-The daemon starts on **port 8080** and generates two things on its first boot:
-
-- an admin password, printed to the container's **stdout once**;
-- a hidden 16-character admin path, printed to the log.
-
-Read both before the json-file log rotates:
+There is no default password. On a fresh database the daemon starts a **setup
+listener instead of the panel** and prints a one-time link to its log:
 
 ```bash
-docker logs digitdns | sed -n '/DigitDNS first-run credentials/,/────/p'
-docker logs digitdns | grep 'admin panel path' -A 2
+docker logs digitdns | grep 'Open:'
+# Open: http://203.0.113.10:27586/setup/<token>
 ```
 
-With no panel domain configured the dashboard serves plain HTTP and binds to **127.0.0.1 only**. Reach it through an SSH tunnel:
+Open it in a browser. The link is single-use, expires after one hour, and only
+reaches the wizard — the dashboard, DNS and relay stay down until setup
+finishes. In a terminal (`docker run -it ...`) the same wizard runs inline
+instead, with masked password entry.
+
+The wizard asks for:
+
+1. **Administrator** — username and password (minimum 12 characters, common
+   passwords rejected).
+2. **Panel access** — port and exposure:
+   - **Public HTTP** (the default for a container, so the logged link works):
+     the panel listens on all interfaces over plain HTTP and the dashboard keeps
+     a warning until you add a domain and certificate.
+   - **Loopback only** — the historical fail-closed default; reach it through
+     `ssh -L 27586:127.0.0.1:27586 user@server`.
+3. **DNS** — upstream resolvers (`1.1.1.1:53`, `8.8.8.8:53` by default) and the
+   DNS-over-HTTPS port (8443 by default; change it here when 8443 is taken or
+   blocked), then either allow any client (open resolver, warned) or create the
+   first client from the address you are browsing from.
+4. **Review** — nothing is persisted before you press Finish.
+
+When it finishes, the panel starts in the same process (no container restart)
+and the page shows the final URL, including the hidden admin path:
+
+```text
+Dashboard: http://203.0.113.10:27586/<ADMIN_PATH>/login
+```
+
+Save that path: it is printed once and is not recoverable from the panel.
+After setup, configure a panel domain in **Settings → TLS** to switch the same
+port to HTTPS.
+
+Existing installs are untouched: a database that already has an administrator
+record is treated as configured, so upgrading never shows the wizard.
+
+**Automation.** `-no-setup` skips the wizard and keeps the generated-password
+behaviour (printed once, then replace it in the panel). `-setup` forces the
+terminal wizard and exits after writing the settings, which is what the
+interactive installer calls before starting the unit. For CI, pass credentials
+explicitly instead of relying on the generated one:
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 user@your-server
-# then open http://127.0.0.1:8080/<ADMIN_PATH>/login
+docker run ... ghcr.io/digitrob/digitdns:latest \
+  -web-port 27586 -no-setup -admin-user admin -admin-password "$ADMIN_PASSWORD"
 ```
-
-Setting a panel domain (Settings → TLS, or `tls.domain` in `data/config.json`) makes the panel listen on all interfaces with HTTPS on the same `web_port`.
-
-**Choose the port and password before the first start** by seeding `data/config.json`:
-
-```json
-{
-  "server": {
-    "web_port": 8080,
-    "admin_username": "admin",
-    "admin_password": "replace-with-a-long-random-password"
-  }
-}
-```
-
-To move the port, append the flag after the image name — Docker appends it to the image's ENTRYPOINT:
-
-```bash
-docker run ... ghcr.io/digitrob/digitdns:latest -web-port 9000
-```
-
-In Compose, use `command: ["-web-port", "9000"]`. The `CHANGE-ME-BEFORE-FIRST-RUN` placeholder in `config.example.json` is treated as "no password": the daemon generates one and prints it once, so do not deploy the example unchanged.
 
 **Host networking is required**, not a preference: the resolver must see real client addresses for whitelisting, subscriber recognition and rate limiting, and DNS/DoT/DoH are not simple `-p` mappings.
 
 | Tag | Meaning |
 | :--- | :--- |
 | `latest` | Latest stable release |
-| `5.13.6` | Current release |
+| `5.14.0` | Current release |
 | `edge` | Nightly build from `main` — not for production |
 
 Every release also has its own immutable `vX.Y.Z` tag. See the [releases page](https://github.com/digitrob/DigitDNS/releases) for the full list.
@@ -431,7 +452,7 @@ Release binaries are Linux amd64 and arm64. Checksums are published as `checksum
 
 ```bash
 curl -fsSL -o digitdns \
-  https://github.com/digitrob/DigitDNS/releases/download/v5.13.6/digitdns-linux-amd64
+  https://github.com/digitrob/DigitDNS/releases/download/v5.14.0/digitdns-linux-amd64
 chmod +x digitdns
 sudo install -m 0755 digitdns /opt/digitdns/digitdns
 ```
@@ -462,7 +483,7 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 ```
 
-Start with `./digitdns -server` on a fresh machine to generate the database, key, config and first-run credentials; the service runs `-daemon`.
+Start with `./digitdns -setup` on a fresh machine for the terminal wizard (it creates the database, key, config and administrator, then exits); `./digitdns -server` runs it inline before starting the panel. The service runs `-daemon`.
 
 ### 4. Build from source
 
@@ -511,23 +532,76 @@ The installer detects `/opt/hyperdns`, archives it and migrates the data in plac
 
 ## First run
 
-On a fresh install the daemon generates:
+A fresh install starts with a **setup wizard, not a panel**. There is no default
+password:
 
-- an admin password, printed **once**;
-- a hidden 16-character admin path;
-- `master.key`, `data.db` and `config.json` in the data directory.
+- at a terminal, the wizard prompts inline (`digitdns -setup`, or the installer
+  before it starts the service);
+- a detached process (Docker `-d`, systemd) prints a one-time setup link in its
+  log and serves only that page until the wizard is finished.
 
-The installer additionally picks a random panel port between 20000 and 60000 and sets up a certificate. The Docker image starts on **8080** and, until a panel domain is configured, binds the dashboard to loopback only — see [Docker](#2-docker) above for the SSH tunnel and the first-run commands.
+The wizard creates the administrator, chooses the panel port and exposure
+(public HTTP with a standing warning, or loopback only), sets the upstream
+resolvers and the DNS-over-HTTPS port, and either opens access or registers the
+first client. The panel, DNS and relay listeners start only after **Finish** —
+in the same process, so a container does not restart.
 
-With a panel domain the panel is at:
+It also generates the hidden 16-character admin path and writes `master.key`,
+`data.db` and `config.json` in the data directory. With a panel domain the panel
+is at:
 
 ```
 https://YOUR_DOMAIN:PANEL_PORT/ADMIN_PATH/login
 ```
 
-For the loopback-only first boot of a container, that is `http://127.0.0.1:8080/ADMIN_PATH/login` through the tunnel.
+Without a domain and without choosing public HTTP, the dashboard stays on
+`127.0.0.1` and is reached through an SSH tunnel. The bare hostname intentionally
+shows nothing, so scanners cannot discover the panel. Bookmark the full URL: the
+admin path is printed once.
 
-The bare hostname intentionally shows nothing, so scanners cannot discover the panel. Bookmark the full URL.
+**How the wizard appears, by install method**
+
+| Install method | First start |
+| :--- | :--- |
+| `docker run -d` / `docker compose up -d` | setup URL in `docker logs`, web wizard |
+| `docker run -it` / `docker compose run` | terminal wizard before the panel starts |
+| `install.sh` interactive (including `curl … \| sudo bash`) | terminal wizard before the unit starts |
+| offline bundle installer | terminal wizard, same flow |
+| `install.sh --yes`, CI | no wizard: random password, printed once |
+| systemd service | setup URL in `journalctl -u digitdns`, web wizard |
+| bare `./digitdns -server` | terminal wizard when a terminal is attached |
+| `./digitdns -setup` | terminal wizard only, then exit |
+
+The two frontends share one validator and one writer, so they cannot disagree
+about password policy, port checks or what is stored.
+
+**The wizard's screens**
+
+1. **Welcome** — version, detected address, the port the panel will use.
+2. **Administrator** — username, password and confirmation; input is masked in
+   the terminal. There is no default password.
+3. **Panel access** — port, then **public HTTP** (reachable from this network,
+   dashboard keeps a warning until TLS is configured) or **loopback only**
+   (`ssh -L PORT:127.0.0.1:PORT user@server`). With a panel domain the listener
+   is HTTPS on the same port regardless of this choice.
+4. **DNS** — upstream resolvers, DNS-over-HTTPS port (8443 by default), and
+   either allow any client (warned as an open resolver) or register the first
+   client from the address you are browsing from.
+5. **Review → Finish** — every port is checked for availability before anything
+   is written; the final screen prints the login URL with the hidden admin path.
+
+The web link is single-use, 32-byte-token gated, expires after an hour, and only
+the wizard lives behind it; the dashboard, DNS and relay start after Finish.
+
+**Unattended installs** (`--yes`, `DIGITDNS_YES=1`, CI) skip the wizard and
+generate a random admin password, printed once; `-admin-user` /
+`-admin-password` and a `server.admin_password` in `config.json` are also
+accepted and count as configured. `-no-setup` keeps the generated password
+on a fresh database without a wizard.
+
+The installer picks a random panel port between 20000 and 60000 unless you
+change it in the wizard. The Docker image documents `-web-port 27586` in its
+examples; its default, when no flag is passed, remains **8080**.
 
 **Where things live**
 
