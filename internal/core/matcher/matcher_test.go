@@ -2,6 +2,7 @@ package matcher
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -647,6 +648,53 @@ func TestExplainShowsManualOverrideSource(t *testing.T) {
 	explain := m.Explain("a.manual.example")
 	if explain.Action != "PROXY" || explain.Source != "manual" || explain.Pattern != "*.manual.example" {
 		t.Fatalf("manual explanation = %+v", explain)
+	}
+}
+
+func TestExplainReportsEveryMatchAndConflict(t *testing.T) {
+	m := NewMatcher()
+	m.SetCustomRules(
+		nil,
+		[]string{"both.example"},
+		[]string{"both.example", "*.wild.example"},
+		nil,
+	)
+	got := m.ExplainQ("both.example", dns.TypeA)
+	if got.Action != "DIRECT" || got.Rule != RuleCustomDirect {
+		t.Fatalf("winner = %s / %s, want DIRECT from Custom Direct", got.Action, got.Rule)
+	}
+	if len(got.Matches) != 2 {
+		t.Fatalf("matches = %+v, want Custom Direct and Custom Block", got.Matches)
+	}
+	if got.Matches[0].Action != "DIRECT" || got.Matches[0].Rule != RuleCustomDirect ||
+		got.Matches[1].Action != "BLOCK" || got.Matches[1].Rule != RuleCustomBlock {
+		t.Fatalf("matches are not in precedence order: %+v", got.Matches)
+	}
+	if !strings.Contains(got.Conflict, RuleCustomDirect) || !strings.Contains(got.Conflict, RuleCustomBlock) {
+		t.Fatalf("conflict = %q, want both competing rules named", got.Conflict)
+	}
+
+	wild := m.ExplainQ("sub.wild.example", dns.TypeA)
+	if len(wild.Matches) != 1 || wild.Matches[0].Pattern != "*.wild.example" {
+		t.Fatalf("wildcard matches = %+v, want the parent pattern", wild.Matches)
+	}
+}
+
+func TestExplainQHonoursQueryType(t *testing.T) {
+	m := NewMatcher()
+	index, _ := blocklist.Build([]blocklist.Source{{
+		Name:    "quic guard",
+		Enabled: true,
+		Text:    "||google.com^$dnstype=HTTPS\n",
+	}}, nil)
+	m.SetBlockIndex(index)
+
+	if got := m.ExplainQ("gemini.google.com", dns.TypeHTTPS); got.Action != "BLOCK" ||
+		len(got.Matches) == 0 || got.Matches[0].Source != "blocklist" {
+		t.Fatalf("HTTPS explanation = %+v, want a blocklist match", got)
+	}
+	if got := m.ExplainQ("gemini.google.com", dns.TypeA); got.Action != "DIRECT" || len(got.Matches) != 0 {
+		t.Fatalf("A explanation = %+v, want DIRECT with no matches", got)
 	}
 }
 

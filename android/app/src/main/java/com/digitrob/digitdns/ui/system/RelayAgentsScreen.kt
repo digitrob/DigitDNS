@@ -60,10 +60,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -105,6 +106,7 @@ import java.util.Locale
 
 private const val ImportedKeyMaxIdLength = 64
 private const val ImportedKeyMaxSecretLength = 256
+private const val HubLatencyExplanation = "Authenticated catalogue check, not ICMP ping"
 private val importedKeyIdRegex = Regex("[A-Za-z0-9_-]+")
 
 @Suppress("ReturnCount")
@@ -158,11 +160,12 @@ fun RelayAgentsScreen(
         clipboard.setText(AnnotatedString(text))
         viewModel.consumeClipboard()
     }
-    // Egress latency/health and agent traffic age on their own, exactly like the
-    // web cards' 10-second poll. Pull-to-refresh stays for an immediate read.
+    // Egress health and agent traffic age on their own at a calmer cadence than
+    // the web cards' 10-second poll; a per-hub failure stays visible meanwhile.
+    // Pull-to-refresh stays for an immediate read.
     LaunchedEffect(Unit) {
         while (isActive) {
-            delay(10_000)
+            delay(15_000)
             viewModel.autoRefresh()
         }
     }
@@ -578,13 +581,17 @@ private fun RelayModeCard(
     val displayName = hub.name.ifBlank { hub.hubUrl.ifBlank { hub.id } }
     // Older hubs only send raw catalogue entries; prefer the unique domain count.
     val domains = if (hub.domains > 0) hub.domains else hub.hosts
-    val pingMs = if (testResult?.ok == true && testResult.latencyMs > 0) {
+    val latencyMs = if (testResult?.ok == true && testResult.latencyMs > 0) {
         testResult.latencyMs
     } else if (testResult == null) {
         hub.lastTestMs
     } else {
         0.0
     }
+    val testErrors = listOfNotNull(
+        hub.lastTestError.takeIf { it.isNotBlank() },
+        testResult?.error?.takeIf { it.isNotBlank() },
+    ).distinct()
     PanelCard(contentPadding = 8.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -652,6 +659,14 @@ private fun RelayModeCard(
             hub.lastError.takeIf { it.isNotBlank() }?.let { message ->
                 Text(message, style = MaterialTheme.typography.labelSmall, color = DigitDnsTheme.colors.warning, maxLines = 2)
             }
+            testErrors.forEach { message ->
+                Text(
+                    "Test failed — $message",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DigitDnsTheme.colors.danger,
+                    maxLines = 3,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onTest,
@@ -669,7 +684,7 @@ private fun RelayModeCard(
                     Text(if (testing) "Testing…" else "Test connection")
                 }
                 Spacer(Modifier.weight(1f))
-                RelayTestPingBadge(pingMs, pingMs > 0)
+                RelayLatencyBadge(latencyMs, latencyMs > 0)
             }
         }
     }
@@ -765,10 +780,13 @@ private fun RelayHubFormDialog(
                             Text(if (testing) "Testing…" else "Test connection")
                         }
                         Spacer(Modifier.weight(1f))
-                        val dialogPing = if (testResult?.ok == true) testResult.latencyMs else 0.0
-                        RelayTestPingBadge(dialogPing, dialogPing > 0)
+                        val dialogLatency = if (testResult?.ok == true) testResult.latencyMs else 0.0
+                        RelayLatencyBadge(dialogLatency, dialogLatency > 0)
                     }
-                    testResult?.error?.takeIf { it.isNotBlank() }?.let { message ->
+                    listOfNotNull(
+                        hub.lastTestError.takeIf { it.isNotBlank() },
+                        testResult?.error?.takeIf { it.isNotBlank() },
+                    ).distinct().forEach { message ->
                         Text(
                             "Test failed — $message",
                             style = MaterialTheme.typography.labelSmall,
@@ -795,17 +813,28 @@ private fun RelayHubFormDialog(
     )
 }
 
-/** Same badge and thresholds as a relay agent's ping: green fast, yellow over
- * 40 ms, red over 80 ms, and a stable "ping —" before the first test. */
+/** Same thresholds as a relay agent's ping, but the number is the authenticated
+ * catalogue RTT, never an ICMP probe. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RelayTestPingBadge(pingMs: Double, ok: Boolean) {
+private fun RelayLatencyBadge(latencyMs: Double, ok: Boolean) {
     val (text, color) = when {
-        !ok || pingMs <= 0 -> "ping —" to MaterialTheme.colorScheme.onSurfaceVariant
-        pingMs > 80 -> String.format(Locale.US, "ping %.1f ms", pingMs) to DigitDnsTheme.colors.danger
-        pingMs > 40 -> String.format(Locale.US, "ping %.1f ms", pingMs) to DigitDnsTheme.colors.warning
-        else -> String.format(Locale.US, "ping %.1f ms", pingMs) to DigitDnsTheme.colors.success
+        !ok || latencyMs <= 0 -> "latency —" to MaterialTheme.colorScheme.onSurfaceVariant
+        latencyMs > 80 -> String.format(Locale.US, "latency %.1f ms", latencyMs) to DigitDnsTheme.colors.danger
+        latencyMs > 40 -> String.format(Locale.US, "latency %.1f ms", latencyMs) to DigitDnsTheme.colors.warning
+        else -> String.format(Locale.US, "latency %.1f ms", latencyMs) to DigitDnsTheme.colors.success
     }
-    StatusBadge(text, color)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(HubLatencyExplanation) } },
+        state = rememberTooltipState(),
+    ) {
+        StatusBadge(
+            text,
+            color,
+            modifier = Modifier.semantics { contentDescription = HubLatencyExplanation },
+        )
+    }
 }
 
 @Composable
@@ -915,7 +944,7 @@ private fun EgressCard(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     PanelCard(
-        modifier = Modifier.fillMaxWidth().alpha(if (egress.enabled) 1f else 0.62f),
+        modifier = Modifier.fillMaxWidth(),
         contentPadding = 8.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1327,9 +1356,7 @@ private fun AgentCard(
     // Compact by design: two cards must fit above the nav bar on a short phone
     // without scrolling, so the page only scrolls from the third agent onward.
     PanelCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (agent.enabled) 1f else 0.62f),
+        modifier = Modifier.fillMaxWidth(),
         contentPadding = 8.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

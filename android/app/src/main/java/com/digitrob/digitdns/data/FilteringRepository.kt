@@ -63,5 +63,5 @@ class FilteringRepository @Inject constructor(
     }
 
     /** Read-only rule probe against the live matcher. */
-    suspend fun testRule(domain: String): RuleTestDto = api.testRule(domain)
+    suspend fun testRule(domain: String, qtype: String = "A"): RuleTestDto = api.testRule(domain, qtype)
 }

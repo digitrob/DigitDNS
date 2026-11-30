@@ -979,13 +979,43 @@
           }
         }
       },
+      "FilterTestMatch": {
+        "type": "object",
+        "required": [
+          "action",
+          "rule",
+          "priority"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "The action this matching rule would take."
+          },
+          "rule": {
+            "type": "string",
+            "description": "Rule label that matched, including a custom group name."
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Exact host or '*.base' pattern that matched."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the rule came from: manual, custom, blocklist or realtime."
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Resolver precedence; lower numbers win."
+          }
+        }
+      },
       "FilterTestResult": {
         "type": "object",
         "required": [
           "domain",
           "action",
           "rule",
-          "pattern"
+          "qtype"
         ],
         "properties": {
           "domain": {
@@ -998,16 +1028,60 @@
             "enum": [
               "DIRECT",
               "PROXY",
-              "BLOCK"
+              "BLOCK",
+              "CUSTOM"
             ]
           },
           "rule": {
             "type": "string",
-            "description": "The matching entry or pattern, or empty when nothing matched."
+            "description": "The winning entry or pattern, or empty when nothing matched."
           },
           "pattern": {
             "type": "string",
-            "description": "How the rule matched: exact, wildcard or none."
+            "description": "Exact host or '*.base' pattern that matched."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the winning rule came from."
+          },
+          "qtype": {
+            "type": "string",
+            "description": "Query type used for the test. A is the default; ANY keeps the old type-agnostic behaviour."
+          },
+          "engine": {
+            "type": "boolean",
+            "description": "False when the filtering engine is switched off."
+          },
+          "custom_record": {
+            "type": "string",
+            "description": "Custom A/AAAA record or $dnsrewrite target, when one applies."
+          },
+          "allow_source": {
+            "type": "string",
+            "description": "Allowlist source that permitted this name."
+          },
+          "allow_pattern": {
+            "type": "string",
+            "description": "Allowlist pattern that permitted this name."
+          },
+          "suppressed_source": {
+            "type": "string",
+            "description": "Blocklist rule suppressed by an allowlist entry."
+          },
+          "suppressed_pattern": {
+            "type": "string",
+            "description": "Pattern of the suppressed blocklist rule."
+          },
+          "conflict": {
+            "type": "string",
+            "description": "Human-readable explanation when two instructions disagree."
+          },
+          "matches": {
+            "type": "array",
+            "description": "Every matching rule/list in resolver precedence order.",
+            "items": {
+              "$ref": "#/components/schemas/FilterTestMatch"
+            }
           }
         }
       },
@@ -3881,7 +3955,7 @@
           "filtering"
         ],
         "summary": "Test a domain against the live rules",
-        "description": "Asks the live matcher how it would classify a domain. The result names the action, the matching rule and whether an exact entry or a parent wildcard applied. Read-only.",
+        "description": "Asks the live matcher how it would classify a domain for a query type. The result names the winning action, every matching rule/list in precedence order, and any conflict (for example a name in both Custom Direct and Custom Block). Read-only.",
         "operationId": "getFilterTest",
         "parameters": [
           {
@@ -3894,6 +3968,17 @@
               "maxLength": 253
             },
             "example": "ads.example.com"
+          },
+          {
+            "name": "qtype",
+            "in": "query",
+            "required": false,
+            "description": "DNS query type to test. Defaults to A; ANY keeps the original type-agnostic behaviour.",
+            "schema": {
+              "type": "string",
+              "default": "A"
+            },
+            "example": "A"
           }
         ],
         "responses": {
@@ -5187,13 +5272,48 @@
         }
       }
     },
+    "/api/v3/relay-mode/{id}/test": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Test one relay hub",
+        "description": "Performs an authenticated, conditional catalogue request against the named relay hub. The measured value is control-plane latency/RTT, not ICMP ping. Returns ok plus latency_ms, or ok=false with an error.",
+        "operationId": "postRelayModeHubTest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Relay hub id from GET /api/v3/relay-mode.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "description": "Method not allowed; use POST."
+          }
+        }
+      }
+    },
     "/api/v3/explain": {
       "get": {
         "tags": [
           "diagnostics"
         ],
         "summary": "Explain a domain decision",
-        "description": "Returns the resolver precedence for a domain and optional client IP: action, rule, pattern, blocklist and allowlist detail, custom record, and the relay/egress target.",
+        "description": "Returns the resolver precedence for a domain and optional client IP: winning action, every matching rule/list in precedence order, blocklist and allowlist detail, custom record, conflicts, and the relay/egress target.",
         "operationId": "getExplain",
         "parameters": [
           {
@@ -5212,6 +5332,16 @@
               "type": "string"
             },
             "description": "Client IP used to select the account default egress."
+          },
+          {
+            "name": "qtype",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "A"
+            },
+            "description": "DNS query type for $dnstype rules and proxied-address precedence. Defaults to A."
           }
         ],
         "responses": {

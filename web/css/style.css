@@ -232,10 +232,20 @@
   --page-glow-green: rgba(16, 185, 129, 0.08);
   --page-wash-from: rgba(6, 9, 19, 0.6);
   --page-wash-to: rgba(6, 9, 19, 0.95);
-  --scanline-opacity: 0.35;
-  --card-shadow: 0 10px 35px 0 rgba(0, 0, 0, 0.45);
-  --card-shadow-hover: 0 12px 40px 0 rgba(0, 240, 255, 0.18);
+  --scanline-opacity: 0;
+  --card-shadow: none;
+  --card-shadow-hover: none;
   --hover-veil: rgba(255, 255, 255, 0.05);
+  /* Decorative layers are disabled at the token source for every theme. Flat
+     surfaces, borders and focus rings carry hierarchy; there is no per-user
+     toggle and no theme that restores washes, edge glows, blur or drop shadows. */
+  --page-wash-image: none;
+  --edge-highlight: none;
+  --icon-glow-sidebar: none;
+  --icon-glow-mobile: none;
+  --palette-blur: none;
+  --tooltip-arrow-shadow: none;
+  --tooltip-arrow-shadow-right: none;
   --knob-bg: #cbd5e1;
   --track-bg: rgba(255, 255, 255, 0.1);
   --track-border: rgba(255, 255, 255, 0.15);
@@ -295,8 +305,6 @@
   --page-glow-green: rgba(255, 255, 255, 0.02);
   --page-wash-from: rgba(24, 24, 27, 0.6);
   --page-wash-to: rgba(24, 24, 27, 0.95);
-  --card-shadow: 0 10px 35px 0 rgba(0, 0, 0, 0.55);
-  --card-shadow-hover: 0 12px 40px 0 rgba(0, 0, 0, 0.5);
   --knob-bg: #d4d4d8;
   --code-bg: #0f0f10;
   --code-bg-hover: #171719;
@@ -463,11 +471,6 @@
   --page-glow-green: rgba(5, 150, 105, 0.07);
   --page-wash-from: rgba(247, 249, 252, 0.55);
   --page-wash-to: rgba(237, 242, 249, 0.9);
-  /* The CRT scanline is off. It is a dark-panel affectation, and over light surfaces it
-     reads as a printing defect rather than a screen. */
-  --scanline-opacity: 0;
-  --card-shadow: 0 6px 20px 0 rgba(15, 23, 42, 0.08);
-  --card-shadow-hover: 0 10px 28px 0 rgba(8, 145, 178, 0.16);
   --hover-veil: rgba(15, 23, 42, 0.05);
   --knob-bg: #ffffff;
   --track-bg: rgba(15, 23, 42, 0.12);
@@ -520,11 +523,7 @@ body::after {
   z-index: -1;
   pointer-events: none;
   background-color: var(--bg-main);
-  background-image:
-    radial-gradient(circle at 10% 10%, var(--page-glow-cyan) 0px, transparent 35%),
-    radial-gradient(circle at 90% 15%, var(--page-glow-purple) 0px, transparent 40%),
-    radial-gradient(circle at 50% 90%, var(--page-glow-green) 0px, transparent 45%),
-    linear-gradient(to bottom, var(--page-wash-from), var(--page-wash-to));
+  background-image: var(--page-wash-image);
 }
 
 /* html carries the base colour so there is never a flash of transparent before
@@ -595,7 +594,7 @@ body::before {
   left: 0;
   right: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(var(--c-cyan-400) / 0.4), transparent);
+  background: var(--edge-highlight);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
@@ -659,7 +658,7 @@ body::before {
 .sidebar-nav-item.active svg,
 .sidebar-nav-item.active i {
   color: var(--accent-cyan);
-  filter: drop-shadow(0 0 8px rgb(var(--c-cyan-400) / 0.6));
+  filter: var(--icon-glow-sidebar);
 }
 
 .sidebar-nav-item:focus-visible {
@@ -1230,7 +1229,7 @@ input:checked + .slider:before {
 }
 .mobile-nav-item.active svg,
 .mobile-nav-item.active i {
-  filter: drop-shadow(0 0 6px rgba(0, 240, 255, 0.6));
+  filter: var(--icon-glow-mobile);
 }
 
 .mobile-nav-item:focus-visible {
@@ -2637,7 +2636,7 @@ html[data-boot-tab] #tab-stream:not(.hidden) {
   position: absolute;
   inset: 0;
   background: rgb(2 6 23 / 0.72);
-  backdrop-filter: blur(4px);
+  backdrop-filter: var(--palette-blur);
 }
 .command-palette-panel {
   position: relative;
@@ -5919,9 +5918,9 @@ textarea.panel-field {
    the card borders, top-edge glow and hover shadow. */
 [data-theme="grey"] .sidebar-nav-item.active {
   color: rgb(var(--c-slate-200)) !important;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02)) !important;
+  background: rgb(var(--c-slate-700)) !important;
   border-inline-start-color: rgb(var(--c-slate-400)) !important;
-  box-shadow: inset 0 0 15px rgba(255, 255, 255, 0.04);
+  box-shadow: none;
 }
 
 [data-theme="grey"] .sidebar-nav-item.active svg,
@@ -5939,24 +5938,58 @@ textarea.panel-field {
   filter: none;
 }
 
-[data-theme="grey"] .glass-panel::after {
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.10), transparent);
+/* Effects are simplified for every theme, with no user switch. The tokens above
+   remove the wash gradients, scanline, edge highlight, icon glows, blur and card
+   shadows at the source; these rules remove the layers that cannot be expressed
+   as a colour token. Borders stay, and focus rings are never touched. */
+body::before {
+  display: none;
 }
 
-[data-theme="grey"] .glass-panel:hover {
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 12px 40px 0 rgba(0, 0, 0, 0.5);
+.glass-panel::after {
+  background: none;
 }
 
-/* Tailwind-composed cyan borders and glows are mostly icon tiles, active
-   pills and card edges. Neutralise them as surfaces; semantic red, amber,
-   green and purple states are untouched. */
+/* A .panel-card can carry the ::after from .glass-panel; without this the 1px
+   edge remains even though its background token is empty. */
+.panel-card::after {
+  content: none;
+}
+
+.glass-panel:hover {
+  border-color: var(--border-glow);
+  box-shadow: none;
+}
+
+/* Tailwind's blur utilities and the palette backdrop are the remaining
+   compositing costs. Solid backgrounds plus the existing borders are enough
+   to separate an overlay from the page underneath. */
+.backdrop-blur-md,
+.backdrop-blur-xl,
+.backdrop-blur-2xl {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.blur {
+  -webkit-filter: none;
+  filter: none;
+}
+
+/* Tailwind-composed cyan glows are mostly icon tiles, active pills and card
+   edges. Neutralise them as surfaces; semantic red, amber, green and purple
+   states are untouched. */
+[class*="shadow-cyan-"] {
+  box-shadow: none;
+}
+
+.glass-panel.shadow-2xl,
+.panel-card.shadow-2xl {
+  box-shadow: none;
+}
+
 [data-theme="grey"] [class*="border-cyan-"] {
   border-color: rgba(255, 255, 255, 0.14);
-}
-
-[data-theme="grey"] [class*="shadow-cyan-"] {
-  box-shadow: none;
 }
 
 /* The sidebar/app mark is a bitmap, so it cannot inherit the neutral accent.
@@ -6919,12 +6952,12 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 .stream-info-tooltip[data-side='left']::after {
   right: -7px;
   border-left: 7px solid rgb(var(--c-slate-900));
-  filter: drop-shadow(1px 0 0 rgb(var(--c-cyan-500) / 0.35));
+  filter: var(--tooltip-arrow-shadow);
 }
 .stream-info-tooltip[data-side='right']::after {
   left: -7px;
   border-right: 7px solid rgb(var(--c-slate-900));
-  filter: drop-shadow(-1px 0 0 rgb(var(--c-cyan-500) / 0.35));
+  filter: var(--tooltip-arrow-shadow-right);
 }
 
 .stream-info-body {

@@ -10,6 +10,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import retrofit2.Retrofit
@@ -97,5 +98,44 @@ class DiagnosticsApiTest {
         assertEquals(2, report.total)
         assertEquals(1, report.results.size)
         assertEquals(12.5, report.results.first().latencyMs, 0.001)
+    }
+
+    @Test
+    fun explainStillParsesOldPayloadsWithoutMatches() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"domain":"ads.example","engine":true,"action":"BLOCK","rule":"Filter list: EasyList","pattern":"ads.example"}""",
+            ),
+        )
+
+        val explained = repo.explain("ads.example", "")
+
+        assertEquals("BLOCK", explained.action)
+        assertEquals("", explained.conflict)
+        assertTrue(explained.matches.isEmpty())
+    }
+
+    @Test
+    fun explainParsesTheOrderedDecision() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"domain":"ads.example","engine":true,"action":"DIRECT","rule":"Custom Direct",
+                 "pattern":"ads.example","conflict":"rewrite ignored for proxied name",
+                 "matches":[
+                   {"action":"DIRECT","rule":"Custom Direct","pattern":"ads.example","source":"custom","priority":100},
+                   {"action":"BLOCK","rule":"Custom Block","pattern":"*.example","source":"custom","priority":80}
+                 ]}
+                """.trimIndent(),
+            ),
+        )
+
+        val explained = repo.explain("ads.example", "")
+
+        assertEquals("rewrite ignored for proxied name", explained.conflict)
+        assertEquals(2, explained.matches.size)
+        assertEquals("Custom Direct", explained.matches[0].rule)
+        assertEquals(100, explained.matches[0].priority)
+        assertEquals("Custom Block", explained.matches[1].rule)
     }
 }

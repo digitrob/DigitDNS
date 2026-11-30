@@ -38,7 +38,10 @@ interface FilteringApi {
      * added or recompiled by this call.
      */
     @GET("filter/test")
-    suspend fun testRule(@Query("domain") domain: String): RuleTestDto
+    suspend fun testRule(
+        @Query("domain") domain: String,
+        @Query("qtype") qtype: String = "A",
+    ): RuleTestDto
 
     @POST("filtering/presets")
     suspend fun addPresets(@Body body: PresetAddRequest): PresetAddResultDto
@@ -182,10 +185,34 @@ data class FilterListEnabledRequest(
     val enabled: Boolean,
 )
 
+/**
+ * The rule tester's answer. Old servers send only the first four fields; every
+ * added field has a default so the same DTO parses both shapes. `matches` is in
+ * precedence order, highest priority first.
+ */
 @Serializable
 data class RuleTestDto(
     val domain: String = "",
     val action: String = "DIRECT",
     val rule: String = "",
     val pattern: String = "",
+    val source: String = "",
+    val qtype: String = "",
+    val engine: Boolean = true,
+    @SerialName("custom_record") val customRecord: String = "",
+    @SerialName("allow_source") val allowSource: String = "",
+    @SerialName("allow_pattern") val allowPattern: String = "",
+    @SerialName("suppressed_source") val suppressedSource: String = "",
+    @SerialName("suppressed_pattern") val suppressedPattern: String = "",
+    val conflict: String = "",
+    val matches: List<RuleMatchDto> = emptyList(),
+)
+
+@Serializable
+data class RuleMatchDto(
+    val action: String = "",
+    val rule: String = "",
+    val pattern: String = "",
+    val source: String = "",
+    val priority: Int = 0,
 )

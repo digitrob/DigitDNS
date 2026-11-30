@@ -112,7 +112,7 @@ type V3Backend interface {
 	ACMEStatus() map[string]any
 
 	// Why-blocked explanation for one domain and optional client IP.
-	Explain(domain, clientIP string) (map[string]any, error)
+	Explain(domain, clientIP, qtype string) (map[string]any, error)
 	// Optional persistent query history.
 	QueryLog(r *http.Request) (map[string]any, error)
 	QueryLogSettings() map[string]any
@@ -161,6 +161,7 @@ type V3Backend interface {
 	SaveRelayMode(r *http.Request, body map[string]any) (map[string]any, error)
 	SetRelayModeGlobal(r *http.Request, body map[string]any) (map[string]any, error)
 	TestRelayMode(r *http.Request) (map[string]any, error)
+	TestRelayModeHub(r *http.Request, id string) (map[string]any, error)
 
 	// Self-update.
 	UpdateCheck(r *http.Request) (map[string]any, error)
@@ -263,6 +264,10 @@ func (a *API) RegisterRoutesV3(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/relay-mode", a.SecurityMiddlewareV3(a.handleV3RelayMode))
 	mux.HandleFunc("/api/v3/relay-mode/test", a.SecurityMiddlewareV3(a.handleV3RelayModeTest))
 	mux.HandleFunc("/api/v3/relay-mode/global", a.SecurityMiddlewareV3(a.handleV3RelayModeGlobal))
+	// Android targets a specific hub with POST /{id}/test. A prefix handler is
+	// needed because Go's ServeMux cannot express a wildcard segment in a literal
+	// pattern; the exact routes above still win over this one.
+	mux.HandleFunc("/api/v3/relay-mode/", a.SecurityMiddlewareV3(a.handleV3RelayModeItem))
 
 	// Rules & access.
 	mux.HandleFunc("/api/v3/rules", a.SecurityMiddlewareV3(a.handleV3Rules))

@@ -2,7 +2,6 @@
 
 package com.digitrob.digitdns.ui.dashboard
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -34,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -63,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -379,10 +376,8 @@ private fun ServerIpBox(
     var showDomain by rememberSaveable { mutableStateOf(false) }
     val hasDomain = domain.isNotBlank()
     val displayed = if (showDomain && hasDomain) domain else serverIp
-    // Compose can only blur from Android 12. On 10/11 the privacy swipe masks the
-    // value instead of leaving it readable behind a no-op blur.
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val shownText = if (hidden && !canBlur) maskAddress(displayed) else displayed
+    // Masking works on every API level and avoids the render-thread cost of a blur.
+    val shownText = if (hidden) maskAddress(displayed) else displayed
     var addressCopied by remember { mutableStateOf(false) }
     LaunchedEffect(addressCopied) {
         if (addressCopied) {
@@ -440,7 +435,7 @@ private fun ServerIpBox(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            AddressValue(text = shownText, hidden = hidden, canBlur = canBlur)
+            AddressValue(text = shownText)
         }
         if (country.isNotBlank()) {
             Spacer(Modifier.width(10.dp))
@@ -458,18 +453,13 @@ private fun ServerIpBox(
 
 /** The address itself — the one thing the privacy swipe is allowed to cover. */
 @Composable
-private fun AddressValue(text: String, hidden: Boolean, canBlur: Boolean) {
-    val radius by animateDpAsState(
-        targetValue = if (hidden && canBlur) 8.dp else 0.dp,
-        label = "addressBlur",
-    )
+private fun AddressValue(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium.copy(fontFamily = PanelMono),
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = if (canBlur) Modifier.blur(radius) else Modifier,
     )
 }
 

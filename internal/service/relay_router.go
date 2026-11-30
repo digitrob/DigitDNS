@@ -134,10 +134,9 @@ func (idx *assignmentIndex) lookup(domain string) string {
 
 const (
 	// AgentOnlineFor is how recently an agent must have heartbeated to be used
-	// in DNS. Three 30-second beats plus jitter: long enough to ride out one
-	// delayed beat, short enough that a dead agent stops receiving new clients
-	// before a two-minute outage.
-	AgentOnlineFor = 90 * time.Second
+	// in DNS. Three 45-second beats plus jitter: long enough to ride out one
+	// delayed beat, while still removing a dead agent after a few missed beats.
+	AgentOnlineFor = 150 * time.Second
 )
 
 // SetClientEgressLookup installs the per-account default egress resolver.

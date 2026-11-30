@@ -90,14 +90,9 @@
       --placeholder: #a1a1aa;
       color-scheme: dark;
     }
-    html[data-theme="grey"] body {
-      background:
-        radial-gradient(60rem 40rem at 85% -10%, rgba(255, 255, 255, .05), transparent 60%),
-        radial-gradient(50rem 35rem at -10% 110%, rgba(255, 255, 255, .03), transparent 60%),
-        var(--bg);
-    }
+    html[data-theme="grey"] body { background: var(--bg); }
     html[data-theme="grey"] .brand-logo {
-      background: linear-gradient(135deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+      background: rgba(255, 255, 255, .06);
       border-color: rgba(255, 255, 255, .24);
     }
 
@@ -121,14 +116,9 @@
       --placeholder: #64748b;
       color-scheme: light;
     }
-    html[data-theme="light"] body {
-      background:
-        radial-gradient(60rem 40rem at 85% -10%, rgba(14, 116, 144, .08), transparent 60%),
-        radial-gradient(50rem 35rem at -10% 110%, rgba(15, 23, 42, .04), transparent 60%),
-        var(--bg);
-    }
+    html[data-theme="light"] body { background: var(--bg); }
     html[data-theme="light"] .brand-logo {
-      background: linear-gradient(135deg, rgba(14, 116, 144, .12), rgba(15, 23, 42, .05));
+      background: rgba(14, 116, 144, .08);
       border-color: rgba(14, 116, 144, .25);
     }
 
@@ -153,16 +143,16 @@
     body {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
         "Helvetica Neue", Arial, sans-serif;
-      background:
-        radial-gradient(60rem 40rem at 85% -10%, rgba(99, 102, 241, .14), transparent 60%),
-        radial-gradient(50rem 35rem at -10% 110%, rgba(0, 240, 255, .10), transparent 60%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 1.25rem;
     }
+    /* The sign-in page is low-effects in every theme: no page wash, no blur
+       behind the card and no drop shadow. The border and opaque panel still
+       separate it from the page, and focus rings are untouched. */
     .card {
       width: 100%;
       max-width: 24.5rem;
@@ -170,17 +160,21 @@
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       padding: 1.75rem 1.6rem 1.5rem;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
-      backdrop-filter: blur(8px);
     }
     .brand { display: flex; align-items: center; gap: .8rem; margin-bottom: 1.4rem; }
     .brand-logo {
-      width: 2.6rem; height: 2.6rem; flex: none;
+      width: 3.25rem; height: 3.25rem; flex: none;
       display: flex; align-items: center; justify-content: center;
       border-radius: .8rem;
+      border: 1px solid var(--border);
+      padding: .35rem;
       overflow: hidden;
     }
-    .brand-logo img { width: 2.6rem; height: 2.6rem; display: block; }
+    .brand-logo img {
+      width: 100%; height: 100%;
+      object-fit: contain;
+      display: block;
+    }
     .brand-name { font-size: 1.25rem; font-weight: 800; letter-spacing: .01em; }
     .brand-sub { font-size: .68rem; font-weight: 700; letter-spacing: .22em; color: var(--accent); text-transform: uppercase; }
     label { display: block; font-size: var(--text-sm); font-weight: 600; color: var(--muted); margin: .95rem 0 .35rem; }
@@ -334,8 +328,9 @@
       // Remember me. The session token alone cannot keep the operator signed in:
       // sessions live in the daemon's memory and expire after two idle hours, so
       // this form is what a restart or a long break comes back to. Ticking the box
-      // stores the submitted pair under its own localStorage key (the same one the
-      // dashboard's own login overlay uses) and fills both fields next time. It
+      // stores the submitted pair under its own localStorage key (the key the
+      // retired dashboard overlay used, kept for continuity) and fills both fields
+      // next time. It
       // is plain JSON on this origin, not encrypted; unticking deletes it at once.
       var REMEMBER_KEY = 'digitdns_remember';
 
@@ -400,10 +395,21 @@
             else forgetRemembered();
             // Store the session under the canonical key the dashboard reads.
             try { localStorage.setItem('digitdns_token', body.token); } catch (e2) { /* private mode */ }
-            // The query makes this a fresh navigation rather than a back/forward
-            // cache restore of a dashboard document loaded before a server
-            // update. The SPA routes on the path only, so it is harmless.
-            window.location.replace(BASE + '/dash/home?login=' + Date.now());
+            // Return to the dashboard tab the operator was on when the session
+            // expired. Only paths under this install's /dash prefix are accepted,
+            // so a stale or hand-edited sessionStorage value cannot redirect off
+            // site. The query still makes this a fresh navigation rather than a
+            // back/forward cache restore of a dashboard document from an older
+            // build; the SPA routes on the path only, so it is harmless.
+            var returnTo = BASE + '/dash/home';
+            try {
+              var savedReturn = sessionStorage.getItem('digitdns_return_to');
+              sessionStorage.removeItem('digitdns_return_to');
+              if (savedReturn && savedReturn.indexOf(BASE + '/dash/') === 0 &&
+                  savedReturn.indexOf('//') !== 0) returnTo = savedReturn;
+            } catch (e3) { /* private mode: the dashboard root is fine */ }
+            window.location.replace(returnTo + (returnTo.indexOf('?') === -1 ? '?' : '&') +
+              'login=' + Date.now());
           });
         }).catch(function () {
           showError(MSG.net);

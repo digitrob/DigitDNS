@@ -46,6 +46,7 @@ type relayHub struct {
 	lastError     string
 	lastTestMs    float64
 	lastTestAt    time.Time
+	lastTestError string
 	policy        *relayModePolicy
 	cancel        context.CancelFunc
 }
@@ -69,6 +70,7 @@ type RelayModeView struct {
 	LastHeartbeat time.Time `json:"last_heartbeat,omitempty"`
 	LastTestMs    float64   `json:"last_test_ms,omitempty"`
 	LastTestAt    time.Time `json:"last_test_at,omitempty"`
+	LastTestError string    `json:"last_test_error,omitempty"`
 	LastError     string    `json:"last_error,omitempty"`
 	RelayBytesIn  uint64    `json:"relay_bytes_in"`
 	RelayBytesOut uint64    `json:"relay_bytes_out"`
@@ -498,7 +500,7 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 		} else {
 			_ = m.saveHubs(m.snapshotHubs())
 		}
-		timer.Reset(30 * time.Second)
+		timer.Reset(45 * time.Second)
 	}
 }
 
@@ -631,7 +633,8 @@ func (m *RelayModeManager) Statuses() []RelayModeView {
 			Clients: len(h.settings.Clients), Online: h.online,
 			LastSync: h.settings.LastSync, LastHeartbeat: h.lastHeartbeat,
 			LastTestMs: h.lastTestMs, LastTestAt: h.lastTestAt,
-			LastError: h.lastError, RelayBytesIn: in, RelayBytesOut: outBytes,
+			LastTestError: h.lastTestError,
+			LastError:     h.lastError, RelayBytesIn: in, RelayBytesOut: outBytes,
 			RelayPort: m.relayPort,
 		})
 	}
@@ -678,15 +681,31 @@ func (m *RelayModeManager) TestHub(_ context.Context, id string) (time.Duration,
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
-	if _, _, _, err := agent.NewHub(settings.HubURL).FetchConditional(ctx, settings.AgentKey, "", 0); err != nil {
-		return 0, err
-	}
+	// Reuse the catalogue revision the sync worker already has. An empty ETag
+	// forced a full catalogue download on every tester click, which made the
+	// "ping" both expensive and misleading: a 304 is the healthy answer.
+	_, _, notModified, err := agent.NewHub(settings.HubURL).FetchConditional(
+		ctx, settings.AgentKey, settings.CatalogueETag, 0,
+	)
 	latency := time.Since(start)
-	if h != nil {
-		m.mu.Lock()
-		h.lastTestMs = float64(latency.Microseconds()) / 1000.0
-		h.lastTestAt = time.Now().UTC()
-		m.mu.Unlock()
+	m.mu.Lock()
+	if current := m.hubs[id]; current != nil {
+		current.lastTestAt = time.Now().UTC()
+		if err != nil {
+			current.lastTestError = err.Error()
+		} else {
+			current.lastTestMs = float64(latency.Microseconds()) / 1000.0
+			current.lastTestError = ""
+			if notModified {
+				// A 304 still proves the authenticated control plane answered;
+				// do not invent a catalogue change the caller did not receive.
+				log.Printf("[Relay Mode] hub %s test: catalogue unchanged (%s)", id, latency.Round(time.Millisecond))
+			}
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return 0, err
 	}
 	return latency, nil
 }

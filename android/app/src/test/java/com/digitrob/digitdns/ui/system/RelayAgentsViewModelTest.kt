@@ -1,18 +1,24 @@
 package com.digitrob.digitdns.ui.system
 
 import com.digitrob.digitdns.core.network.AgentDto
+import com.digitrob.digitdns.core.network.ApiException
+import com.digitrob.digitdns.core.network.Problem
+import com.digitrob.digitdns.core.network.RelayModeDto
 import com.digitrob.digitdns.core.network.RelayModeResponse
 import com.digitrob.digitdns.core.network.RelayModeTestResponse
+import com.digitrob.digitdns.core.network.ServerUrlProvider
 import com.digitrob.digitdns.data.AgentsRepository
 import com.digitrob.digitdns.data.EgressesRepository
 import com.digitrob.digitdns.data.RelayModeRepository
 import com.digitrob.digitdns.data.RulesRepository
+import com.digitrob.digitdns.domain.model.Connection
 import com.digitrob.digitdns.domain.model.CreatedAgent
 import com.digitrob.digitdns.domain.model.RelayAgentInfo
 import com.digitrob.digitdns.domain.model.RuleLists
 import com.digitrob.digitdns.domain.model.UpdatedAgent
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,6 +34,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.UnknownHostException
 import java.time.Instant
 
 /** The add/edit dialog makes one key choice: generate, paste, or leave unchanged. */
@@ -39,6 +46,7 @@ class RelayAgentsViewModelTest {
     private lateinit var rulesRepository: RulesRepository
     private lateinit var egressesRepository: EgressesRepository
     private lateinit var relayModeRepository: RelayModeRepository
+    private lateinit var serverUrlProvider: ServerUrlProvider
 
     @Before
     fun setUp() {
@@ -48,6 +56,13 @@ class RelayAgentsViewModelTest {
         rulesRepository = mockk(relaxed = true)
         egressesRepository = mockk(relaxed = true)
         relayModeRepository = mockk(relaxed = true)
+        serverUrlProvider = mockk(relaxed = true)
+        every { serverUrlProvider.current() } returns Connection(
+            host = "panel.example",
+            port = 37586,
+            adminPath = "secret-admin",
+            label = "Home",
+        )
         coEvery { repository.list() } returns emptyList()
         coEvery { rulesRepository.load() } returns RuleLists()
         coEvery { egressesRepository.list() } returns emptyList()
@@ -58,13 +73,31 @@ class RelayAgentsViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun TestScope.viewModel(): RelayAgentsViewModel {
-        val viewModel = RelayAgentsViewModel(repository, rulesRepository, egressesRepository, relayModeRepository)
+        val viewModel = RelayAgentsViewModel(
+            repository,
+            rulesRepository,
+            egressesRepository,
+            relayModeRepository,
+            serverUrlProvider,
+        )
         advanceUntilIdle() // init load
         return viewModel
     }
 
     private fun agent(id: String): RelayAgentInfo =
         RelayAgentInfo.from(AgentDto(id = id, name = "Frankfurt", country = "DE"))
+
+    private fun relayHub(
+        lastTestMs: Double = 0.0,
+        lastTestError: String = "",
+    ): RelayModeDto = RelayModeDto(
+        id = "hub-1",
+        name = "Other hub",
+        hubUrl = "https://relay.example/abc",
+        agentKeySet = true,
+        lastTestMs = lastTestMs,
+        lastTestError = lastTestError,
+    )
 
     @Test
     fun blankAddKeyGeneratesAndRevealsOne() = runTest(dispatcher) {
@@ -228,8 +261,93 @@ class RelayAgentsViewModelTest {
         advanceUntilIdle()
 
         assertEquals(
-            "the hub did not answer in time — try again",
+            "The hub did not answer in time.",
             viewModel.state.value.relayTests["hub-1"]?.error,
         )
+    }
+
+    @Test
+    fun unknownHostFailureIsScopedToTheHubAndNamesTheInstall() = runTest(dispatcher) {
+        coEvery { relayModeRepository.envelope() } returns RelayModeResponse(relayHubs = listOf(relayHub()))
+        coEvery { relayModeRepository.testHub("hub-1") } throws UnknownHostException(
+            "Unable to resolve host \"relay.example\": No address associated with hostname",
+        )
+        val viewModel = viewModel()
+
+        viewModel.testRelayHub("hub-1")
+        advanceUntilIdle()
+
+        val expected = "Home could not resolve the hub hostname relay.example. " +
+            "Check the relay hub URL and DNS on Home."
+        val state = viewModel.state.value
+        assertEquals(expected, state.relayTests["hub-1"]?.error)
+        assertEquals(expected, state.relayHubs.single().lastTestError)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun missingHubRouteIsExplainedPerHub() = runTest(dispatcher) {
+        coEvery { relayModeRepository.envelope() } returns RelayModeResponse(relayHubs = listOf(relayHub()))
+        coEvery { relayModeRepository.testHub("hub-1") } throws ApiException(
+            405,
+            Problem(status = 405, title = "Method Not Allowed", detail = "method not allowed"),
+        )
+        val viewModel = viewModel()
+
+        viewModel.testRelayHub("hub-1")
+        advanceUntilIdle()
+
+        assertEquals(
+            "The hub test route is not available on this server; update the server to 5.15.1 or newer.",
+            viewModel.state.value.relayTests["hub-1"]?.error,
+        )
+        assertNull(viewModel.state.value.error)
+    }
+
+    @Test
+    fun refreshDoesNotClearAFailedHubTest() = runTest(dispatcher) {
+        val hub = relayHub()
+        coEvery { relayModeRepository.envelope() } returns RelayModeResponse(relayHubs = listOf(hub))
+        coEvery { relayModeRepository.testHub("hub-1") } returns RelayModeTestResponse(
+            error = "context deadline exceeded",
+        )
+        val viewModel = viewModel()
+        viewModel.testRelayHub("hub-1")
+        advanceUntilIdle()
+        val shownError = viewModel.state.value.relayTests["hub-1"]?.error
+        assertEquals("The hub did not answer in time.", shownError)
+
+        coEvery { relayModeRepository.list() } returns listOf(hub.copy(lastTestError = ""))
+        viewModel.refreshRelayMode()
+        advanceUntilIdle()
+
+        val refreshed = viewModel.state.value
+        assertEquals(shownError, refreshed.relayTests["hub-1"]?.error)
+        assertEquals(shownError, refreshed.relayHubs.single().lastTestError)
+    }
+
+    @Test
+    fun successfulHubTestClearsTheErrorAndRefreshKeepsItsLatency() = runTest(dispatcher) {
+        val hub = relayHub(lastTestError = "old failure")
+        coEvery { relayModeRepository.envelope() } returns RelayModeResponse(relayHubs = listOf(hub))
+        coEvery { relayModeRepository.testHub("hub-1") } returns RelayModeTestResponse(
+            ok = true,
+            latencyMs = 42.5,
+        )
+        val viewModel = viewModel()
+
+        viewModel.testRelayHub("hub-1")
+        advanceUntilIdle()
+
+        val afterTest = viewModel.state.value
+        assertEquals("", afterTest.relayTests["hub-1"]?.error.orEmpty())
+        assertEquals("", afterTest.relayHubs.single().lastTestError)
+        assertEquals(42.5, afterTest.relayHubs.single().lastTestMs, 0.001)
+
+        coEvery { relayModeRepository.list() } returns listOf(hub.copy(lastTestMs = 0.0, lastTestError = ""))
+        viewModel.refreshRelayMode()
+        advanceUntilIdle()
+
+        assertEquals(42.5, viewModel.state.value.relayHubs.single().lastTestMs, 0.001)
     }
 }

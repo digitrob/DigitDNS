@@ -15,6 +15,60 @@ import (
 	"digitdns/internal/database"
 )
 
+func TestRelayModeHubTestUsesConditionalCatalogueAndKeepsError(t *testing.T) {
+	fail := false
+	var sawETag string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/catalogue" {
+			t.Errorf("test requested %s, want /agent/catalogue", r.URL.Path)
+		}
+		sawETag = r.Header.Get("If-None-Match")
+		if fail {
+			http.Error(w, "temporary failure", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("ETag", `"catalogue-7"`)
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer srv.Close()
+
+	m := &RelayModeManager{
+		hubs: map[string]*relayHub{
+			"hub-1": {settings: database.RelayHubSettings{
+				ID: "hub-1", Enabled: true, HubURL: srv.URL,
+				AgentKey: "id01:secret", CatalogueETag: `"catalogue-7"`,
+			}},
+		},
+		order: []string{"hub-1"},
+	}
+
+	latency, err := m.TestHub(context.Background(), "hub-1")
+	if err != nil {
+		t.Fatalf("conditional test = %v, want success", err)
+	}
+	if latency <= 0 {
+		t.Fatalf("latency = %v, want a measured RTT", latency)
+	}
+	if sawETag != `"catalogue-7"` {
+		t.Fatalf("If-None-Match = %q, want the stored catalogue revision", sawETag)
+	}
+	if got := m.Statuses()[0]; got.LastTestError != "" || got.LastTestMs <= 0 {
+		t.Fatalf("status after success = %+v, want no error and a retained latency", got)
+	}
+
+	fail = true
+	if _, err := m.TestHub(context.Background(), "hub-1"); err == nil {
+		t.Fatal("failed test = nil, want the catalogue error")
+	}
+	got := m.Statuses()[0]
+	if got.LastTestError == "" {
+		t.Fatal("failed test did not record last_test_error")
+	}
+	if got.LastTestMs <= 0 {
+		t.Fatal("failed test discarded the last successful latency")
+	}
+}
+
 func policyForHubClients(t *testing.T, clients ...[]string) *multiRelayPolicy {
 	t.Helper()
 	m := &RelayModeManager{globalEnabled: true, hubs: map[string]*relayHub{}}

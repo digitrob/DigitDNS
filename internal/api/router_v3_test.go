@@ -188,8 +188,8 @@ func (f *fakeV3Backend) TLSAutoRenew(r *http.Request, b map[string]any) (map[str
 	return map[string]any{"success": true}, nil
 }
 func (f *fakeV3Backend) ACMEStatus() map[string]any { return map[string]any{"running": false} }
-func (f *fakeV3Backend) Explain(domain, clientIP string) (map[string]any, error) {
-	return map[string]any{"domain": domain, "client_ip": clientIP, "action": "DIRECT"}, nil
+func (f *fakeV3Backend) Explain(domain, clientIP, qtype string) (map[string]any, error) {
+	return map[string]any{"domain": domain, "client_ip": clientIP, "qtype": qtype, "action": "DIRECT"}, nil
 }
 
 func (f *fakeV3Backend) SetRelayModeGlobal(r *http.Request, body map[string]any) (map[string]any, error) {
@@ -274,6 +274,9 @@ func (f *fakeV3Backend) RelayMode() map[string]any {
 }
 func (f *fakeV3Backend) TestRelayMode(r *http.Request) (map[string]any, error) {
 	return map[string]any{"ok": true, "latency_ms": 8.0}, nil
+}
+func (f *fakeV3Backend) TestRelayModeHub(r *http.Request, id string) (map[string]any, error) {
+	return map[string]any{"ok": true, "id": id, "latency_ms": 9.0}, nil
 }
 
 func (f *fakeV3Backend) SaveRelayMode(r *http.Request, body map[string]any) (map[string]any, error) {
@@ -567,6 +570,17 @@ func TestV3_DelegatedRoutesUseBackend(t *testing.T) {
 	if w := v3Request(mux, http.MethodGet, "/api/v3/system-log?limit=10", key, nil); w.Code != http.StatusOK {
 		t.Fatalf("system log = %d, want 200: %s", w.Code, w.Body.String())
 	}
+	if w := v3Request(mux, http.MethodGet, "/api/v3/explain?domain=a.example&qtype=HTTPS", key, nil); w.Code != http.StatusOK {
+		t.Fatalf("explain = %d, want 200: %s", w.Code, w.Body.String())
+	} else {
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["qtype"] != "HTTPS" {
+			t.Fatalf("explain qtype = %v, want HTTPS", body["qtype"])
+		}
+	}
 	if w := v3Request(mux, http.MethodGet, "/api/v3/relay-mode", key, nil); w.Code != http.StatusOK {
 		t.Fatalf("relay mode = %d, want 200: %s", w.Code, w.Body.String())
 	}
@@ -575,6 +589,20 @@ func TestV3_DelegatedRoutesUseBackend(t *testing.T) {
 	}
 	if w := v3Request(mux, http.MethodPost, "/api/v3/relay-mode/test", key, nil); w.Code != http.StatusOK {
 		t.Fatalf("test relay mode = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	hubTest := v3Request(mux, http.MethodPost, "/api/v3/relay-mode/hub-1/test", key, nil)
+	if hubTest.Code != http.StatusOK {
+		t.Fatalf("test relay hub = %d, want 200: %s", hubTest.Code, hubTest.Body.String())
+	}
+	var hubBody map[string]any
+	if err := json.Unmarshal(hubTest.Body.Bytes(), &hubBody); err != nil {
+		t.Fatal(err)
+	}
+	if hubBody["id"] != "hub-1" {
+		t.Fatalf("test relay hub id = %v, want hub-1", hubBody["id"])
+	}
+	if w := v3Request(mux, http.MethodGet, "/api/v3/relay-mode/hub-1/test", key, nil); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET relay hub test = %d, want 405", w.Code)
 	}
 	if w := v3Request(mux, http.MethodGet, "/api/v3/agents/a1/key", key, nil); w.Code != http.StatusOK {
 		t.Fatalf("agent key = %d, want 200: %s", w.Code, w.Body.String())

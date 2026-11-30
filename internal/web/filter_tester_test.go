@@ -58,3 +58,51 @@ func TestFilterTestRejectsEmptyDomain(t *testing.T) {
 		t.Fatalf("empty domain = %d, want 400", w.Code)
 	}
 }
+
+func TestFilterTestReportsAllMatchesAndQueryType(t *testing.T) {
+	ws, _, cleanup := setupTestWebServer(t)
+	defer cleanup()
+
+	ws.matcher.SetCustomRules(
+		nil,
+		[]string{"both.example"},
+		[]string{"both.example"},
+		nil,
+	)
+	handler := ws.buildAdminHandler()
+
+	get := func(target string) (int, RuleTestResult) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+ws.sessions.Create())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var out RuleTestResult
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+
+	code, result := get("/api/filter/test?domain=both.example")
+	if code != http.StatusOK {
+		t.Fatalf("default qtype = %d, want 200", code)
+	}
+	if result.QType != "A" || result.Action != "DIRECT" || len(result.Matches) != 2 {
+		t.Fatalf("default result = %+v, want A with two competing matches", result)
+	}
+	if result.Matches[0].Action != "DIRECT" || result.Matches[1].Action != "BLOCK" {
+		t.Fatalf("matches = %+v, want Custom Direct before Custom Block", result.Matches)
+	}
+	if result.Conflict == "" {
+		t.Fatal("conflict is empty although two rules with different actions matched")
+	}
+
+	code, result = get("/api/filter/test?domain=both.example&qtype=ANY")
+	if code != http.StatusOK || result.QType != "ANY" {
+		t.Fatalf("ANY result = %d %+v, want 200 ANY", code, result)
+	}
+
+	code, _ = get("/api/filter/test?domain=both.example&qtype=BOGUS")
+	if code != http.StatusBadRequest {
+		t.Fatalf("unknown qtype = %d, want 400", code)
+	}
+}

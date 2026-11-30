@@ -1029,6 +1029,32 @@ func (a *API) handleV3RelayModeTest(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+// handleV3RelayModeItem serves POST /api/v3/relay-mode/{id}/test. The dashboard
+// already has that route behind its session gate; the v3 surface must expose it
+// for the Android companion, which authenticates with the master API key.
+func (a *API) handleV3RelayModeItem(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v3/relay-mode/"), "/")
+	id, action, ok := strings.Cut(rest, "/")
+	if !ok || id == "" || action != "test" || strings.Contains(action, "/") {
+		writeProblemAt(w, r, http.StatusNotFound, "not_found", "unknown relay mode action")
+		return
+	}
+	if a.v3Backend == nil {
+		v3BackendUnavailable(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST")
+		return
+	}
+	resp, err := a.v3Backend.TestRelayModeHub(r, id)
+	if err != nil {
+		writeProblemAt(w, r, backendProblemStatus(err), "invalid_request", err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 func (a *API) handleV3SystemLog(w http.ResponseWriter, r *http.Request) {
 	if a.v3Backend == nil {
 		v3BackendUnavailable(w, r)
@@ -2073,7 +2099,11 @@ func (a *API) handleV3Explain(w http.ResponseWriter, r *http.Request) {
 		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "domain is required")
 		return
 	}
-	resp, err := a.v3Backend.Explain(domain, strings.TrimSpace(r.URL.Query().Get("client")))
+	resp, err := a.v3Backend.Explain(
+		domain,
+		strings.TrimSpace(r.URL.Query().Get("client")),
+		strings.TrimSpace(r.URL.Query().Get("qtype")),
+	)
 	if err != nil {
 		writeProblemAt(w, r, http.StatusInternalServerError, "internal", err.Error())
 		return

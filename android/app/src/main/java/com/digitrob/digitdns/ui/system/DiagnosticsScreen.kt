@@ -42,6 +42,8 @@ import com.digitrob.digitdns.ui.components.PanelRowDefaults
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
 import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
 import com.digitrob.digitdns.ui.formatLatency
+import com.digitrob.digitdns.ui.ruleMatchDetail
+import com.digitrob.digitdns.ui.ruleMatchSummary
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.theme.PanelMono
 import androidx.compose.foundation.shape.CircleShape
@@ -153,6 +155,13 @@ private fun ExplainResultView(result: ExplainResult) {
         }
         ExplainRow("Rule", result.rule)
         ExplainRow("Pattern", result.pattern)
+        if (result.matches.isNotEmpty() || result.conflict.isNotBlank()) {
+            val summary = ruleMatchSummary(result.matches, result.conflict)
+            if (summary.isNotBlank()) ExplainRow("Decision", summary)
+            result.matches.forEachIndexed { index, match ->
+                ExplainRow("${index + 1}.", ruleMatchDetail(match))
+            }
+        }
         if (result.blocklistSource.isNotBlank()) {
             ExplainRow("Blocklist", explainPair(result.blocklistSource, result.blocklistPattern))
         }

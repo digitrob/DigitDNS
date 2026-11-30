@@ -150,6 +150,43 @@ func (rs *ruleSet) lookupPattern(d string) (name, pattern string, ok bool) {
 	return "", "", false
 }
 
+// ruleHit is one match inside a rule set. The support-facing explanation needs
+// every match, not just the winner: an operator who added a name to two lists
+// must be able to see both, including the parent wildcard that lost to an exact
+// entry in the same list.
+type ruleHit struct {
+	name    string
+	pattern string
+}
+
+// lookupAll returns every matching entry in most-specific-first order: an exact
+// host first, then wildcard parents from the closest to the broadest. It is used
+// only by the explanation path; the DNS hot path keeps the allocation-free
+// lookupPattern.
+func (rs *ruleSet) lookupAll(d string) []ruleHit {
+	if rs == nil || d == "" {
+		return nil
+	}
+	out := make([]ruleHit, 0, 2)
+	if name, ok := rs.exact[d]; ok {
+		out = append(out, ruleHit{name: name, pattern: d})
+	}
+	for i := 0; i < len(d); {
+		dot := strings.IndexByte(d[i:], '.')
+		if dot < 0 {
+			break
+		}
+		i += dot + 1
+		if i >= len(d) {
+			break
+		}
+		if name, ok := rs.wildcard[d[i:]]; ok {
+			out = append(out, ruleHit{name: name, pattern: "*." + d[i:]})
+		}
+	}
+	return out
+}
+
 // size is the number of distinct rule domains indexed. Every indexed domain writes
 // the wildcard map, so its length is the count.
 func (rs *ruleSet) size() int {
@@ -615,111 +652,194 @@ func matchDetailSnap(snap *matcherSnapshot, d string, qtype uint16) (Action, str
 	return ActionDirect, "Direct", ""
 }
 
+// RuleMatch is one rule or list that matched a name. Matches are ordered by
+// resolver precedence, so a tester can show not only the winner but also the
+// competing instruction that lost to it.
+type RuleMatch struct {
+	Action   string `json:"action"`
+	Rule     string `json:"rule"`
+	Pattern  string `json:"pattern,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Priority int    `json:"priority"`
+}
+
 // Explanation is the ordered decision behind a name: which stage answered, the
 // rule and pattern that matched, and whether an allowlist suppressed a blocklist
 // rule. It is the support-facing counterpart to MatchDetail, which only carries
 // what the query log needs.
 type Explanation struct {
-	Action            string `json:"action"`
-	Rule              string `json:"rule"`
-	Pattern           string `json:"pattern,omitempty"`
-	Source            string `json:"source,omitempty"`
-	BlocklistSource   string `json:"blocklist_source,omitempty"`
-	BlocklistPattern  string `json:"blocklist_pattern,omitempty"`
-	AllowSource       string `json:"allow_source,omitempty"`
-	AllowPattern      string `json:"allow_pattern,omitempty"`
-	SuppressedSource  string `json:"suppressed_source,omitempty"`
-	SuppressedPattern string `json:"suppressed_pattern,omitempty"`
-	CustomRecord      string `json:"custom_record,omitempty"`
+	Action            string      `json:"action"`
+	Rule              string      `json:"rule"`
+	Pattern           string      `json:"pattern,omitempty"`
+	Source            string      `json:"source,omitempty"`
+	BlocklistSource   string      `json:"blocklist_source,omitempty"`
+	BlocklistPattern  string      `json:"blocklist_pattern,omitempty"`
+	AllowSource       string      `json:"allow_source,omitempty"`
+	AllowPattern      string      `json:"allow_pattern,omitempty"`
+	SuppressedSource  string      `json:"suppressed_source,omitempty"`
+	SuppressedPattern string      `json:"suppressed_pattern,omitempty"`
+	CustomRecord      string      `json:"custom_record,omitempty"`
+	Matches           []RuleMatch `json:"matches,omitempty"`
 	// Conflict explains when two operator instructions disagree and which one
 	// the resolver actually applies, for example a rewrite on a proxied name.
 	Conflict string `json:"conflict,omitempty"`
 }
 
-// Explain returns the same precedence the resolver uses, plus the allowlist and
-// custom-record detail that MatchDetail deliberately leaves out. Keep this in
-// step with matchDetailLower: it is the one place the operator can see the chain.
+const (
+	qtypeA    uint16 = 1
+	qtypeAAAA uint16 = 28
+)
+
+// Explain returns the same precedence the resolver uses, plus the allowlist,
+// custom-record and competing-rule detail that MatchDetail deliberately leaves
+// out. Keep this in step with matchDetailSnap: it is the one place the operator
+// can see the whole decision chain.
 func (m *Matcher) Explain(domain string) Explanation {
+	return m.ExplainQ(domain, qtypeA)
+}
+
+// ExplainQ is Explain for one DNS query type. A nonzero qtype makes $dnstype
+// rules visible and honours the resolver's rule that a proxied name's address
+// answer outranks a custom record.
+func (m *Matcher) ExplainQ(domain string, qtype uint16) Explanation {
 	d := normalizeDomain(domain)
 	snap := m.snapshot.Load()
 	if snap == nil {
 		return Explanation{Action: "DIRECT", Rule: "Direct", Source: "default"}
 	}
-	if action, rule, pattern, ok := snap.lookupManual(d); ok {
-		return Explanation{Action: action.String(), Rule: rule, Pattern: pattern, Source: "manual"}
+
+	out := Explanation{}
+	appendSetMatches(&out.Matches, d, ActionDirect, qtype, snap.manualDirect, "manual", 1)
+	appendSetMatches(&out.Matches, d, ActionBlock, qtype, snap.manualBlocked, "manual", 1)
+	appendSetMatches(&out.Matches, d, ActionProxy, qtype, snap.manualProxied, "manual", 1)
+
+	record, recordSource := "", ""
+	if ip, ok := snap.customRecords[d]; ok && ip != "" {
+		record, recordSource = ip, "custom"
 	}
-	if record, ok := snap.customRecords[d]; ok {
-		if name, pattern, ok := snap.proxied.lookupPattern(d); ok {
-			// The resolver answers a proxied name's A/AAAA from the relay even
-			// when a rewrite exists (see internal/core/dns/handler.go). Report the
-			// decision that actually happens and name the rewrite as the conflict.
-			return Explanation{
-				Action: "PROXY", Rule: name, Pattern: pattern, Source: "custom",
-				CustomRecord: record,
-				Conflict:     "custom record is ignored for A/AAAA because the name is proxied",
-			}
-		}
-		return Explanation{
-			Action: "CUSTOM", Rule: "Custom Record", Source: "custom",
-			CustomRecord: record,
+	if record == "" && snap.blockIndex != nil {
+		if ip, ok := snap.blockIndex.MatchRewriteNormalized(d); ok && ip != "" {
+			record, recordSource = ip, "blocklist"
 		}
 	}
-	if record, ok := snap.blockIndex.MatchRewriteNormalized(d); ok {
-		if name, pattern, ok := snap.proxied.lookupPattern(d); ok {
-			return Explanation{
-				Action: "PROXY", Rule: name, Pattern: pattern, Source: "custom",
-				CustomRecord: record,
-				Conflict:     "a $dnsrewrite is ignored for A/AAAA because the name is proxied",
-			}
+	if record != "" {
+		label := "Custom Record"
+		if recordSource == "blocklist" {
+			label = "$dnsrewrite"
 		}
-		return Explanation{
-			Action: "CUSTOM", Rule: "Custom Record", Source: "blocklist",
-			CustomRecord: record,
-		}
-	}
-	if name, pattern, ok := snap.direct.lookupPattern(d); ok {
-		return Explanation{Action: "DIRECT", Rule: name, Pattern: pattern, Source: "custom"}
-	}
-	if name, pattern, ok := snap.blocked.lookupPattern(d); ok {
-		return Explanation{Action: "BLOCK", Rule: name, Pattern: pattern, Source: "custom"}
+		out.CustomRecord = record
+		out.Matches = append(out.Matches, RuleMatch{
+			Action: "CUSTOM", Rule: label, Pattern: d, Source: recordSource, Priority: 2,
+		})
 	}
 
-	allowSource, allowPattern, allowed := snap.blockIndex.AllowMatchNormalized(d)
-	blocked, blockSource, blockPattern := snap.blockIndex.BlockMatchNormalized(d)
-	if blocked && !allowed {
-		return Explanation{
+	appendSetMatches(&out.Matches, d, ActionDirect, qtype, snap.direct, "custom", 3)
+	appendSetMatches(&out.Matches, d, ActionBlock, qtype, snap.blocked, "custom", 4)
+
+	allowSource, allowPattern, allowed := snap.blockIndex.AllowMatchNormalizedQ(d, qtype)
+	blocked, blockSource, blockPattern := snap.blockIndex.BlockMatchNormalizedQ(d, qtype)
+	if allowed {
+		out.AllowSource, out.AllowPattern = allowSource, allowPattern
+		out.Matches = append(out.Matches, RuleMatch{
+			Action: "ALLOW", Rule: "Allowlist: " + allowSource, Pattern: allowPattern,
+			Source: "blocklist", Priority: 5,
+		})
+	}
+	if blocked {
+		out.Matches = append(out.Matches, RuleMatch{
 			Action: "BLOCK", Rule: "Blocklist: " + blockSource, Pattern: blockPattern,
-			Source: "blocklist", BlocklistSource: blockSource, BlocklistPattern: blockPattern,
+			Source: "blocklist", Priority: 5,
+		})
+		if allowed {
+			out.SuppressedSource, out.SuppressedPattern = blockSource, blockPattern
+		} else {
+			out.BlocklistSource, out.BlocklistPattern = blockSource, blockPattern
 		}
-	}
-	// Regex blocks are already surfaced through BlockMatchNormalized above, since
-	// that consults blockRegex. Nothing more to do here.
-	// An allowlist entry that suppressed a real block is part of the answer, not
-	// noise: the operator needs to see why a listed name still resolves.
-	suppressedSource, suppressedPattern := "", ""
-	if blocked && allowed {
-		suppressedSource, suppressedPattern = blockSource, blockPattern
 	}
 
-	if name, pattern, ok := snap.realtime.lookupPattern(d); ok {
-		return Explanation{
-			Action: "DIRECT", Rule: name, Pattern: pattern, Source: "realtime",
-			AllowSource: allowSource, AllowPattern: allowPattern,
-			SuppressedSource: suppressedSource, SuppressedPattern: suppressedPattern,
+	appendSetMatches(&out.Matches, d, ActionDirect, qtype, snap.realtime, "realtime", 6)
+	appendSetMatches(&out.Matches, d, ActionProxy, qtype, snap.proxied, "custom", 7)
+
+	// Resolve the action with the same walk the resolver uses. A competing
+	// instruction must never change the verdict shown to the operator; it is
+	// reported in Matches instead.
+	ruleAction, ruleName, rulePattern := matchDetailSnap(snap, d, qtype)
+	action, rule, pattern, source := ruleAction.String(), ruleName, rulePattern, "default"
+	if _, _, _, manualHit := snap.lookupManual(d); manualHit {
+		source = "manual"
+	}
+	proxyOwnsAnswer := ruleAction == ActionProxy && (qtype == qtypeA || qtype == qtypeAAAA)
+	if record != "" && source != "manual" && !proxyOwnsAnswer {
+		action, rule, pattern, source = "CUSTOM", "Custom Record", d, recordSource
+		if recordSource == "blocklist" {
+			rule = "$dnsrewrite"
+		}
+	} else if record != "" && proxyOwnsAnswer {
+		note := "custom record is ignored for A/AAAA because the name is proxied"
+		if recordSource == "blocklist" {
+			note = "a $dnsrewrite is ignored for A/AAAA because the name is proxied"
+		}
+		out.Conflict = note
+	} else {
+		for _, m := range out.Matches {
+			if m.Action == action {
+				source = m.Source
+				break
+			}
 		}
 	}
-	if name, pattern, ok := snap.proxied.lookupPattern(d); ok {
-		return Explanation{
-			Action: "PROXY", Rule: name, Pattern: pattern, Source: "custom",
-			AllowSource: allowSource, AllowPattern: allowPattern,
-			SuppressedSource: suppressedSource, SuppressedPattern: suppressedPattern,
+
+	out.Action, out.Rule, out.Pattern, out.Source = action, rule, pattern, source
+	if out.Conflict == "" {
+		out.Conflict = competingRulesText(action, out.Matches)
+	}
+	return out
+}
+
+// appendSetMatches records every match in one ruleset. The action argument is
+// that set's action; qtype is accepted for signature symmetry with the qtype-
+// aware blocklist calls and does not affect the operator's own indexed lists.
+func appendSetMatches(dst *[]RuleMatch, d string, action Action, _ uint16, rs *ruleSet, source string, priority int) {
+	for _, hit := range rs.lookupAll(d) {
+		*dst = append(*dst, RuleMatch{
+			Action: action.String(), Rule: hit.name, Pattern: hit.pattern,
+			Source: source, Priority: priority,
+		})
+	}
+}
+
+// competingRulesText names the lower-precedence instructions that also matched,
+// without changing the winner. It only speaks when the actions disagree: two
+// Custom Block entries for the same name are not a conflict an operator needs to
+// resolve.
+func competingRulesText(action string, matches []RuleMatch) string {
+	if len(matches) < 2 {
+		return ""
+	}
+	winner := ""
+	losers := []string{}
+	seen := map[string]bool{}
+	for _, m := range matches {
+		if seen[m.Rule] {
+			continue
+		}
+		seen[m.Rule] = true
+		switch m.Action {
+		case action:
+			if winner == "" {
+				winner = m.Rule
+			}
+		default:
+			if !seen[m.Action] {
+				losers = append(losers, m.Rule)
+				seen[m.Action] = true
+			}
 		}
 	}
-	return Explanation{
-		Action: "DIRECT", Rule: "Direct", Source: "default",
-		AllowSource: allowSource, AllowPattern: allowPattern,
-		SuppressedSource: suppressedSource, SuppressedPattern: suppressedPattern,
+	if winner == "" || len(losers) == 0 {
+		return ""
 	}
+	return winner + " wins; " + strings.Join(losers, ", ") + " also matched"
 }
 
 // GetCustomRecord returns the custom DNS answer configured for a domain, if any.

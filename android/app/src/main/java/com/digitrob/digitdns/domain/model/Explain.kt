@@ -2,6 +2,7 @@ package com.digitrob.digitdns.domain.model
 
 import com.digitrob.digitdns.core.network.ExplainDto
 import com.digitrob.digitdns.core.network.ExplainTargetDto
+import com.digitrob.digitdns.core.network.RuleMatchDto
 
 /** The support-facing answer to "why did this name do that?". */
 data class ExplainResult(
@@ -19,6 +20,8 @@ data class ExplainResult(
     val suppressedSource: String,
     val suppressedPattern: String,
     val customRecord: String,
+    val conflict: String = "",
+    val matches: List<RuleMatchDto> = emptyList(),
     val target: ExplainTarget?,
 ) {
     val targetLabel: String
@@ -72,5 +75,7 @@ fun ExplainDto.toDomain() = ExplainResult(
     suppressedSource = suppressedSource,
     suppressedPattern = suppressedPattern,
     customRecord = customRecord,
+    conflict = conflict,
+    matches = matches,
     target = ExplainTarget.from(target),
 )

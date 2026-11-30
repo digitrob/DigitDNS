@@ -57,6 +57,9 @@ data class ExplainDto(
     @SerialName("suppressed_source") val suppressedSource: String = "",
     @SerialName("suppressed_pattern") val suppressedPattern: String = "",
     @SerialName("custom_record") val customRecord: String = "",
+    val conflict: String = "",
+    /** Present on newer servers; ordered by precedence, highest priority first. */
+    val matches: List<RuleMatchDto> = emptyList(),
     val target: ExplainTargetDto? = null,
 )
 

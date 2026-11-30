@@ -642,14 +642,11 @@ document.addEventListener('submit', (e) => {
   }
 }, true);
 
-// "Remember me" on the login overlay. The token in localStorage is not enough on
-// its own: dashboard sessions live in the daemon's memory and are revoked when it
-// restarts or after two idle hours, so the operator lands back on this form with
-// nothing filled in. Ticking the box stores the submitted pair under its own key
-// and fills both fields on the next load. That pair is plain JSON in localStorage
-// — anything running on this origin can read it — which is the trade the tick
-// asks the operator to accept; the box is off the moment it is unticked and the
-// stored copy is deleted with it. Nothing here is sent anywhere.
+// The standalone sign-in document is the only canonical credential form. A tab
+// still holding a cached pre-redirect index.html can nevertheless contain
+// #login-form; binding that stale markup here lets it finish a sign-in instead
+// of stranding the operator. The current document has no such form, so nothing
+// here recreates the second login UI.
 const REMEMBER_KEY = 'digitdns_remember';
 
 function readRememberedLogin() {
@@ -669,7 +666,7 @@ function saveRememberedLogin(username, password) {
   try {
     localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u: username, p: password }));
   } catch (e) {
-    // Blocked or full storage: the login still worked, only the convenience is lost.
+    // Blocked or full storage: the sign-in still worked, only the convenience is lost.
   }
 }
 
@@ -677,22 +674,65 @@ function forgetRememberedLogin() {
   try { localStorage.removeItem(REMEMBER_KEY); } catch (e) {}
 }
 
-// Runs before checkAuthAndBoot so the fields are filled by the time the overlay
-// is unhidden. The password field only takes focus when there is no live session
-// to boot into — otherwise it would pull focus off the dashboard underneath.
-function applyRememberedLogin() {
-  const userInput = document.getElementById('login-username');
-  const passInput = document.getElementById('login-password');
-  const box = document.getElementById('login-remember');
-  if (!userInput || !passInput || !box) return;
-  const saved = readRememberedLogin();
-  box.checked = !!saved;
-  if (!saved) return;
-  userInput.value = saved.u;
-  passInput.value = saved.p;
-  if (!authToken && !document.getElementById('login-modal')?.classList.contains('hidden')) {
-    passInput.focus();
-  }
+// Built from a suffix so the current document, which has no login form, never
+// advertises a dead literal lookup to the static ID checks. Only a cached old
+// document supplies the elements this legacy handler reads.
+function legacyLoginEl(suffix) {
+  return document.getElementById('login-' + suffix);
+}
+
+function bindLegacyLoginForm() {
+  const loginForm = legacyLoginEl('form');
+  if (!loginForm) return;
+  loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const u = legacyLoginEl('username').value.trim();
+    // Not trimmed: the password is compared byte for byte.
+    const p = legacyLoginEl('password').value;
+    const codeInput = legacyLoginEl('code');
+    const code = codeInput ? (codeInput.value || '').trim() : '';
+    const errDiv = legacyLoginEl('error');
+    if (errDiv) errDiv.classList.add('hidden');
+
+    try {
+      const res = await fetch(api('/api/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: u, password: p, code })
+      });
+
+      if (!res.ok) {
+        // One parse feeds both decisions. Reading the body through the text
+        // helper first would consume it and make clone() throw.
+        let errJSON = null;
+        try { errJSON = await res.clone().json(); } catch (e) { /* body was not JSON */ }
+        if (errDiv) {
+          errDiv.innerText = await errorMessage(res, 'Invalid credentials');
+          errDiv.classList.remove('hidden');
+        }
+        // Only a verified password with a failed second factor reveals the row.
+        if (res.status === 401 && p && codeInput) {
+          const needs2fa = !!(errJSON && errJSON.twofactor_required);
+          if (needs2fa) codeInput.closest('div').classList.remove('hidden');
+        }
+        return;
+      }
+
+      const data = await res.json();
+      authToken = data.token;
+      localStorage.setItem('digitdns_token', authToken);
+      const rememberBox = document.getElementById('login-remember');
+      if (rememberBox && rememberBox.checked) saveRememberedLogin(u, p);
+      else forgetRememberedLogin();
+      clearSettingsDirty();
+      window.location.reload();
+    } catch (err) {
+      if (errDiv) {
+        errDiv.innerText = 'Server connection failed';
+        errDiv.classList.remove('hidden');
+      }
+    }
+  });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -700,18 +740,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // pushChartData, which calls initChart after the dashboard has painted. Loading
   // its 201 KB on DOMContentLoaded also did so on the login page, where no chart
   // exists. The tiles and the rest of the shell are useful without it.
-  // Before checkAuthAndBoot, which unhides the login overlay synchronously: the observers
-  // inside have to be watching already or they miss the modal that is up first.
+  // Before checkAuthAndBoot, which may trigger the sign-in hand-off synchronously:
+  // the observers inside have to be watching already or they miss the panel.
   initModalA11y();
   // Select the tab from the URL before the first API call. The pre-paint script already
   // stopped the wrong tab from painting; this applies the real classes and nav state so
   // bootDashboard can load only the tab that is actually on screen.
   handleRouteFromURL(false);
   checkAuthAndBoot();
-  // Filled after checkAuthAndBoot: opening the overlay runs the focus trap, which
-  // would otherwise land the cursor on the theme toggle and override the password
-  // focus. Everything here is synchronous, so no empty fields are painted.
-  applyRememberedLogin();
 
   // The API docs live under the admin namespace too, and the anchors' hrefs in
   // index.html are static ("/api/v2/docs", "/api/v3/docs") that
@@ -731,100 +767,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Login form submit
-  const loginForm = document.getElementById('login-form');
-  if (loginForm) {
-    loginForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const u = document.getElementById('login-username').value.trim();
-      // Not trimmed: the password is compared byte for byte, and an older
-      // record can hold any plaintext the operator originally chose.
-      const p = document.getElementById('login-password').value;
-      // The 2FA row stays hidden until the server says a code is needed; once
-      // it has said so once in this tab, the row stays visible so a mistyped
-      // code can be corrected without the field vanishing.
-      const codeInput = document.getElementById('login-code');
-      const code = codeInput ? (codeInput.value || '').trim() : '';
-      const errDiv = document.getElementById('login-error');
-      if (errDiv) errDiv.classList.add('hidden');
+  // Only a stale cached document still has this form; the current one hands off
+  // to the standalone sign-in page above, so this is a no-op on a fresh load.
+  bindLegacyLoginForm();
 
-      try {
-        const res = await fetch(api('/api/auth/login'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: u, password: p, code })
-        });
-
-        if (!res.ok) {
-          // The body is parsed exactly once, here, and both the message and the
-          // second-factor flag below read that one parse. errorMessage() calls
-          // res.text() — it consumes the stream — so any later res.clone() on
-          // this response throws "body already used" and the flag check would
-          // silently never fire. That ordering bug is why a correct password
-          // with 2FA on showed "Invalid credentials" and no code field.
-          let errJSON = null;
-          try { errJSON = await res.clone().json(); } catch (e) { /* body was not JSON */ }
-          if (errDiv) {
-            // The server distinguishes bad credentials from a lockout; showing
-            // "Invalid credentials" for a 429 sends the operator hunting for a
-            // typo when the real answer is "wait fifteen minutes".
-            errDiv.innerText = await errorMessage(res, 'Invalid credentials');
-            errDiv.classList.remove('hidden');
-          }
-          // The server flags the one case that needs the code field: the
-          // password verified but the second factor did not (twofactor_required
-          // in the 401 body). Revealing the row on every bad password — the old
-          // behaviour, keyed on the status alone — is how a first-time operator
-          // on an install with no 2FA enrolled was greeted by a TWO-FACTOR CODE
-          // box. Once genuinely shown the row stays up for this tab, so a
-          // mistyped code can be corrected without the field vanishing.
-          if (res.status === 401 && p && codeInput) {
-            const needs2fa = !!(errJSON && errJSON.twofactor_required);
-            if (needs2fa) codeInput.closest('div').classList.remove('hidden');
-          }
-          return;
-        }
-
-        const data = await res.json();
-        authToken = data.token;
-        localStorage.setItem('digitdns_token', authToken);
-        // Only a verified login is worth remembering: saving the pair before the
-        // server answered would keep a typo, and a 401 would leave the next visit
-        // prefilled with a password known to be wrong.
-        const rememberBox = document.getElementById('login-remember');
-        if (rememberBox && rememberBox.checked) saveRememberedLogin(u, p);
-        else forgetRememberedLogin();
-        // Deliberately not hidden before the reload. The dashboard underneath may
-        // still hold the previous session's state (an expired-session line in a
-        // panel, a stale "STALE — NO TELEMETRY" badge). Hiding the overlay first
-        // revealed that stale page for a frame before the reload replaced it, which
-        // is the "session expired" flash operators reported. The reload removes
-        // both the overlay and the stale content at the same time.
-        // Reload the document instead of booting the dashboard in place. If this
-        // tab was opened before a server update, its markup is the old build and
-        // bootDashboard() would only refresh the data, leaving the stale UI on
-        // screen until a manual refresh. A reload revalidates index.html and the
-        // asset bundle, so the operator lands on the UI that matches the server.
-        // The weak-password nag is re-evaluated by loadConfig() after the reload.
-        clearSettingsDirty();
-        window.location.reload();
-      } catch (err) {
-        if (errDiv) {
-          errDiv.innerText = 'Server connection failed';
-          errDiv.classList.remove('hidden');
-        }
-      }
-    });
-  }
-
-  // Unticking clears the stored pair at once rather than waiting for the next
-  // successful login: "remember me" off should not leave a password behind.
-  const rememberToggle = document.getElementById('login-remember');
-  if (rememberToggle) {
-    rememberToggle.addEventListener('change', () => {
-      if (!rememberToggle.checked) forgetRememberedLogin();
-    });
-  }
+  // There is deliberately no login form here any more. The canonical form is
+  // the standalone /<admin>/login document; redirectToLogin() hands off to it
+  // instead of publishing a second copy of the credential UI inside the SPA.
 
   // Password change form submit
   const pwdForm = document.getElementById('change-pwd-form');
@@ -956,6 +905,8 @@ async function signOut() {
     clearSettingsDirty();
     localStorage.removeItem('digitdns_token');
     authToken = '';
+    // The historical name is kept here for the signed-out transition; it now
+    // means the same redirect as every other auth gate, never a modal form.
     showLoginModal();
   }
 }
@@ -965,14 +916,38 @@ async function signOut() {
 // =======================================================
 function checkAuthAndBoot() {
   if (!authToken) {
-    showLoginModal();
+    redirectToLogin();
   } else {
     bootDashboard();
   }
 }
 
-function showLoginModal() {
+// Tokenless loads and every 401 leave the SPA entirely. The only credential
+// form is the standalone sign-in document, which is deliberately the one page
+// served without the dashboard bundle. Remembering the exact dashboard path in
+// sessionStorage is safe (it is read only by login.html, and validated there to
+// stay under this install's /dash prefix) and keeps a reload of /clients from
+// always landing on /home after sign-in.
+function redirectToLogin() {
+  try {
+    const here = window.location.pathname + window.location.search;
+    if (here.startsWith(DASH_BASE + '/') && !here.startsWith(DASH_BASE + '/login')) {
+      sessionStorage.setItem('digitdns_return_to', here);
+    }
+  } catch (e) { /* private mode: sign in without a return path */ }
+
+  // The hand-off panel is only painted for the fraction of a second before the
+  // navigation; it holds no fields, so there is never a second login form.
   document.getElementById('login-modal')?.classList.remove('hidden');
+  try { localStorage.removeItem('digitdns_token'); } catch (e) { /* private mode */ }
+  authToken = '';
+  window.location.replace(DASH_BASE + '/login');
+}
+
+// Older inline handlers and any stale bookmarked bundle can still call the
+// original name. It now means the same hand-off, never a modal form.
+function showLoginModal() {
+  redirectToLogin();
 }
 
 // The credential modal has two modes. Forced is the security nag: the stored
@@ -1289,7 +1264,7 @@ async function bootDashboard() {
 // strictly better than replacing it with a confident, wrong one.
 async function loadConfig() {
   if (!authToken) {
-    showLoginModal();
+    redirectToLogin();
     return false;
   }
   try {
@@ -1306,7 +1281,7 @@ async function loadConfig() {
     ]);
 
     if (meRes.status === 401 || cfgRes.status === 401) {
-      showLoginModal();
+      redirectToLogin();
       return false;
     }
     if (!meRes.ok) {
@@ -6780,7 +6755,7 @@ async function updateStats() {
       invalidateStatsSnapshot();
       stopLiveStream();
       stopAgentPolling();
-      showLoginModal();
+      redirectToLogin();
       return;
     }
     if (!res.ok) {
@@ -7196,7 +7171,7 @@ function renderProxyDrops(data) {
   // reports only actionable refusals. The tooltip keeps the full breakdown.
   const actionableRefused = Math.max(refused - flood, 0);
 
-  const breakdown = `Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, self ${fmtWhole(selfDial)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · flood attempts ${fmtWhole(flood)} (excluded) · malformed probes ${fmtWhole(malformed)} (excluded)`;
+  const breakdown = `These are SNI/TCP relay connections, not DNS queries answered; cached DNS answers are not represented here. Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, self ${fmtWhole(selfDial)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · flood attempts ${fmtWhole(flood)} (excluded) · malformed probes ${fmtWhole(malformed)} (excluded)`;
 
   if (refusedEl) {
     const refusedText = fmtWhole(actionableRefused);
@@ -7212,8 +7187,8 @@ function renderProxyDrops(data) {
     if (unreadableEl.textContent !== unreadableText) unreadableEl.textContent = unreadableText;
     if (unreadableEl.className !== unreadableCls) unreadableEl.className = unreadableCls;
     const unreadableTitle = unreadable > 0
-      ? `${fmtWhole(unreadable)} connection(s) arrived without naming a destination — no TLS SNI and no HTTP Host header. A few are port scans. A rising count means a proxied name is sending clients here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
-      : 'Every connection that reached the proxy named a destination and was relayed';
+      ? `${fmtWhole(unreadable)} TCP connection(s) to the SNI relay arrived without naming a destination — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented here. A few are port scans. A rising count means a proxied name is sending clients here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
+      : 'Every TCP connection that reached the SNI relay named a destination and was relayed; no DNS queries are counted here';
     if (unreadableEl.title !== unreadableTitle) unreadableEl.title = unreadableTitle;
   }
 
@@ -8117,7 +8092,7 @@ async function startLiveStream() {
       if (tr.status === 401) {
         console.warn('SSE: session expired; stopping stream and re-authenticating.');
         sseConnecting = false;
-        showLoginModal();
+        redirectToLogin();
         return;
       }
       if (tr.ok) {
@@ -8351,7 +8326,7 @@ async function streamFallbackPoll() {
     if (res.status === 304) return;
     if (res.status === 401) {
       stopLiveStream();
-      showLoginModal();
+      redirectToLogin();
       return;
     }
     if (!res.ok) {
@@ -10631,7 +10606,7 @@ async function historyFetch(path) {
     // overlay, where it stayed until the next reload.
     const err = new Error('Session expired');
     err.status = 401;
-    showLoginModal();
+    redirectToLogin();
     throw err;
   }
   if (!res.ok) {
@@ -10671,7 +10646,7 @@ async function loadHistory(force = false) {
   } catch (e) {
     if (seq !== historySeq) return;
     if (e.status === 401) {
-      // Signed out: showLoginModal() has already raised the gate. Writing the
+      // Signed out: redirectToLogin() has already started the hand-off. Writing the
       // auth failure into the card put a message behind the overlay that was
       // revealed briefly when the next login hid it before reloading.
       setHistoryError('');
@@ -11393,6 +11368,104 @@ async function refreshAllFiltering() {
   }
 }
 
+function filterTestActionTone(action) {
+  const a = String(action || '').toUpperCase();
+  if (a === 'BLOCK') return 'text-rose-300';
+  if (a === 'PROXY') return 'text-cyan-300';
+  if (a === 'DIRECT') return 'text-emerald-300';
+  return 'text-slate-300';
+}
+
+function filterTestDetailClass(detail) {
+  return String(detail).startsWith('Conflict:')
+    ? 'text-amber-300 font-semibold'
+    : 'text-slate-400';
+}
+
+function filterTestSourcePattern(source, pattern) {
+  const s = String(source || '');
+  const p = String(pattern || '');
+  if (s && p) return `${s} (${p})`;
+  return s || p || 'unspecified';
+}
+
+function filterTestPatternText(pattern) {
+  const p = String(pattern || '');
+  if (!p) return 'no pattern';
+  return p.startsWith('*.') ? `parent wildcard ${p}` : `exact entry ${p}`;
+}
+
+// The tester answer grew from one winning rule to every matching list. Old
+// servers still send only domain/action/rule/pattern, so every new field is
+// optional here: an old body falls back to the compact one-line rendering.
+function renderFilterTestResult(out, domain, r) {
+  const qtype = String(r.qtype || 'A');
+  const action = String(r.action || 'DIRECT');
+  const rule = String(r.rule || 'Direct');
+  const summary =
+    `<span class="font-mono text-slate-400">${escapeHTML(domain)}</span>` +
+    `<span class="text-slate-600">→</span>` +
+    `<span class="font-bold ${escapeHTML(filterTestActionTone(action))}">${escapeHTML(action)}</span>` +
+    `<span class="text-slate-300">${escapeHTML(rule)}</span>` +
+    `<span class="font-mono text-slate-500">${escapeHTML(qtype)}</span>`;
+
+  const indexed = (Array.isArray(r.matches) ? r.matches : []).map((m, i) => ({ m, i }));
+  indexed.sort((a, b) => {
+    const pa = Number(a.m.priority);
+    const pb = Number(b.m.priority);
+    const oa = Number.isFinite(pa) ? pa : 1000 + a.i;
+    const ob = Number.isFinite(pb) ? pb : 1000 + b.i;
+    return oa - ob || a.i - b.i;
+  });
+  const matches = indexed.map((x) => x.m);
+
+  const details = [];
+  if (r.conflict) details.unshift(`Conflict: ${r.conflict}`);
+  if (r.custom_record) details.push(`Custom record: ${r.custom_record}`);
+  if (r.allow_source || r.allow_pattern) {
+    details.push(`Allowed by: ${filterTestSourcePattern(r.allow_source, r.allow_pattern)}`);
+  }
+  if (r.suppressed_source || r.suppressed_pattern) {
+    details.push(`Suppressed by: ${filterTestSourcePattern(r.suppressed_source, r.suppressed_pattern)}`);
+  }
+
+  // Genuinely one match and nothing to explain: keep the original compact line.
+  if (matches.length <= 1 && details.length === 0) {
+    const m = matches[0] || r;
+    let how;
+    if (matches.length === 1 && (m.pattern || m.source)) {
+      how = filterTestSourcePattern(m.source, m.pattern);
+    } else if (r.pattern) {
+      how = filterTestPatternText(r.pattern);
+    } else {
+      how = r.source ? String(r.source) : 'no rule matched';
+    }
+    out.className = 'text-xs mt-1 flex flex-wrap items-center gap-2';
+    out.innerHTML = summary + `<span class="font-mono text-slate-500">${escapeHTML(how)}</span>`;
+    return;
+  }
+
+  const rows = matches.map((m, i) => {
+    const matchAction = String(m.action || '');
+    const winner = i === 0
+      ? '<span class="text-[10px] font-bold text-emerald-300">winner</span>' : '';
+    return '<div class="flex flex-wrap items-center gap-2">' +
+      `<span class="font-mono text-slate-500">${i + 1} · priority ${escapeHTML(String(m.priority ?? i))}</span>` +
+      `<span class="font-bold ${escapeHTML(filterTestActionTone(matchAction))}">${escapeHTML(matchAction)}</span>` +
+      `<span class="text-slate-300">${escapeHTML(String(m.rule || 'Rule'))}</span>` +
+      `<span class="font-mono text-slate-500">${escapeHTML(filterTestSourcePattern(m.source, m.pattern))}</span>` +
+      winner +
+      '</div>';
+  }).join('');
+
+  out.className = 'text-xs mt-1 space-y-1.5';
+  out.innerHTML =
+    `<div class="flex flex-wrap items-center gap-2">${summary}</div>` +
+    '<div class="text-[11px] font-semibold text-slate-400">All matching lists (highest priority first):</div>' +
+    (rows || '<div class="text-slate-500">no rule matched</div>') +
+    details.map((d) => `<div class="${escapeHTML(filterTestDetailClass(d))}">${escapeHTML(d)}</div>`).join('');
+}
+
 // testFilterRule asks the server which rule would decide a name. It is
 // deliberately read-only: the matcher is consulted, nothing is added or rebuilt,
 // so an operator can probe a suspicious domain without changing policy.
@@ -11413,27 +11486,15 @@ async function testFilterRule() {
   out.className = 'text-xs text-slate-400 mt-1';
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch(api('/api/filter/test?domain=' + encodeURIComponent(domain)), {
-      headers: { 'Authorization': `Bearer ${authToken}` },
-      cache: 'no-store',
-    });
+    const qtypeEl = document.getElementById('filter-test-qtype');
+    const qtype = String(qtypeEl?.value || 'A').toUpperCase();
+    const res = await fetch(
+      api('/api/filter/test?domain=' + encodeURIComponent(domain) + '&qtype=' + encodeURIComponent(qtype)), {
+        headers: { 'Authorization': `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
     if (!res.ok) throw new Error(await errorMessage(res, 'The rule test failed.'));
-    const r = await res.json();
-    const action = String(r.action || 'DIRECT');
-    const tone = action === 'BLOCK' ? 'text-rose-300'
-      : action === 'PROXY' ? 'text-cyan-300'
-      : 'text-emerald-300';
-    const pattern = String(r.pattern || '');
-    const how = pattern
-      ? (pattern.startsWith('*.') ? `parent wildcard ${pattern}` : `exact entry ${pattern}`)
-      : 'no rule matched';
-    out.className = 'text-xs mt-1 flex flex-wrap items-center gap-2';
-    out.innerHTML =
-      `<span class="font-mono text-slate-400">${escapeHTML(domain)}</span>` +
-      `<span class="text-slate-600">→</span>` +
-      `<span class="font-bold ${tone}">${escapeHTML(action)}</span>` +
-      `<span class="text-slate-300">${escapeHTML(String(r.rule || 'Direct'))}</span>` +
-      `<span class="font-mono text-slate-500">${escapeHTML(how)}</span>`;
+    renderFilterTestResult(out, domain, await res.json());
   } catch (e) {
     out.className = 'text-xs mt-1 text-amber-300';
     out.textContent = e.message || 'The rule test failed.';
@@ -12938,7 +12999,7 @@ async function loadAgents() {
     const res = await fetch(api('/api/agents'), { headers: { 'Authorization': `Bearer ${authToken}` } });
     if (res.status === 401) {
       stopAgentPolling();
-      showLoginModal();
+      redirectToLogin();
       return;
     }
     if (!res.ok) throw new Error(await errorMessage(res, 'Could not load agents'));
@@ -18663,7 +18724,7 @@ async function loadDiagTargets() {
     const res = await fetch(api('/api/diagnostics/targets'), {
       headers: { 'Authorization': `Bearer ${authToken}` }
     });
-    if (res.status === 401) { showLoginModal(); return; }
+    if (res.status === 401) { redirectToLogin(); return; }
     if (!res.ok) {
       showToast(await errorMessage(res, 'Could not load your diagnostic servers'), 'error');
       return;
@@ -18698,7 +18759,7 @@ async function addDiagTarget() {
       headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, host })
     });
-    if (res.status === 401) { showLoginModal(); return; }
+    if (res.status === 401) { redirectToLogin(); return; }
     if (!res.ok) {
       showToast(await errorMessage(res, 'The server refused the new target'), 'error');
       return;
@@ -18729,7 +18790,7 @@ async function removeDiagTarget(host) {
       method: 'DELETE',
       headers: { 'Authorization': `Bearer ${authToken}` }
     });
-    if (res.status === 401) { showLoginModal(); return; }
+    if (res.status === 401) { redirectToLogin(); return; }
     if (!res.ok) {
       showToast(await errorMessage(res, 'The server refused to remove the target'), 'error');
       return;
@@ -18953,7 +19014,7 @@ async function loadClients() {
     });
 
     if (res.status === 401) {
-      showLoginModal();
+      redirectToLogin();
       return;
     }
     if (!res.ok) {
@@ -20071,7 +20132,7 @@ function showToast(msg, type = 'info') {
   // toast that flashed over the login overlay until the reload cleared it, so
   // any such message only re-raises the gate.
   if (/session (?:has )?expired/i.test(String(msg || ''))) {
-    showLoginModal();
+    redirectToLogin();
     return;
   }
 

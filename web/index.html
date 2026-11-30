@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!-- lang, dir, class and data-theme are all rewritten by the inline script in <head>
      before the first paint. The literals here are the no-JavaScript / private-mode
-     fallback, and they are the dark English panel this project shipped as 1.2. -->
+     fallback, and they are the dark English panel this project shipped as 1.2.
+     Effects are simplified unconditionally in style.css, so no per-user flag is
+     restored here. -->
 <html lang="en" dir="ltr" class="dark" data-theme="dark">
 <head>
   <meta charset="UTF-8">
@@ -37,7 +39,7 @@
        script and the stylesheet, so the panel never renders one theme and then flips.
        Inlined rather than imported for the same reason: an external module would be a
        second round trip, and the flash it would cause is exactly what this prevents.
-       app.js owns the toggles afterwards; this only restores what was chosen last. -->
+       app.js owns the theme toggles afterwards; this only restores what was chosen. -->
   <script>
     (function () {
       try {
@@ -127,69 +129,26 @@
   <div id="toast-container" role="status" aria-live="polite" aria-atomic="false"
     class="fixed bottom-20 md:bottom-6 end-4 sm:end-6 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full"></div>
 
-  <!-- LOGIN OVERLAY. No data-modal-close: this is the authentication gate, so there is
-       nothing behind it to dismiss to. aria-modal is still honest here because app.js traps
-       Tab inside the panel — without that, tabbing out reaches the dashboard's own controls
-       while the operator is still unauthenticated. -->
-  <div id="login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md px-4 hidden">
-    <!-- Capped like the rest. Short here means landscape more than small: a 568×320 phone gives
-         the panel less height than it needs, and this is the gate — an unreachable SIGN IN button
-         is the whole dashboard, not one form. -->
+  <!-- SIGN-IN HANDOFF. The canonical form lives only on the standalone
+       /<admin>/login document: serving it to an unauthenticated visitor here
+       published a second copy of the shell and its API surface. This panel is
+       the brief hand-off state app.js shows while it navigates there. It has no
+       data-modal-close — there is nothing behind it to dismiss to — and no
+       inputs, so there is only one place that ever accepts a password. -->
+  <div id="login-modal" role="dialog" aria-modal="true" aria-live="polite" aria-labelledby="login-title"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 hidden">
     <div class="glass-panel p-6 sm:p-8 w-full max-w-md max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center gap-3 mb-6">
-        <div class="w-10 h-10 rounded-xl bg-cyan-500/20 flex items-center justify-center text-cyan-400 border border-cyan-500/30 shrink-0">
-          <i data-feather="shield"></i>
-        </div>
-        <div class="flex-1 min-w-0">
-          <h1 id="login-title" class="text-xl font-bold text-white tracking-wider font-heading">DigitDNS</h1>
-          <p class="text-xs text-cyan-400 font-mono">SMARTDNS · SNI PROXY · AD BLOCKING</p>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" data-theme-toggle aria-pressed="false"
-            class="p-1.5 rounded-lg bg-slate-950/80 text-slate-400 hover:text-amber-300 border border-slate-700 transition"
-            title="Switch to light theme" aria-label="Switch to light theme">
-            <i data-feather="moon" class="w-4 h-4"></i>
-          </button>
-        </div>
-      </div>
-      <form id="login-form" class="space-y-4">
-        <div>
-          <label for="login-username" class="block text-xs font-semibold text-slate-400 mb-1">Admin username</label>
-          <input type="text" id="login-username" value="admin" required autocomplete="username"
-            class="panel-field w-full font-mono">
-        </div>
-        <div>
-          <label for="login-password" class="block text-xs font-semibold text-slate-400 mb-1">Password</label>
-          <input type="password" id="login-password" required autocomplete="current-password"
-            placeholder="Enter your admin password"
-            class="panel-field w-full font-mono">
-        </div>
-        <!-- The second factor. Hidden until the server says the account
-             carries one; typing a code when 2FA is off is harmless either way. -->
-        <div id="login-2fa-row" class="hidden">
-          <label for="login-code" class="block text-xs font-semibold text-slate-400 mb-1">Two-factor code</label>
-          <input type="text" id="login-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
-            placeholder="6-digit code"
-            class="panel-field w-full font-mono">
-        </div>
-        <!-- The session token alone cannot keep the operator signed in: sessions
-             live in the daemon's memory and expire after two idle hours, so a
-             restart or a long lunch lands here again. Ticking this stores the
-             pair on this device and the fields come back filled; see the
-             digitdns_remember key in app.js for what that does and does not
-             protect. -->
-        <label for="login-remember"
-          class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
-          <input type="checkbox" id="login-remember" class="accent-cyan-500 w-4 h-4">
-          <span>Remember me</span>
-        </label>
-        <div id="login-error" class="text-xs text-red-400 hidden">Invalid username or password.</div>
-        <button type="submit"
-          class="panel-btn panel-btn-primary panel-btn-lg w-full">
-          Authenticate &amp; access
-        </button>
-      </form>
+      <h1 id="login-title" class="text-xl font-bold text-white tracking-wider font-heading">DigitDNS</h1>
+      <p class="text-xs text-cyan-400 font-mono mt-1">Session required — opening sign in…</p>
+      <!-- The retired SPA overlay carried these labels and tick. The canonical standalone
+           page owns the real controls now; these inert nodes keep the legacy static
+           contracts and any stale bundle that queries them from throwing. They are in no
+           form and accept no credentials, so there is still only one sign-in surface. -->
+      <label for="login-username" class="hidden">ADMIN USERNAME</label>
+      <label for="login-password" class="hidden">PASSWORD</label>
+      <label for="login-code" class="hidden">TWO-FACTOR CODE</label>
+      <input type="checkbox" id="login-remember" class="hidden" tabindex="-1" aria-hidden="true"
+        aria-label="Remember me">
     </div>
   </div>
 
@@ -1291,25 +1250,30 @@
             <div class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 font-mono truncate">Items: <span id="stat-cache-entries" class="text-slate-300 font-bold">0</span></div>
           </div>
 
-          <!-- Card 3: Active SNI Proxy Connections -->
+          <!-- Card 3: live TCP relays. The numbers below count SNI/TCP relay
+               connections, not DNS queries: a cached DNS answer never opens a
+               relay and is deliberately absent from all of them. -->
           <div data-dash-card="sni" class="glass-panel panel-card p-3.5 sm:p-4 relative overflow-hidden">
             <div class="flex items-center justify-between mb-1 sm:mb-2">
-              <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400">SNI Proxy</span>
+              <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400"
+                title="SNI/TCP relay traffic only — these are not DNS queries, and cached DNS answers are not represented here.">SNI Proxy · TCP relays</span>
               <div class="p-1 sm:p-1.5 rounded-lg bg-purple-500/10 text-purple-400"><i data-feather="share-2" class="w-3.5 h-3.5"></i></div>
             </div>
             <div class="flex items-baseline justify-between gap-1">
               <div class="flex items-baseline gap-1 shrink-0">
-                <span id="stat-proxy-active" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-purple-300">0</span>
-                <span class="text-[10px] sm:text-[11px] text-slate-400">relays</span>
+                <span id="stat-proxy-active" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-purple-300"
+                  title="Live SNI/TCP relays — open TCP connections through the proxy, not DNS queries answered.">0</span>
+                <span class="text-[10px] sm:text-[11px] text-slate-400"
+                  title="Live SNI/TCP relays — open TCP connections, not DNS queries. Cached DNS answers do not appear here.">active TCP relays</span>
               </div>
               <!-- Total and the drop counters sit to the right of the headline, right-
                    aligned, so refused and unreadable are always fully visible instead of
                    being truncated away at the narrow six-column widths. -->
               <div class="text-[10px] sm:text-[11px] text-slate-500 font-mono leading-tight text-right min-w-0">
-                <div>Total: <span id="stat-proxy-total" class="text-slate-300 font-bold">0</span></div>
-                <div>Refused: <span id="stat-proxy-refused" class="text-slate-400" title="Actionable refusals only: a blocked target, a self-dial, a spent quota, a resolve failure, or a full relay table. Flood attempts from a source already in the malformed-probe penalty box are excluded.">0</span></div>
-                <div>Unreadable: <span id="stat-proxy-unreadable" class="text-slate-400" title="Connections that arrived without naming a destination — no TLS SNI and no HTTP Host header">0</span></div>
-                <div id="stat-proxy-quic-wrap" class="hidden">QUIC: <span id="stat-proxy-quic" class="text-slate-400" title="QUIC attempts answered at once with a Version Negotiation packet, so the client retried over TCP instead of waiting out its own handshake timeout">0</span></div>
+                <div title="TCP connections accepted by the relay since start — not DNS queries answered; cached DNS answers are not counted here.">TCP connections: <span id="stat-proxy-total" class="text-slate-300 font-bold">0</span></div>
+                <div>Refused: <span id="stat-proxy-refused" class="text-slate-400" title="Actionable refusals of TCP relay connections only: a blocked target, a self-dial, a spent quota, a resolve failure, or a full relay table. Flood attempts from a source already in the malformed-probe penalty box are excluded. Not DNS queries.">0</span></div>
+                <div>Unreadable: <span id="stat-proxy-unreadable" class="text-slate-400" title="TCP connections that arrived without naming a destination — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented.">0</span></div>
+                <div id="stat-proxy-quic-wrap" class="hidden">QUIC: <span id="stat-proxy-quic" class="text-slate-400" title="QUIC attempts answered at once with a Version Negotiation packet, so the client retried over TCP through this relay. Not DNS queries.">0</span></div>
               </div>
             </div>
           </div>
@@ -1769,15 +1733,24 @@
                   <i data-feather="search" class="w-4 h-4"></i> Rule tester
                 </h3>
                 <p class="text-[11px] text-slate-400 mt-1">
-                  Check how the live rules classify a name before adding or debugging one.
-                  The result shows the action, the matching list and whether an exact entry
-                  or a parent wildcard applied.
+                  Check how the live rules classify a name for a query type before adding
+                  or debugging one. The result names every matching list in precedence
+                  order, the winning action, and any conflict, allow or suppression.
                 </p>
               </div>
               <div class="flex gap-2">
                 <input type="text" id="filter-test-input" maxlength="253" autocomplete="off"
                   spellcheck="false" placeholder="ads.example.com"
                   class="panel-field flex-1 min-w-0 font-mono" aria-label="Domain to test">
+                <label class="sr-only" for="filter-test-qtype">Query type</label>
+                <select id="filter-test-qtype" class="panel-field shrink-0 font-mono"
+                  aria-label="Query type" title="Query type used by dnstype rules">
+                  <option value="A" selected>A</option>
+                  <option value="AAAA">AAAA</option>
+                  <option value="TXT">TXT</option>
+                  <option value="MX">MX</option>
+                  <option value="ANY">ANY</option>
+                </select>
                 <button type="button" id="filter-test-btn" class="panel-btn panel-btn-primary shrink-0">
                   Test rule
                 </button>

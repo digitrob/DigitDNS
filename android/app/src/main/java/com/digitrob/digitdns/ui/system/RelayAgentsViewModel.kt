@@ -6,6 +6,7 @@ import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.network.EgressSaveRequest
 import com.digitrob.digitdns.core.network.RelayModeDto
 import com.digitrob.digitdns.core.network.RelayModeTestResponse
+import com.digitrob.digitdns.core.network.ServerUrlProvider
 import com.digitrob.digitdns.data.AgentsRepository
 import com.digitrob.digitdns.data.EgressesRepository
 import com.digitrob.digitdns.data.RelayModeRepository
@@ -21,13 +22,99 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.net.URI
+import java.net.UnknownHostException
 import java.util.Locale
 import javax.inject.Inject
 import timber.log.Timber
 
 private const val MaxAgentKeyIdLength = 64
 private const val MaxAgentKeySecretLength = 256
+private const val HubRouteUnavailableMessage =
+    "The hub test route is not available on this server; update the server to 5.15.1 or newer."
+private const val HubTimeoutMessage = "The hub did not answer in time."
+private const val MethodNotAllowedStatus = 405
 private val agentKeyIdRegex = Regex("[A-Za-z0-9_-]+")
+private val unableToResolveHostRegex = Regex("Unable to resolve host\\s+\"([^\"]+)\"")
+
+/** A DNS failure names the hub and the install that has to resolve it. */
+private fun hubResolutionMessage(raw: String, hubHost: String, server: String?): String {
+    val host = hubHost.ifBlank { hostFromMessage(raw) }.ifBlank { "the relay hub" }
+    val install = server?.takeIf { it.isNotBlank() } ?: "this server"
+    val lead = install.replaceFirstChar { c: Char -> if (c.isLowerCase()) c.uppercaseChar() else c }
+    return "$lead could not resolve the hub hostname $host. " +
+        "Check the relay hub URL and DNS on $install."
+}
+
+private fun hostFromHubUrl(hubUrl: String): String =
+    runCatching { URI(hubUrl.trim()).host }.getOrNull().orEmpty()
+
+@Suppress("ReturnCount")
+private fun hostFromMessage(raw: String): String {
+    unableToResolveHostRegex.find(raw)?.let { return it.groupValues[1] }
+    val trimmed = raw.trim()
+    if (trimmed.contains("Unable to resolve host", ignoreCase = true)) {
+        val rest = trimmed.substringAfter("host", "").trim().trim('"')
+        val host = rest.substringBefore(':').substringBefore(' ').trim().trim('"')
+        if (host.isNotBlank()) return host
+    }
+    if (trimmed.isNotBlank() && !trimmed.contains(' ') && !trimmed.contains(':')) {
+        return trimmed.trim('"')
+    }
+    return ""
+}
+
+private fun String.looksLikeTimeout(): Boolean =
+    contains("timeout", ignoreCase = true) || contains("timed out", ignoreCase = true)
+
+/** Go's plumbing and an old route are both ordinary failures to an operator. */
+private fun friendlyRelayTestError(
+    raw: String,
+    hubHost: String = "",
+    server: String? = null,
+): String = when {
+    raw.contains("context canceled", ignoreCase = true) ||
+        raw.contains("context deadline exceeded", ignoreCase = true) ||
+        raw.looksLikeTimeout() -> HubTimeoutMessage
+    raw.contains("method not allowed", ignoreCase = true) ||
+        raw.trim() == "405" ||
+        raw.trim().startsWith("405 ", ignoreCase = true) -> HubRouteUnavailableMessage
+    raw.contains("Unable to resolve host", ignoreCase = true) ->
+        hubResolutionMessage(raw, hubHost, server)
+    else -> raw
+}
+
+private fun relayTestFailureMessage(
+    error: IOException,
+    hub: RelayModeDto?,
+    server: String?,
+): String {
+    val raw = when (error) {
+        is ApiException -> error.userMessage
+        else -> error.message.orEmpty().ifBlank { "Relay test failed." }
+    }
+    val hubHost = hostFromHubUrl(hub?.hubUrl.orEmpty())
+    return when {
+        error is ApiException && error.httpStatus == MethodNotAllowedStatus -> HubRouteUnavailableMessage
+        error is UnknownHostException || raw.contains("Unable to resolve host", ignoreCase = true) ->
+            hubResolutionMessage(raw, hubHost, server)
+        else -> friendlyRelayTestError(raw, hubHost, server)
+    }
+}
+
+/** A refresh must not erase a successful test just because the server has not
+ * copied its own `last_test_ms` into the catalogue response yet. */
+private fun mergeRelayHubs(
+    fresh: List<RelayModeDto>,
+    previous: List<RelayModeDto>,
+): List<RelayModeDto> = fresh.map { hub ->
+    val old = previous.firstOrNull { it.id == hub.id } ?: return@map hub
+    hub.copy(
+        lastTestMs = if (hub.lastTestMs <= 0.0 && old.lastTestMs > 0.0) old.lastTestMs else hub.lastTestMs,
+        lastTestAt = hub.lastTestAt.ifBlank { old.lastTestAt },
+        lastTestError = hub.lastTestError.ifBlank { old.lastTestError },
+    )
+}
 
 /** A key the screen must show once, either from creation or a rotation. */
 data class RevealedAgentKey(
@@ -77,6 +164,8 @@ class RelayAgentsViewModel @Inject constructor(
     private val rulesRepository: RulesRepository,
     private val egressesRepository: EgressesRepository,
     private val relayModeRepository: RelayModeRepository,
+    /** Names the install that must resolve a relay hub's hostname. */
+    private val serverUrlProvider: ServerUrlProvider,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RelayAgentsUiState())
@@ -109,7 +198,9 @@ class RelayAgentsViewModel @Inject constructor(
                     it.copy(
                         agents = list,
                         egresses = egresses ?: it.egresses,
-                        relayHubs = relayEnvelope?.relayHubs ?: it.relayHubs,
+                        relayHubs = relayEnvelope?.relayHubs
+                            ?.let { fresh -> mergeRelayHubs(fresh, it.relayHubs) }
+                            ?: it.relayHubs,
                         relayGlobalEnabled = relayEnvelope?.globalEnabled ?: it.relayGlobalEnabled,
                         assignedCounts = rules?.let(::assignmentCounts).orEmpty(),
                         serviceLabels = rules?.let(::serviceDefaults).orEmpty(),
@@ -489,7 +580,7 @@ class RelayAgentsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val hubs = relayModeRepository.list()
-                _state.update { it.copy(relayHubs = hubs) }
+                _state.update { state -> state.copy(relayHubs = mergeRelayHubs(hubs, state.relayHubs)) }
             } catch (e: ApiException) {
                 _state.update { it.copy(error = e.userMessage) }
             } catch (e: IOException) {
@@ -498,24 +589,66 @@ class RelayAgentsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * A hub test is scoped to one card: its outcome lives in `relayTests[id]` so a
+     * background catalogue refresh cannot make the message disappear after 10 s.
+     */
     fun testRelayHub(id: String) {
         if (id.isBlank()) return
+        val hub = _state.value.relayHubs.firstOrNull { it.id == id }
+        val server = serverUrlProvider?.current()?.displayName?.takeIf { it.isNotBlank() }
         viewModelScope.launch {
-            _state.update { it.copy(relayTestingId = id, error = null) }
+            _state.update { it.copy(relayTestingId = id) }
             try {
                 val result = relayModeRepository.testHub(id)
-                val shown = if (result.error.isBlank()) result else result.copy(error = friendlyRelayTestError(result.error))
-                _state.update {
-                    it.copy(
+                val host = hostFromHubUrl(hub?.hubUrl.orEmpty())
+                val shown = if (result.ok) {
+                    result.copy(error = "")
+                } else {
+                    result.copy(
+                        error = friendlyRelayTestError(result.error, host, server)
+                            .ifBlank { "The hub test failed." },
+                    )
+                }
+                _state.update { state ->
+                    state.copy(
                         relayTestingId = null,
-                        relayTests = it.relayTests + (id to shown),
+                        relayTests = state.relayTests + (id to shown),
+                        relayHubs = state.relayHubs.map { item ->
+                            if (item.id != id) {
+                                item
+                            } else {
+                                item.copy(
+                                    lastTestMs = if (shown.ok && shown.latencyMs > 0.0) {
+                                        shown.latencyMs
+                                    } else {
+                                        item.lastTestMs
+                                    },
+                                    lastTestError = if (shown.ok) "" else shown.error.ifBlank { item.lastTestError },
+                                )
+                            }
+                        },
                     )
                 }
             } catch (e: ApiException) {
-                _state.update { it.copy(relayTestingId = null, error = e.userMessage) }
+                storeRelayTestFailure(id, relayTestFailureMessage(e, hub, server))
             } catch (e: IOException) {
-                _state.update { it.copy(relayTestingId = null, error = e.message ?: "Relay test failed.") }
+                storeRelayTestFailure(id, relayTestFailureMessage(e, hub, server))
             }
+        }
+    }
+
+    private fun storeRelayTestFailure(id: String, message: String) {
+        _state.update { state ->
+            state.copy(
+                relayTestingId = null,
+                relayTests = state.relayTests + (
+                    id to RelayModeTestResponse(ok = false, error = message)
+                    ),
+                relayHubs = state.relayHubs.map { hub ->
+                    if (hub.id == id) hub.copy(lastTestError = message) else hub
+                },
+            )
         }
     }
 
@@ -634,13 +767,3 @@ private fun serviceDefaults(rules: RuleLists): Map<String, List<String>> {
     }
     return out.mapValues { (_, names) -> names.distinct().sorted() }
 }
-
-/** Go context plumbing is never useful to an operator, including on an older hub. */
-private fun friendlyRelayTestError(raw: String): String =
-    if (raw.contains("context canceled", ignoreCase = true) ||
-        raw.contains("context deadline exceeded", ignoreCase = true)
-    ) {
-        "the hub did not answer in time — try again"
-    } else {
-        raw
-    }

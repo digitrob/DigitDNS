@@ -66,6 +66,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.core.network.FilterListDto
 import com.digitrob.digitdns.core.network.RuleTestDto
 import com.digitrob.digitdns.ui.formatCount
+import com.digitrob.digitdns.ui.ruleDetailPair
+import com.digitrob.digitdns.ui.ruleMatchDetail
+import com.digitrob.digitdns.ui.ruleTestHow
+import com.digitrob.digitdns.ui.ruleTestMatchesSummary
+import com.digitrob.digitdns.ui.ruleTestNeedsDetails
+import com.digitrob.digitdns.ui.ruleTestOrigin
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
@@ -298,11 +304,6 @@ private fun RuleTestResultRow(result: RuleTestDto) {
         "PROXY" -> MaterialTheme.colorScheme.primary
         else -> ActiveGreen()
     }
-    val how = when {
-        result.pattern.startsWith("*.") -> "parent wildcard ${result.pattern}"
-        result.pattern.isNotEmpty() -> "exact entry ${result.pattern}"
-        else -> "no rule matched"
-    }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -324,10 +325,57 @@ private fun RuleTestResultRow(result: RuleTestDto) {
             Text(result.rule.ifBlank { "Direct" }, style = MaterialTheme.typography.bodySmall)
         }
         Text(
-            how,
+            ruleTestHow(result.pattern),
             style = MaterialTheme.typography.bodySmall,
             fontFamily = PanelMono,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        RuleTestDetailRows(result)
+    }
+}
+
+/** Optional evidence: present on the upgraded server, absent on older installs. */
+@Composable
+private fun RuleTestDetailRows(result: RuleTestDto) {
+    val origin = ruleTestOrigin(result)
+    if (origin.isNotBlank()) {
+        Text(
+            origin,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (ruleTestNeedsDetails(result)) {
+        ruleTestMatchesSummary(result).takeIf { it.isNotBlank() }?.let { summary ->
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = DigitDnsTheme.colors.warning,
+            )
+        }
+        result.matches.forEachIndexed { index, match ->
+            Text(
+                "${index + 1}. ${ruleMatchDetail(match)}",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    result.customRecord.takeIf { it.isNotBlank() }?.let { record ->
+        Text("Custom record: $record", style = MaterialTheme.typography.bodySmall)
+    }
+    if (result.allowSource.isNotBlank() || result.allowPattern.isNotBlank()) {
+        Text(
+            "Allow: ${ruleDetailPair(result.allowSource, result.allowPattern)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = ActiveGreen(),
+        )
+    }
+    if (result.suppressedSource.isNotBlank() || result.suppressedPattern.isNotBlank()) {
+        Text(
+            "Suppressed block: ${ruleDetailPair(result.suppressedSource, result.suppressedPattern)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = DigitDnsTheme.colors.warning,
         )
     }
 }

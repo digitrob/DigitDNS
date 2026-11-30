@@ -53,6 +53,7 @@ data class RelayModeDto(
     val domains: Int = 0,
     @SerialName("last_test_ms") val lastTestMs: Double = 0.0,
     @SerialName("last_test_at") val lastTestAt: String = "",
+    @SerialName("last_test_error") val lastTestError: String = "",
     @SerialName("relay_bytes_in") val relayBytesIn: Long = 0,
     @SerialName("relay_bytes_out") val relayBytesOut: Long = 0,
     @SerialName("relay_port") val relayPort: Int = 443,

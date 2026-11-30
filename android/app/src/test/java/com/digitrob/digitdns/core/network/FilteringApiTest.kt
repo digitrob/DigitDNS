@@ -155,4 +155,63 @@ class FilteringApiTest {
         assertTrue(body.contains("\"name\":\"Uploaded\""))
         assertTrue(body.contains("\"content\":\"0.0.0.0 ads.example\\n\""))
     }
+
+    @Test
+    fun ruleTestAcceptsTheOldFourFieldPayload() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"domain":"ads.example","action":"BLOCK","rule":"Filter list: EasyList","pattern":"ads.example"}""",
+            ),
+        )
+
+        val result = repo.testRule("ads.example")
+
+        assertEquals("/filter/test?domain=ads.example&qtype=A", server.takeRequest().path)
+        assertEquals("BLOCK", result.action)
+        assertEquals("Filter list: EasyList", result.rule)
+        assertEquals("ads.example", result.pattern)
+        assertEquals("", result.source)
+        assertEquals("", result.qtype)
+        assertTrue(result.engine)
+        assertTrue(result.matches.isEmpty())
+        assertEquals("", result.conflict)
+    }
+
+    @Test
+    fun ruleTestParsesOrderedMatchesAndDecisionDetails() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "domain":"ads.example","action":"DIRECT","rule":"Custom Direct",
+                  "pattern":"ads.example","source":"custom","qtype":"A","engine":true,
+                  "custom_record":"1.2.3.4",
+                  "allow_source":"custom","allow_pattern":"ads.example",
+                  "suppressed_source":"Blocklist: EasyList","suppressed_pattern":"ads.example",
+                  "conflict":"rewrite ignored for proxied name",
+                  "matches":[
+                    {"action":"DIRECT","rule":"Custom Direct","pattern":"ads.example","source":"custom","priority":100},
+                    {"action":"BLOCK","rule":"Custom Block","pattern":"*.example","source":"custom","priority":80}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val result = repo.testRule("ads.example")
+
+        assertEquals("custom", result.source)
+        assertEquals("A", result.qtype)
+        assertEquals("1.2.3.4", result.customRecord)
+        assertEquals("custom", result.allowSource)
+        assertEquals("ads.example", result.allowPattern)
+        assertEquals("Blocklist: EasyList", result.suppressedSource)
+        assertEquals("ads.example", result.suppressedPattern)
+        assertEquals("rewrite ignored for proxied name", result.conflict)
+        assertEquals(2, result.matches.size)
+        assertEquals("Custom Direct", result.matches[0].rule)
+        assertEquals(100, result.matches[0].priority)
+        assertEquals("*.example", result.matches[1].pattern)
+        assertEquals(80, result.matches[1].priority)
+    }
 }

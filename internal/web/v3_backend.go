@@ -469,8 +469,21 @@ func (b *v3Backend) ACMEStatus() map[string]any {
 // Diagnostics targets
 // -----------------------------------------------------------------------------
 
-func (b *v3Backend) Explain(domain, clientIP string) (map[string]any, error) {
-	return b.ws.Explain(domain, clientIP)
+func (b *v3Backend) Explain(domain, clientIP, qtype string) (map[string]any, error) {
+	typeCode, qtypeName, err := parseRuleTestQType(qtype)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(b.ws.explainQ(domain, clientIP, typeCode))
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	out["qtype"] = qtypeName
+	return out, nil
 }
 
 func (b *v3Backend) QueryLog(r *http.Request) (map[string]any, error) {
@@ -737,8 +750,32 @@ func (b *v3Backend) agentItem(
 }
 
 func (b *v3Backend) TestRelayMode(r *http.Request) (map[string]any, error) {
+	req := httptest.NewRequest(http.MethodPost, "/api/relay-mode/test", nil)
+	// Older clients used ?id=hub-1; the dashboard handler already understands it.
+	// Rebuilding the request from scratch used to drop that query and silently
+	// test the first hub instead.
+	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+		q := req.URL.Query()
+		q.Set("id", id)
+		req.URL.RawQuery = q.Encode()
+	}
+	return b.testRelayModeRequest(req)
+}
+
+func (b *v3Backend) TestRelayModeHub(_ *http.Request, id string) (map[string]any, error) {
+	req := httptest.NewRequest(http.MethodPost, "/api/relay-mode/"+id+"/test", nil)
+	return b.testRelayModeRequest(req)
+}
+
+func (b *v3Backend) testRelayModeRequest(req *http.Request) (map[string]any, error) {
 	rec := httptest.NewRecorder()
-	b.ws.handleRelayModeTest(rec, httptest.NewRequest(http.MethodPost, "/api/relay-mode/test", nil))
+	if strings.HasSuffix(req.URL.Path, "/test") && req.URL.Query().Get("id") == "" && strings.Count(strings.TrimPrefix(req.URL.Path, "/api/relay-mode/"), "/") == 1 {
+		// The /{id}/test form is handled by handleRelayModeByID; the dashboard's
+		// /test entry point only reads ?id= and would test the first hub.
+		b.ws.handleRelayModeByID(rec, req)
+	} else {
+		b.ws.handleRelayModeTest(rec, req)
+	}
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if out == nil {
