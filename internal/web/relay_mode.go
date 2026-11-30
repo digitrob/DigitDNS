@@ -59,7 +59,8 @@ func (ws *WebServer) relayModeViews() []service.RelayModeView {
 		out = append(out, service.RelayModeView{
 			ID: h.ID, Name: h.Name, Enabled: h.Enabled, HubURL: h.HubURL,
 			AgentID: h.AgentID, AgentKeySet: h.AgentKey != "", Country: h.Country,
-			IPv6Enabled: h.IPv6Enabled, Hosts: len(h.Hosts), Clients: len(h.Clients),
+			IPv6Enabled: h.IPv6Enabled, Hosts: len(h.Hosts),
+			Domains: service.CatalogueDomainCount(h.Hosts), Clients: len(h.Clients),
 			LastSync: h.LastSync, LastHeartbeat: h.LastHeartbeat, LastError: h.LastError,
 			RelayBytesIn: h.RelayBytesIn, RelayBytesOut: h.RelayBytesOut, RelayPort: 443,
 		})
@@ -322,7 +323,7 @@ func (ws *WebServer) saveRelayHub(ctx context.Context, req relayModeRequest) (se
 		h.Country = enrolment.Country
 	}
 	if h.Enabled && (h.HubURL == "" || h.AgentKey == "") {
-		return service.RelayModeView{}, errors.New("hub_url and an agent key or enrolment token are required")
+		return service.RelayModeView{}, errors.New("hub_url and an agent key are required (a one-time enrolment token is also accepted by the API)")
 	}
 	h.LastError = ""
 	if err := ws.db.SetSetting("relay_hubs", hubs); err != nil {

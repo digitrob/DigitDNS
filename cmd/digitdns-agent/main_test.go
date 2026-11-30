@@ -31,6 +31,36 @@ func TestGoAwayIsATransportDrop(t *testing.T) {
 	}
 }
 
+func TestParseHubURLsAcceptsMultipleHubs(t *testing.T) {
+	got, err := parseHubURLs(" https://norwich.example/6fb7 , https://minsk.example/f054/ , https://norwich.example/6fb7/ ")
+	if err != nil {
+		t.Fatalf("parseHubURLs: %v", err)
+	}
+	want := []string{"https://norwich.example/6fb7", "https://minsk.example/f054"}
+	if len(got) != len(want) {
+		t.Fatalf("hubs = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hubs = %q, want %q", got, want)
+		}
+	}
+	if firstHubURL(got) != want[0] {
+		t.Fatalf("firstHubURL = %q", firstHubURL(got))
+	}
+}
+
+func TestParseHubURLsRejectsInvalidValues(t *testing.T) {
+	for _, raw := range []string{"ftp://hub.example", "hub.example", "https://hub.example/path?x=1", "https://hub.example/path#frag"} {
+		if _, err := parseHubURLs(raw); err == nil {
+			t.Fatalf("parseHubURLs(%q) should fail", raw)
+		}
+	}
+	if got, err := parseHubURLs("  "); err != nil || len(got) != 0 {
+		t.Fatalf("empty hub list = %q, %v", got, err)
+	}
+}
+
 func TestJitteredIntervalBacksOff(t *testing.T) {
 	base := agentSyncBase
 	short := jitteredInterval(base, 0)

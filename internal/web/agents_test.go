@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"digitdns/internal/database"
 )
 
 // createAgent exercises the panel flow: one POST returns the record and the
@@ -34,6 +36,58 @@ func createAgent(t *testing.T, ws *WebServer, country, name string) (string, str
 		t.Fatalf("create response missing key or id: %s", rec.Body.String())
 	}
 	return created.Agent.ID, created.Key
+}
+
+func TestAgentImportKey(t *testing.T) {
+	ws := newAgentWebServer(t)
+	const key = "sharedagent001:agk_sharedsecret"
+
+	rec := doJSON(t, ws.handleAgents, http.MethodPost, "/api/agents",
+		`{"country":"GB","name":"Norwich","agent_key":"`+key+`"}`, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("import agent: %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Key   string `json:"key"`
+		Agent struct {
+			ID      string `json:"id"`
+			Country string `json:"country"`
+		} `json:"agent"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode import: %v", err)
+	}
+	if created.Key != key || created.Agent.ID != "sharedagent001" || created.Agent.Country != "GB" {
+		t.Fatalf("import response = %+v", created)
+	}
+
+	// The same key works as agent auth on this hub too, so one box can relay for
+	// both servers without rotating its credential.
+	hb := doJSON(t, ws.handleAgentHeartbeat, http.MethodPost, "/agent/heartbeat",
+		`{"version":"1.0.2","relay_port":443,"bytes_in":10,"bytes_out":20}`,
+		map[string]string{agentKeyHeader: key})
+	if hb.Code != http.StatusOK {
+		t.Fatalf("heartbeat with imported key: %d %s", hb.Code, hb.Body.String())
+	}
+
+	// A second paste of the same key is harmless; a different secret for that id
+	// is a conflict rather than a silent credential swap.
+	again := doJSON(t, ws.handleAgents, http.MethodPost, "/api/agents",
+		`{"country":"GB","name":"Norwich","agent_key":"`+key+`"}`, nil)
+	if again.Code != http.StatusCreated {
+		t.Fatalf("repeat import: %d %s", again.Code, again.Body.String())
+	}
+	conflict := doJSON(t, ws.handleAgents, http.MethodPost, "/api/agents",
+		`{"country":"GB","name":"Other","agent_key":"sharedagent001:agk_other"}`, nil)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("conflicting import = %d, want 409: %s", conflict.Code, conflict.Body.String())
+	}
+
+	bad := doJSON(t, ws.handleAgents, http.MethodPost, "/api/agents",
+		`{"country":"GB","name":"Bad","agent_key":"not-a-key"}`, nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("malformed import = %d, want 400: %s", bad.Code, bad.Body.String())
+	}
 }
 
 func TestAgentCreateHeartbeatCatalogueLoop(t *testing.T) {
@@ -204,6 +258,67 @@ func TestAgentCatalogueOnlyCarriesAssignedDomains(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &usCat)
 	if len(usCat.Hosts) != 0 {
 		t.Errorf("unassigned agent %s hosts = %v, want none", usID, usCat.Hosts)
+	}
+}
+
+func TestAgentEditReplacesPastedKey(t *testing.T) {
+	ws := newAgentWebServer(t)
+	oldID, oldKey := createAgent(t, ws, "DE", "DE-1")
+	if err := ws.db.SavePolicy(database.Policy{
+		Key: "domain_agents", Name: "Domain Relay Agents", Category: "custom", Enabled: true,
+		CustomDomains: []string{"example.de=" + oldID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const newKey = "sharedagent003:agk_web"
+	rec := doJSON(t, ws.handleAgentByID, http.MethodPut, "/api/agents/"+oldID,
+		`{"name":"Frankfurt 3","country":"DE","public_ip":"203.0.113.30","agent_key":"`+newKey+`"}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replace key: %d %s", rec.Code, rec.Body.String())
+	}
+	var replaced struct {
+		Key   string `json:"key"`
+		Agent struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"agent"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &replaced); err != nil {
+		t.Fatalf("decode replace: %v", err)
+	}
+	if replaced.Key != newKey || replaced.Agent.ID != "sharedagent003" || replaced.Agent.Name != "Frankfurt 3" {
+		t.Fatalf("replace response = %+v", replaced)
+	}
+
+	hb := doJSON(t, ws.handleAgentHeartbeat, http.MethodPost, "/agent/heartbeat",
+		`{"version":"1.0.2","relay_port":443}`, map[string]string{agentKeyHeader: newKey})
+	if hb.Code != http.StatusOK {
+		t.Fatalf("new key rejected: %d %s", hb.Code, hb.Body.String())
+	}
+	hb = doJSON(t, ws.handleAgentHeartbeat, http.MethodPost, "/agent/heartbeat",
+		`{"version":"1.0.2","relay_port":443}`, map[string]string{agentKeyHeader: oldKey})
+	if hb.Code != http.StatusUnauthorized {
+		t.Fatalf("old key still works: %d", hb.Code)
+	}
+	policy, err := ws.db.GetPolicy("domain_agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.CustomDomains) != 1 || policy.CustomDomains[0] != "example.de=sharedagent003" {
+		t.Fatalf("assignment did not follow the pasted key: %v", policy.CustomDomains)
+	}
+
+	otherID, _ := createAgent(t, ws, "GB", "Other")
+	conflict := doJSON(t, ws.handleAgentByID, http.MethodPut, "/api/agents/sharedagent003",
+		`{"country":"DE","agent_key":"`+otherID+`:agk_taken"}`, nil)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("conflicting id = %d, want 409: %s", conflict.Code, conflict.Body.String())
+	}
+	bad := doJSON(t, ws.handleAgentByID, http.MethodPut, "/api/agents/sharedagent003",
+		`{"country":"DE","agent_key":"not-a-key"}`, nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("malformed key = %d, want 400: %s", bad.Code, bad.Body.String())
 	}
 }
 
@@ -383,6 +498,49 @@ func TestAgentListComputesOnlineAndSync(t *testing.T) {
 	}
 	if list.Agents[0].SyncAgeSeconds < 0 {
 		t.Fatalf("sync age = %d", list.Agents[0].SyncAgeSeconds)
+	}
+}
+
+func TestAgentViewWithoutCatalogueSyncReportsUnknownAge(t *testing.T) {
+	ws := &WebServer{}
+	view := ws.agentView(database.Agent{Enabled: true, LastSeen: time.Now()})
+	if view.SyncAgeSeconds != -1 {
+		t.Fatalf("sync age with no catalogue sync = %d, want -1", view.SyncAgeSeconds)
+	}
+}
+
+func TestMirroredHeartbeatIsMarkedAndDirectOneClearsIt(t *testing.T) {
+	ws := newAgentWebServer(t)
+	id, key := createAgent(t, ws, "DE", "DE-1")
+	auth := map[string]string{agentKeyHeader: key}
+
+	rec := doJSON(t, ws.handleAgentHeartbeat, http.MethodPost, "/agent/heartbeat",
+		`{"version":"5.14.1","mirrored":true,"public_ip":"198.51.100.77"}`, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mirrored heartbeat: %d %s", rec.Code, rec.Body.String())
+	}
+	agent, err := ws.db.GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agent.HeartbeatMirrored {
+		t.Fatal("mirrored heartbeat was not marked on the agent")
+	}
+	if agent.PublicIP != "198.51.100.77" {
+		t.Fatalf("mirrored public IP = %q, want the agent's reported address", agent.PublicIP)
+	}
+
+	rec = doJSON(t, ws.handleAgentHeartbeat, http.MethodPost, "/agent/heartbeat",
+		`{"version":"5.14.2"}`, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("direct heartbeat: %d %s", rec.Code, rec.Body.String())
+	}
+	agent, err = ws.db.GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.HeartbeatMirrored {
+		t.Fatal("a direct heartbeat did not clear the mirrored marker")
 	}
 }
 

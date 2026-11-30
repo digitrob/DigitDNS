@@ -133,16 +133,29 @@ class AuthRepository @Inject constructor(
      *
      * When [connection] carries an id that is already saved, its fields are updated in
      * place; when it is new (blank id, or an id not in the list), it is added and made
-     * active. Either way the active install becomes this one.
+     * active. Either way the active install becomes this one. The login form rebuilds
+     * the Connection from host/port/path and has no friendly-name field, so a blank
+     * label on a known install keeps the operator's saved rename instead of clearing it.
      */
     suspend fun saveConnection(connection: Connection): Connection {
-        val known = connectionStore.servers.firstOrNull().orEmpty().any { it.id == connection.id }
-        val stored = if (connection.id.isBlank() || !known) {
-            connectionStore.add(connection)
+        val existing = if (connection.id.isBlank()) {
+            null
         } else {
-            connectionStore.setActive(connection.id)
-            connectionStore.saveActive(connection)
+            connectionStore.servers.firstOrNull().orEmpty().firstOrNull { it.id == connection.id }
+        }
+        // Deliberately limited to the login path: an explicit rename goes through
+        // renameServer/updateServer and must still be able to set an empty label.
+        val merged = if (existing != null && connection.label.isBlank() && existing.label.isNotBlank()) {
+            connection.copy(label = existing.label)
+        } else {
             connection
+        }
+        val stored = if (merged.id.isBlank() || existing == null) {
+            connectionStore.add(merged)
+        } else {
+            connectionStore.setActive(merged.id)
+            connectionStore.saveActive(merged)
+            merged
         }
         urlProvider.invalidate()
         loadActiveCredential()

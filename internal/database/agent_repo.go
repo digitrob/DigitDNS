@@ -38,6 +38,10 @@ type Agent struct {
 	Enabled     bool      `json:"enabled"`
 	CreatedAt   time.Time `json:"created_at"`
 	LastSeen    time.Time `json:"last_seen"`
+	// HeartbeatMirrored records that the latest heartbeat was forwarded by a
+	// linked hub, not sent by the agent itself. Mirrored heartbeats are never
+	// forwarded again, so an outage cannot ping-pong between hubs forever.
+	HeartbeatMirrored bool `json:"heartbeat_mirrored,omitempty"`
 	// CatalogueRevision is the ETag the agent last applied. CatalogueSyncedAt
 	// is when that revision changed, so the panel can say "pending sync" without
 	// guessing from the heartbeat alone.
@@ -106,6 +110,11 @@ var (
 	ErrTokenInvalid = errors.New("enrolment token is invalid or has expired")
 	// ErrAgentUnauthorized is returned when a key does not match an agent.
 	ErrAgentUnauthorized = errors.New("agent key is not valid")
+	// ErrAgentExists is returned when an imported key would replace a different
+	// credential for an agent id already on this hub.
+	ErrAgentExists = errors.New("an agent with this id already exists on this server")
+	// ErrAgentInvalidKey is returned when a pasted key is not a usable id:secret.
+	ErrAgentInvalidKey = errors.New("agent key must be the id:secret value from another server")
 	// ErrAgentKeyUnavailable is returned for an agent enrolled before the panel
 	// started keeping an encrypted copy of the clear key.
 	ErrAgentKeyUnavailable = errors.New("agent key is not available; rotate it to store a new one")
@@ -284,6 +293,197 @@ func (db *DB) CreateAgent(country, name string) (Agent, string, error) {
 	return agent, id + ":" + secret, nil
 }
 
+// ImportAgent registers an agent key issued by another DigitDNS server. The
+// operator pastes the same id:secret on every hub the box should relay for; each
+// hub stores its own record but authenticates the agent by the same hash. A
+// repeat of the same key is harmless, while a different secret for the same id
+// is refused rather than silently taking over an existing agent.
+func (db *DB) ImportAgent(id, secret, country, name string) (Agent, error) {
+	id = strings.TrimSpace(id)
+	secret = strings.TrimSpace(secret)
+	country = strings.ToUpper(strings.TrimSpace(country))
+	name = strings.TrimSpace(name)
+	if country == "" || !validImportedAgentKey(id, secret) {
+		return Agent{}, ErrAgentInvalidKey
+	}
+
+	keyHash := hashSecret(secret)
+	var agent Agent
+	err := db.bolt.Update(func(tx *bolt.Tx) error {
+		agents, err := tx.CreateBucketIfNotExists(bucketAgents)
+		if err != nil {
+			return err
+		}
+		if raw := agents.Get([]byte(id)); raw != nil {
+			if err := json.Unmarshal(raw, &agent); err != nil {
+				return err
+			}
+			stored := agents.Get([]byte(secretKeyPrefix + id))
+			if stored == nil || subtle.ConstantTimeCompare(stored, keyHash) != 1 {
+				return ErrAgentExists
+			}
+			// Same key already imported: leave its name, country and assignments
+			// alone so a second paste cannot undo local edits.
+			return nil
+		}
+
+		agent = Agent{
+			ID:         id,
+			Name:       name,
+			Country:    country,
+			Enabled:    true,
+			CreatedAt:  time.Now().UTC(),
+			RelayPort:  443,
+			secretHash: keyHash,
+		}
+		if agent.Name == "" {
+			agent.Name = country + "-" + id[:4]
+		}
+		encoded, err := json.Marshal(agent)
+		if err != nil {
+			return err
+		}
+		if err := agents.Put([]byte(agent.ID), encoded); err != nil {
+			return err
+		}
+		if err := agents.Put([]byte(secretKeyPrefix+agent.ID), keyHash); err != nil {
+			return err
+		}
+		return db.putAgentKey(tx, agent.ID, agent.ID+":"+secret)
+	})
+	if err != nil {
+		return Agent{}, err
+	}
+	return agent, nil
+}
+
+// validImportedAgentKey keeps pasted ids out of the bucket's reserved secret/
+// and key/ prefixes and rejects values that could not have been issued here.
+func validImportedAgentKey(id, secret string) bool {
+	if id == "" || len(id) > 64 || secret == "" || len(secret) > 256 {
+		return false
+	}
+	if strings.ContainsAny(secret, " \t\r\n:") {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ReplaceAgentKey adopts a pasted id:secret for an existing agent. The key's id
+// is authoritative, so a key issued by another hub also replaces the local id;
+// domain and service assignments follow it in the same transaction. A different
+// agent already using that id is refused rather than overwritten.
+func (db *DB) ReplaceAgentKey(id, agentKey string) (Agent, string, error) {
+	newID, secret, err := parseImportedAgentKey(agentKey)
+	if err != nil {
+		return Agent{}, "", err
+	}
+	key := newID + ":" + secret
+	var updated Agent
+	err = db.bolt.Update(func(tx *bolt.Tx) error {
+		agents := tx.Bucket(bucketAgents)
+		if agents == nil {
+			return ErrAgentNotFound
+		}
+		raw := agents.Get([]byte(id))
+		if raw == nil {
+			return ErrAgentNotFound
+		}
+		if err := json.Unmarshal(raw, &updated); err != nil {
+			return err
+		}
+		if newID != id {
+			if agents.Get([]byte(newID)) != nil {
+				return ErrAgentExists
+			}
+			if err := rewriteAgentAssignments(tx, id, newID); err != nil {
+				return err
+			}
+			if err := agents.Delete([]byte(id)); err != nil {
+				return err
+			}
+			if err := agents.Delete([]byte(secretKeyPrefix + id)); err != nil {
+				return err
+			}
+			if err := agents.Delete([]byte(agentKeyPrefix + id)); err != nil {
+				return err
+			}
+		}
+		updated.ID = newID
+		encoded, err := json.Marshal(updated)
+		if err != nil {
+			return err
+		}
+		if err := agents.Put([]byte(newID), encoded); err != nil {
+			return err
+		}
+		if err := agents.Put([]byte(secretKeyPrefix+newID), hashSecret(secret)); err != nil {
+			return err
+		}
+		return db.putAgentKey(tx, newID, key)
+	})
+	if err != nil {
+		return Agent{}, "", err
+	}
+	return updated, key, nil
+}
+
+// parseImportedAgentKey validates the full id:secret a user pastes, whether it
+// is being registered on a new hub or replacing a credential on an existing one.
+func parseImportedAgentKey(raw string) (string, string, error) {
+	id, secret, ok := strings.Cut(strings.TrimSpace(raw), ":")
+	id, secret = strings.TrimSpace(id), strings.TrimSpace(secret)
+	if !ok || !validImportedAgentKey(id, secret) {
+		return "", "", ErrAgentInvalidKey
+	}
+	return id, secret, nil
+}
+
+// rewriteAgentAssignments moves relay assignments to a replacement agent id.
+// The assignment maps are policy entries of the form "domain=agentID" and
+// "service=agentID"; they are rewritten inside the caller's bolt transaction so
+// a credential change cannot strand domains on an id that no longer exists.
+func rewriteAgentAssignments(tx *bolt.Tx, oldID, newID string) error {
+	policies := tx.Bucket(bucketPolicies)
+	if policies == nil {
+		return nil
+	}
+	for _, key := range []string{"domain_agents", "service_agents"} {
+		raw := policies.Get([]byte(key))
+		if raw == nil {
+			continue
+		}
+		var policy Policy
+		if err := json.Unmarshal(raw, &policy); err != nil {
+			continue
+		}
+		changed := false
+		for i, entry := range policy.CustomDomains {
+			left, value, ok := strings.Cut(entry, "=")
+			if ok && strings.TrimSpace(value) == oldID {
+				policy.CustomDomains[i] = left + "=" + newID
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		encoded, err := json.Marshal(policy)
+		if err != nil {
+			return err
+		}
+		if err := policies.Put([]byte(key), encoded); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RotateAgentKey replaces the stored hash and returns the one new key. The old
 // key stops working immediately, which is the point of rotating a credential.
 func (db *DB) RotateAgentKey(id string) (string, error) {
@@ -344,7 +544,8 @@ func (db *DB) AuthenticateAgent(id, secret string) (Agent, error) {
 }
 
 // TouchAgent records a heartbeat: version, last-seen and traffic totals.
-func (db *DB) TouchAgent(id, version, publicIP, publicIPv6 string, relayPort int, bytesIn, bytesOut uint64, catalogueRevision string) (Agent, error) {
+func (db *DB) TouchAgent(id, version, publicIP, publicIPv6 string, relayPort int, bytesIn, bytesOut uint64, catalogueRevision string, mirrored ...bool) (Agent, error) {
+	wasMirrored := len(mirrored) > 0 && mirrored[0]
 	var updated Agent
 	// Batch coalesces heartbeats arriving together into one transaction and one
 	// fsync. The callback re-reads the agent inside each transaction, so a retry
@@ -379,6 +580,7 @@ func (db *DB) TouchAgent(id, version, publicIP, publicIPv6 string, relayPort int
 		agent.LastSeen = time.Now().UTC()
 		agent.BytesIn = bytesIn
 		agent.BytesOut = bytesOut
+		agent.HeartbeatMirrored = wasMirrored
 		if revision := strings.TrimSpace(catalogueRevision); revision != "" && revision != agent.CatalogueRevision {
 			agent.CatalogueRevision = revision
 			agent.CatalogueSyncedAt = agent.LastSeen

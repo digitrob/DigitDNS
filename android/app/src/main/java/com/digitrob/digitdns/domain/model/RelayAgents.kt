@@ -36,6 +36,8 @@ data class RelayAgentInfo(
     val catalogueRevision: String = "",
     /** Age of that applied revision, in seconds. */
     val syncAgeSeconds: Long = 0,
+    /** When that revision changed; lets an older hub without a revision still show “Applied”. */
+    val catalogueSyncedAt: String = "",
 ) {
     val displayName: String get() = name.ifBlank { id }
     val address: String get() = publicIp.ifBlank { "not reported" }
@@ -43,17 +45,26 @@ data class RelayAgentInfo(
     val hasPing: Boolean
         get() = pingMs > 0 && pingAt.isNotBlank() && !pingAt.startsWith("0001")
 
-    /** Compact "applied X ago" label; a blank revision means the hub did not report one. */
+    /** Compact "applied X ago" label. Older hubs may only send the sync timestamp. */
     val syncLabel: String
         get() {
-            if (catalogueRevision.isBlank()) return "—"
-            val age = syncAgeSeconds.coerceAtLeast(0)
-            return when {
-                age < 5 -> "just now"
-                age < 60 -> "${age}s ago"
-                age < 3600 -> "${age / 60}m ago"
-                else -> "${age / 3600}h ago"
+            val hasSynced = catalogueSyncedAt.isNotBlank() && !catalogueSyncedAt.startsWith("0001")
+            // Neither signal means no catalogue was ever applied. A zero age on
+            // its own is just the default an older hub sends, not "just now".
+            if (catalogueRevision.isBlank() && !hasSynced) return "—"
+            var age = syncAgeSeconds
+            if (hasSynced && age <= 0) {
+                val synced = runCatching { Instant.parse(catalogueSyncedAt) }.getOrNull()
+                if (synced != null) age = (Instant.now().epochSecond - synced.epochSecond).coerceAtLeast(0)
             }
+            if (age < 0) return if (catalogueRevision.isBlank()) "—" else catalogueRevision
+            val label = when {
+                age < JUST_NOW_SECONDS -> "just now"
+                age < SECONDS_PER_MINUTE -> "${age}s ago"
+                age < SECONDS_PER_HOUR -> "${age / SECONDS_PER_MINUTE}m ago"
+                else -> "${age / SECONDS_PER_HOUR}h ago"
+            }
+            return if (catalogueRevision.isBlank()) label else "$catalogueRevision · $label"
         }
 
     fun isOnline(now: Instant = Instant.now()): Boolean =
@@ -80,6 +91,9 @@ data class RelayAgentInfo(
 
     companion object {
         private const val ONLINE_WINDOW_SECONDS = 90L
+        private const val JUST_NOW_SECONDS = 5L
+        private const val SECONDS_PER_MINUTE = 60L
+        private const val SECONDS_PER_HOUR = 3600L
 
         fun from(dto: AgentDto): RelayAgentInfo = RelayAgentInfo(
             id = dto.id,
@@ -100,6 +114,7 @@ data class RelayAgentInfo(
             ipv6Enabled = dto.ipv6Enabled,
             catalogueRevision = dto.catalogueRevision,
             syncAgeSeconds = dto.syncAgeSeconds,
+            catalogueSyncedAt = dto.catalogueSyncedAt,
         )
     }
 }
@@ -108,6 +123,12 @@ data class RelayAgentInfo(
 data class CreatedAgent(
     val agent: RelayAgentInfo,
     val key: String,
+)
+
+/** A saved agent plus a key only when the update replaced it with a pasted one. */
+data class UpdatedAgent(
+    val agent: RelayAgentInfo,
+    val key: String? = null,
 )
 
 /** The outcome of the operator-facing TCP test. */

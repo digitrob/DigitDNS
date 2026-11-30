@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -70,11 +71,27 @@ func (ws *WebServer) handleGeoIPUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	// A manual refresh can outlive the browser tab that started it. Tying the
+	// download to r.Context() made a navigation, a refresh or a retried click
+	// abort the mirror download and surface "context canceled" to the operator.
+	// The 90 s deadline is the only cancellation this refresh honours.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := ws.geoIP.Update(ctx); err != nil {
-		httpx.WriteJSONError(w, http.StatusBadGateway, err.Error())
+		httpx.WriteJSONError(w, http.StatusBadGateway, friendlyGeoIPUpdateError(err))
 		return
 	}
 	_ = json.NewEncoder(w).Encode(ws.geoIPStatus())
+}
+
+// friendlyGeoIPUpdateError keeps transport plumbing out of the settings card.
+// The timeout is real; the browser's cancellation is not a GeoIP failure.
+func friendlyGeoIPUpdateError(err error) string {
+	message := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) ||
+		strings.Contains(message, "context deadline exceeded") ||
+		strings.Contains(message, "context canceled") {
+		return "the GeoIP update did not finish in time — try again"
+	}
+	return message
 }

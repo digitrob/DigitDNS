@@ -2035,6 +2035,10 @@
                   },
                   "country": {
                     "type": "string"
+                  },
+                  "agent_key": {
+                    "type": "string",
+                    "description": "Optional id:secret from another server. Registers that exact agent instead of generating a new credential."
                   }
                 }
               }
@@ -2043,7 +2047,7 @@
         },
         "responses": {
           "201": {
-            "description": "Created"
+            "description": "Created; returns the agent and its clear key once"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -2083,6 +2087,17 @@
                   },
                   "public_ip": {
                     "type": "string"
+                  },
+                  "public_ipv6": {
+                    "type": "string",
+                    "description": "Global IPv6 address reported by the agent; empty clears it."
+                  },
+                  "ipv6_enabled": {
+                    "type": "boolean"
+                  },
+                  "agent_key": {
+                    "type": "string",
+                    "description": "Optional id:secret replacement. The pasted id becomes the agent id and its assignments move with it."
                   }
                 }
               }
@@ -2091,7 +2106,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK; includes the clear key when agent_key was supplied"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

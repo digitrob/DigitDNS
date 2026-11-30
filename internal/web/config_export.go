@@ -36,6 +36,11 @@ func (ws *WebServer) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 	}
 
 	export := map[string]any{
+		// The format/schema markers let the panel's importer recognise this file
+		// without guessing from the presence of individual keys. Older exports
+		// had neither and are still accepted by the same importer.
+		"format":      "digitdns-config",
+		"schema":      1,
 		"exported_at": time.Now().UTC().Format(time.RFC3339),
 		"version":     version.Get(),
 		"server": map[string]any{

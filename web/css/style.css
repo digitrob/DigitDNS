@@ -6305,12 +6305,17 @@ html.dash-layout-pending #tab-dashboard {
 /* Egress cards are agent cards now, so they need the same 1rem rhythm as the
    relay-agent list. Without this the cards touch when there is more than one. */
 #socks5-list,
-#wireguard-list {
+#wireguard-list,
+#relay-hubs-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
 }
+@media (min-width: 768px) {
+  #relay-hubs-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+#relay-hubs-list > .egress-empty { grid-column: 1 / -1; }
 .egress-subcard {
   display: flex;
   flex-direction: column;

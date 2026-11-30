@@ -4,6 +4,38 @@ import com.digitrob.digitdns.core.network.EgressDto
 import java.time.Instant
 import java.util.Locale
 
+/** The four numbers in the Egress Options summary strip. */
+data class EgressSummaryCounts(
+    val healthy: Int,
+    val failed: Int,
+    val failClosed: Int,
+    val traffic: Long,
+)
+
+/**
+ * The panel treats a relay agent as an egress option too: its heartbeat and relay
+ * bytes belong in the same summary as SOCKS5/WireGuard, exactly like the web card.
+ * Disabled options are not healthy or failed, but their historical traffic still
+ * counts; fail-closed is a local egress setting only.
+ */
+fun egressSummaryCounts(
+    egresses: List<EgressInfo>,
+    agents: List<RelayAgentInfo>,
+    now: Instant = Instant.now(),
+): EgressSummaryCounts {
+    val enabledEgresses = egresses.filter { it.enabled }
+    val enabledAgents = agents.filter { it.enabled }
+    return EgressSummaryCounts(
+        healthy = enabledEgresses.count { it.isOnline(now) }
+            + enabledAgents.count { it.isOnline(now) },
+        failed = enabledEgresses.count { !it.online && it.health == "offline" }
+            + enabledAgents.count { !it.isOnline(now) },
+        failClosed = enabledEgresses.count { it.failClosed },
+        traffic = egresses.sumOf { it.bytesIn + it.bytesOut }
+            + agents.sumOf { it.bytesIn + it.bytesOut },
+    )
+}
+
 /** One hub-side SOCKS5 or WireGuard egress as the options screen needs it. */
 data class EgressInfo(
     val id: String,

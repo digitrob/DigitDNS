@@ -127,6 +127,56 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLegacyStateMigratesAndHubsMerge(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	st := State{
+		AgentID:       "id01",
+		Key:           "id01:secret",
+		Country:       "DE",
+		Hosts:         []string{"b.example", "a.example"},
+		Clients:       []string{"203.0.113.5"},
+		SyncedAt:      now,
+		CatalogueETag: `"rev1"`,
+		IPv6Enabled:   true,
+	}
+	first := "https://hub1.example/one"
+	st.MigrateLegacyHub(first)
+	hs, ok := st.Hubs[first]
+	if !ok || hs.CatalogueETag != `"rev1"` || len(hs.Hosts) != 2 || hs.IPv6Enabled == nil || !*hs.IPv6Enabled {
+		t.Fatalf("legacy hub was not migrated: %+v", st.Hubs)
+	}
+
+	enabled := true
+	st.Hubs["https://hub2.example/two"] = HubState{
+		Hosts:       []string{"c.example", "a.example"},
+		Clients:     []string{"203.0.113.6"},
+		SyncedAt:    now.Add(time.Minute),
+		IPv6Enabled: &enabled,
+	}
+	hosts, clients, policy, conflict := MergeHubStates(st.Hubs)
+	if conflict || policy == nil || !*policy {
+		t.Fatalf("merge policy = %v, conflict = %v", policy, conflict)
+	}
+	if len(hosts) != 3 || hosts[0] != "a.example" || hosts[1] != "b.example" || hosts[2] != "c.example" {
+		t.Fatalf("merged hosts = %q", hosts)
+	}
+	if len(clients) != 2 || clients[0] != "203.0.113.5" || clients[1] != "203.0.113.6" {
+		t.Fatalf("merged clients = %q", clients)
+	}
+
+	st.LegacyFromHub(first)
+	if len(st.Hosts) != 2 || st.CatalogueETag != `"rev1"` || !st.SyncedAt.Equal(now) {
+		t.Fatalf("legacy mirror = %+v", st)
+	}
+
+	disabled := false
+	st.Hubs["https://hub2.example/two"] = HubState{Hosts: []string{"x.example"}, IPv6Enabled: &disabled}
+	_, _, _, conflict = MergeHubStates(st.Hubs)
+	if !conflict {
+		t.Fatal("disagreeing hub policies must be reported as a conflict")
+	}
+}
+
 func TestFetchConditionalUsesETagAndWait(t *testing.T) {
 	var waitSeen string
 	mux := http.NewServeMux()

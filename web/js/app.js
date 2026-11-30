@@ -505,6 +505,15 @@ function renderServerLocation(code) {
 let geoipStatusLoaded = false;
 let geoipUpdating = false;
 
+// geoipDatabaseLine is the web counterpart of Android's Server Location line.
+// Keeping the wording and the database date identical avoids two explanations
+// of the same daily refresh.
+function geoipDatabaseLine(status) {
+  if (!status) return 'GeoIP database: checking…';
+  if (!status.available) return 'GeoIP database: not downloaded yet';
+  return `GeoIP database: ${status.database_date || 'date unknown'} · updates daily`;
+}
+
 function renderGeoipCard(status) {
   const country = status && status.country ? status.country : '';
   paintCountryFlag(document.getElementById('geoip-flag'), country);
@@ -512,15 +521,11 @@ function renderGeoipCard(status) {
   if (nameEl) nameEl.textContent = country ? countryName(country) : 'Unknown';
   const dbEl = document.getElementById('geoip-db');
   if (dbEl) {
-    if (!status || !status.available) {
-      dbEl.textContent = 'DB: not downloaded';
-      dbEl.title = 'GeoIP database: not downloaded yet — press Update database';
-    } else {
-      const date = status.database_date || 'date unknown';
-      dbEl.textContent = `DB ${date}`;
-      dbEl.title = `GeoIP database updated ${date} · updates daily`;
-    }
+    dbEl.textContent = geoipDatabaseLine(status);
+    dbEl.title = geoipDatabaseLine(status);
   }
+  const btn = document.getElementById('geoip-update-btn');
+  if (btn) btn.title = geoipDatabaseLine(status);
   const errEl = document.getElementById('geoip-error');
   if (errEl) {
     const message = status && status.error ? status.error : '';
@@ -1443,6 +1448,21 @@ const DASH_CARD_MIN = {
   'history-top-relay': { w: 2, h: 8 },
 };
 
+// The built-in arrangement. It deliberately differs from the original markup
+// grouping: these are the positions and sizes operators settled on on the
+// Norwich install, so a fresh dashboard and Reset Layout both start there.
+// Saved layouts still take precedence, including saved cross-grid placements.
+const DASH_DEFAULT_GRID_IDS = {
+  metrics: ['qps', 'cache', 'sni', 'cpu', 'ram', 'traffic'],
+  main: ['history-top-domains', 'history-top-blocked', 'upstream', 'chart', 'history-chart'],
+  history: [
+    'history-total', 'history-blocked', 'history-proxied',
+    'history-cache', 'history-clients', 'history-latency',
+    'history-top-upstreams', 'history-top-protocols', 'history-top-clients',
+    'latency', 'history-top-relay',
+  ],
+};
+
 function dashInt(value, fallback) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.round(n) : fallback;
@@ -1504,47 +1524,39 @@ function dashCompact(cards, order, anchorId) {
 }
 
 function dashDefaultCards(name, ids) {
+  const defaults = {
+    metrics: {
+      qps: { x: 0, y: 0, w: 2, h: 6 },
+      cache: { x: 2, y: 0, w: 2, h: 6 },
+      sni: { x: 4, y: 0, w: 2, h: 6 },
+      cpu: { x: 6, y: 0, w: 2, h: 6 },
+      ram: { x: 8, y: 0, w: 2, h: 6 },
+      traffic: { x: 10, y: 0, w: 2, h: 6 },
+    },
+    main: {
+      'history-top-domains': { x: 0, y: 0, w: 4, h: 21 },
+      'history-top-blocked': { x: 4, y: 0, w: 4, h: 21 },
+      upstream: { x: 8, y: 0, w: 4, h: 31 },
+      chart: { x: 0, y: 21, w: 4, h: 10 },
+      'history-chart': { x: 4, y: 21, w: 4, h: 10 },
+    },
+    history: {
+      'history-total': { x: 0, y: 0, w: 2, h: 6 },
+      'history-blocked': { x: 2, y: 0, w: 2, h: 6 },
+      'history-proxied': { x: 4, y: 0, w: 2, h: 6 },
+      'history-cache': { x: 6, y: 0, w: 2, h: 6 },
+      'history-clients': { x: 8, y: 0, w: 2, h: 6 },
+      'history-latency': { x: 10, y: 0, w: 2, h: 6 },
+      'history-top-upstreams': { x: 0, y: 6, w: 4, h: 11 },
+      'history-top-protocols': { x: 4, y: 6, w: 4, h: 11 },
+      'history-top-clients': { x: 8, y: 6, w: 4, h: 11 },
+      latency: { x: 0, y: 17, w: 8, h: 8 },
+      'history-top-relay': { x: 8, y: 17, w: 4, h: 8 },
+    },
+  }[name] || {};
   const cards = {};
-  if (name === 'metrics') {
-    ids.forEach((id, i) => {
-      cards[id] = { x: (i * 2) % DASH_COLS, y: Math.floor((i * 2) / DASH_COLS) * 7, w: 2, h: 7 };
-    });
-    return cards;
-  }
-  if (name === 'main') {
-    const defaults = {
-      chart: { x: 0, y: 0, w: 8, h: 19 },
-      upstream: { x: 8, y: 0, w: 4, h: 33 },
-      latency: { x: 0, y: 19, w: 8, h: 13 },
-    };
-    ids.forEach((id, i) => {
-      cards[id] = defaults[id] || { x: (i * 4) % DASH_COLS, y: 0, w: 4, h: 11 };
-    });
-    return cards;
-  }
-  if (name === 'history') {
-    // KPI strip, a full-width chart, then the six ranked tables in two rows of
-    // three. These are the defaults; every card can still be moved or resized.
-    const kpis = [
-      'history-total', 'history-blocked', 'history-proxied',
-      'history-cache', 'history-clients', 'history-latency',
-    ];
-    const tables = [
-      'history-top-domains', 'history-top-blocked', 'history-top-clients',
-      'history-top-upstreams', 'history-top-protocols', 'history-top-relay',
-    ];
-    kpis.forEach((id, i) => { cards[id] = { x: i * 2, y: 0, w: 2, h: 7 }; });
-    cards['history-chart'] = { x: 0, y: 7, w: 12, h: 19 };
-    tables.forEach((id, i) => {
-      cards[id] = { x: (i % 3) * 4, y: 26 + Math.floor(i / 3) * 11, w: 4, h: 11 };
-    });
-    ids.forEach((id, i) => {
-      if (!cards[id]) cards[id] = { x: (i * 2) % DASH_COLS, y: 48, w: 2, h: 5 };
-    });
-    return cards;
-  }
   ids.forEach((id, i) => {
-    cards[id] = { x: (i * 2) % DASH_COLS, y: 0, w: 2, h: 5 };
+    cards[id] = defaults[id] || { x: (i * 2) % DASH_COLS, y: 0, w: 2, h: 5 };
   });
   return cards;
 }
@@ -1559,6 +1571,12 @@ function dashNormalizeLayout(raw, gridIds) {
   const v3 = version >= DASH_LAYOUT_VERSION && source.grids && typeof source.grids === 'object';
   const v2 = version === 2 && source.grids && typeof source.grids === 'object';
   const out = { version: DASH_LAYOUT_VERSION, grids: {} };
+  // A genuinely empty layout means "no operator arrangement yet": use the
+  // built-in grid map, including its cross-grid card homes. Any saved document
+  // keeps using the original markup groups so an existing arrangement is never
+  // silently reshuffled by a default change.
+  const fresh = !source.grids && !source.order && !source.cards;
+  const effectiveGridIds = fresh ? DASH_DEFAULT_GRID_IDS : gridIds;
   // A card can move between dashboard grids. Treat every card named by a saved
   // group as claimed by that grid; only cards with no saved home fall back to
   // their original markup grid. Without this, a history card dropped into the
@@ -1570,15 +1588,15 @@ function dashNormalizeLayout(raw, gridIds) {
       Object.keys(saved).forEach((id) => claimed.add(id));
     });
   }
-  Object.entries(gridIds).forEach(([name, markupIds]) => {
+  Object.entries(effectiveGridIds).forEach(([name, baseIds]) => {
     const group = (v3 || v2) ? (source.grids[name] || {}) : {};
     const supplied = group.cards && typeof group.cards === 'object' ? group.cards : {};
-    const ids = (v3 || v2)
-      ? Array.from(new Set([...Object.keys(supplied), ...markupIds.filter((id) => !claimed.has(id))]))
-      : markupIds;
+    const ids = (v3 || v2 || fresh)
+      ? Array.from(new Set([...Object.keys(supplied), ...baseIds.filter((id) => !claimed.has(id))]))
+      : baseIds;
     const defaults = dashDefaultCards(name, ids);
     const cards = {};
-    if (v3) {
+    if (v3 || fresh) {
       ids.forEach((id) => { cards[id] = dashClampCard(supplied[id] || defaults[id], id); });
     } else if (v2) {
       ids.forEach((id) => {
@@ -1633,7 +1651,7 @@ function dashNormalizeLayout(raw, gridIds) {
       });
     }
     let order = dashSortOrder(cards, ids);
-    if (!v3) {
+    if (!v3 && !fresh) {
       dashCompact(cards, order, '');
       order = dashSortOrder(cards, ids);
     }
@@ -2590,6 +2608,249 @@ function parseRecordList(text, existing) {
     }
   }
   return { accepted, updated, unchanged, invalid };
+}
+
+// DigitDNS domain bundles carry the routing lists plus the service metadata that
+// makes a domain useful in the panel: service name, icon URL and the domain link.
+// These helpers are deliberately free of DOM access so the bulk-import tests can
+// exercise the merge rules directly. They accept both the compact bundle written
+// by "Export selected" and the full redacted config export.
+function bundleNormalizeDomain(value) {
+  let d = String(value || '').trim().toLowerCase();
+  if (d.endsWith('.')) d = d.slice(0, -1);
+  return d;
+}
+
+function bundleSlug(value) {
+  const id = String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return id || 'service';
+}
+
+function bundleStringList(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of value) {
+    const d = bundleNormalizeDomain(entry);
+    if (!d || seen.has(d)) continue;
+    seen.add(d);
+    out.push(d);
+  }
+  return out;
+}
+
+function bundleStringMap(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, raw] of Object.entries(value)) {
+    if (raw === null || raw === undefined) continue;
+    out[String(key)] = String(raw);
+  }
+  return out;
+}
+
+function domainBundleFromJSON(text, target) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  if (Array.isArray(data)) {
+    const list = bundleStringList(data);
+    return { text: list.join('\n'), services: null, domains: null, records: null, paused: [] };
+  }
+  if (!data || typeof data !== 'object') return null;
+
+  const compact = data.format === 'digitdns-domain-bundle' && data.domains && typeof data.domains === 'object';
+  const source = compact ? data.domains : data.rules;
+  if (!source || typeof source !== 'object') return null;
+
+  const domains = {
+    custom_proxied: bundleStringList(source.custom_proxied),
+    custom_proxied_disabled: bundleStringList(source.custom_proxied_disabled),
+    custom_blocked: bundleStringList(source.custom_blocked),
+    custom_direct: bundleStringList(source.custom_direct),
+  };
+  const records = bundleStringMap(source.custom_records);
+
+  let textOut = '';
+  if (target === 'records') {
+    textOut = Object.keys(records).sort().map((host) => `${host} ${records[host]}`).join('\n');
+  } else if (target === 'proxied') {
+    // Paused domains live in custom_proxied_disabled, but they are still part
+    // of a Proxied export. Show them in the import preview and hand their names
+    // back separately so the importer restores the paused state instead of
+    // re-enabling them.
+    textOut = [...new Set(domains.custom_proxied.concat(domains.custom_proxied_disabled))].join('\n');
+  } else {
+    textOut = domains.custom_blocked.join('\n');
+  }
+
+  // The compact bundle keeps service metadata under `services`; the full config
+  // export keeps the same maps flat under `rules`. Both are accepted.
+  const svc = compact && data.services && typeof data.services === 'object' ? data.services : source;
+  const definitions = bundleStringMap(svc.definitions || svc.services);
+  const icons = bundleStringMap(svc.icons || svc.service_icons);
+  const rawLinks = svc.domain_links || svc.domain_services || {};
+  const links = {};
+  for (const [domain, id] of Object.entries(bundleStringMap(rawLinks))) {
+    const key = bundleNormalizeDomain(domain);
+    if (key && id) links[key] = id;
+  }
+  const rawAdded = svc.added || source.custom_domain_added || {};
+  const added = {};
+  for (const [domain, stamp] of Object.entries(bundleStringMap(rawAdded))) {
+    const key = bundleNormalizeDomain(domain);
+    if (key && stamp) added[key] = stamp;
+  }
+  const hasServices = Object.keys(definitions).length > 0 ||
+    Object.keys(icons).length > 0 || Object.keys(links).length > 0;
+  return {
+    text: textOut,
+    services: hasServices ? { definitions, icons, links, added } : null,
+    domains,
+    records,
+    paused: target === 'proxied' ? domains.custom_proxied_disabled : [],
+  };
+}
+
+// mergeImportedServiceMetadata applies a safe, one-way merge: existing service
+// names and icons are never replaced. A colliding ID gets a new "-import" ID,
+// and a service with the same name under a different ID is reused. Only domains
+// accepted by this import receive a label.
+function mergeImportedServiceMetadata(rules, imported, importedDomains) {
+  const services = Object.assign({}, rules.services || {});
+  const icons = Object.assign({}, rules.service_icons || {});
+  const links = Object.assign({}, rules.domain_services || {});
+  const added = Object.assign({}, rules.custom_domain_added || {});
+  const nameToID = new Map();
+  for (const [id, name] of Object.entries(services)) {
+    const key = String(name || '').trim().toLowerCase();
+    if (key && !nameToID.has(key)) nameToID.set(key, id);
+  }
+
+  const uniqueID = (base) => {
+    if (!services[base] && !nameToID.has(base.toLowerCase())) return base;
+    let n = 2;
+    while (services[`${base}-${n}`]) n++;
+    return `${base}-${n}`;
+  };
+
+  const remap = {};
+  let servicesAdded = 0;
+  let iconsAdded = 0;
+  let linksAdded = 0;
+  let remapped = 0;
+  for (const [rawID, rawName] of Object.entries(imported.definitions || {})) {
+    const name = String(rawName || '').trim();
+    if (!name) continue;
+    const sourceID = String(rawID || '').trim();
+    const icon = String((imported.icons || {})[sourceID] || '').trim();
+    const nameKey = name.toLowerCase();
+    let id = bundleSlug(sourceID);
+
+    if (services[id] && String(services[id]).trim().toLowerCase() !== nameKey) {
+      id = uniqueID(`${bundleSlug(sourceID)}-import`);
+      remapped++;
+    } else if (!services[id] && nameToID.has(nameKey)) {
+      id = nameToID.get(nameKey);
+    } else if (!services[id]) {
+      id = uniqueID(id);
+    }
+
+    const isNew = !services[id];
+    if (isNew) {
+      services[id] = name;
+      servicesAdded++;
+    }
+    if (icon && !icons[id]) {
+      icons[id] = icon;
+      iconsAdded++;
+    }
+    remap[sourceID] = id;
+    nameToID.set(nameKey, id);
+  }
+
+  for (const rawDomain of importedDomains || []) {
+    const domain = bundleNormalizeDomain(rawDomain);
+    if (!domain) continue;
+    const sourceID = String((imported.links || {})[domain] || '');
+    if (!sourceID) {
+      const stamp = (imported.added || {})[domain];
+      if (stamp && !added[domain]) added[domain] = stamp;
+      continue;
+    }
+    const id = remap[sourceID] || remap[bundleSlug(sourceID)] || sourceID;
+    if (services[id] && links[domain] !== id) {
+      links[domain] = id;
+      linksAdded++;
+    }
+    const stamp = (imported.added || {})[domain];
+    if (stamp && !added[domain]) added[domain] = stamp;
+  }
+
+  rules.services = services;
+  rules.service_icons = icons;
+  rules.domain_services = links;
+  rules.custom_domain_added = added;
+  return { rules, servicesAdded, iconsAdded, linksAdded, remapped };
+}
+
+// buildSelectedDomainBundle keeps only the selected domains and the service
+// definitions they actually reference, so exporting a handful of names does not
+// drag unrelated service labels into the destination.
+function buildSelectedDomainBundle(domains, rules) {
+  const selected = Array.from(new Set((domains || []).map(bundleNormalizeDomain).filter(Boolean)));
+  const selectedSet = new Set(selected);
+  const domainsOut = {};
+  for (const key of ['custom_proxied', 'custom_proxied_disabled', 'custom_blocked', 'custom_direct']) {
+    domainsOut[key] = bundleStringList((rules || {})[key]).filter(d => selectedSet.has(d));
+  }
+  const records = {};
+  for (const [domain, target] of Object.entries(bundleStringMap((rules || {}).custom_records))) {
+    const key = bundleNormalizeDomain(domain);
+    if (selectedSet.has(key)) records[key] = target;
+  }
+  domainsOut.custom_records = records;
+
+  const definitions = {};
+  const icons = {};
+  const links = {};
+  const added = {};
+  const referenced = new Set();
+  for (const [domain, id] of Object.entries(bundleStringMap((rules || {}).domain_services))) {
+    const key = bundleNormalizeDomain(domain);
+    if (!selectedSet.has(key) || !id) continue;
+    links[key] = id;
+    referenced.add(id);
+  }
+  for (const id of referenced) {
+    if ((rules.services || {})[id]) definitions[id] = rules.services[id];
+    if ((rules.service_icons || {})[id]) icons[id] = rules.service_icons[id];
+  }
+  for (const domain of selected) {
+    const stamp = (rules.custom_domain_added || {})[domain];
+    if (stamp) added[domain] = stamp;
+  }
+  return {
+    format: 'digitdns-domain-bundle',
+    schema: 1,
+    exported_at: new Date().toISOString(),
+    kind: 'selected-domains-with-services',
+    domains: domainsOut,
+    services: { definitions, icons, domain_links: links, added },
+  };
+}
+
+function downloadJSONFile(filename, value) {
+  const blob = new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function renderList(containerId, items, removeClass) {
@@ -3910,9 +4171,11 @@ function updateProxiedBulkBar() {
   const pause = document.getElementById('proxied-bulk-pause');
   const resume = document.getElementById('proxied-bulk-resume');
   const remove = document.getElementById('proxied-bulk-remove');
+  const exportSelected = document.getElementById('export-selected-domains-btn');
   if (pause) pause.disabled = !pausable;
   if (resume) resume.disabled = !pausable;
   if (remove) remove.disabled = n === 0;
+  if (exportSelected) exportSelected.disabled = n === 0;
   const bulkService = document.getElementById('proxied-bulk-service');
   if (bulkService) {
     bulkService.disabled = n === 0;
@@ -12429,12 +12692,25 @@ function agentIsOnline(a) {
 // shown on the card. A missing revision means the agent has not reported one
 // (older build) — not that it is broken.
 function agentSyncLabel(a) {
-  if (!a || !a.catalogue_revision) return '—';
-  const age = Number(a.sync_age_seconds);
-  if (!Number.isFinite(age) || age < 0) return '—';  if (age < 5) return 'just now';
-  if (age < 60) return `${Math.floor(age)}s ago`;
-  if (age < 3600) return `${Math.floor(age / 60)}m ago`;
-  return `${Math.floor(age / 3600)}h ago`;
+  if (!a) return '—';
+  const revision = String(a.catalogue_revision || '');
+  const synced = a.catalogue_synced_at;
+  const hasSynced = synced && !String(synced).startsWith('0001');
+  // No revision and no timestamp is an agent that never applied a catalogue.
+  // An age of zero alone is not evidence: older hubs send 0 as the default.
+  if (!revision && !hasSynced) return '—';
+  let age = Number(a.sync_age_seconds);
+  if (hasSynced && (!Number.isFinite(age) || age <= 0)) {
+    age = Math.max(0, Math.round((Date.now() - new Date(synced).getTime()) / 1000));
+  }
+  if (!Number.isFinite(age) || age < 0) return revision || '—';
+  const label = age < 5 ? 'just now'
+    : age < 60 ? `${Math.floor(age)}s ago`
+      : age < 3600 ? `${Math.floor(age / 60)}m ago`
+        : `${Math.floor(age / 3600)}h ago`;
+  // An older hub may only report the sync timestamp. Show it rather than a
+  // misleading dash; a revision is still preferred when both are present.
+  return revision ? `${revision} · ${label}` : label;
 }
 
 function agentRelativeAge(iso) {
@@ -12647,6 +12923,8 @@ function updateAgentSummary() {
   set('agent-online-count', String(upCount));
   set('agent-domain-count', String(assigned.size));
   set('agent-traffic', humanBytes(traffic));
+  // The Egress Options overview above the agent list includes these agents.
+  updateEgressSummary();
 }
 
 async function loadAgents() {
@@ -12985,6 +13263,21 @@ function updateAgentCountryFlag() {
   else img.classList.add('hidden');
 }
 
+// A pasted agent key is the same long-lived id:secret the hub returns on create.
+// Keep the check here as well as on the server so the form can explain a typo
+// before it is sent.
+function parseAgentKeyForImport(raw) {
+  const value = String(raw || '').trim();
+  const split = value.indexOf(':');
+  if (split <= 0 || split === value.length - 1) return null;
+  const id = value.slice(0, split);
+  const secret = value.slice(split + 1);
+  if (id.length > 64 || secret.length > 256) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
+  if (/[\s:]/.test(secret)) return null;
+  return { id, secret, key: value };
+}
+
 function openAgentForm(agent) {
   initAgentCountrySelect();
   const form = document.getElementById('agent-form');
@@ -13016,9 +13309,24 @@ function openAgentForm(agent) {
     }
   }
   const keyEl = document.getElementById('agent-key');
-  if (keyEl) keyEl.value = agent ? 'Stored encrypted — rotate to replace' : 'Generated when you create the agent';
+  if (keyEl) {
+    keyEl.value = '';
+    keyEl.placeholder = agent
+      ? 'Paste a replacement id:secret, or leave blank to keep'
+      : 'Paste an existing id:secret, or leave blank to generate';
+  }
   const rotate = document.getElementById('rotate-agent-key-btn');
   if (rotate) rotate.disabled = !agent;
+  const copyKey = document.getElementById('copy-agent-key-btn');
+  if (copyKey) copyKey.disabled = !agent;
+  const generate = document.getElementById('generate-agent-key-btn');
+  if (generate) generate.disabled = !!agent;
+  const keyNote = document.getElementById('agent-key-note');
+  if (keyNote) {
+    keyNote.textContent = agent
+      ? 'Copy saves the current key to the clipboard; paste an id:secret to replace it. The pasted id becomes the agent id and assignments follow it.'
+      : 'Leave blank to generate a new key, or paste an id:secret from another server to register that exact agent here.';
+  }
   document.getElementById('save-agent-btn').textContent = agent ? 'Save changes' : 'Create agent';
   document.getElementById('agent-form-status').textContent = '';
   document.getElementById('agent-token-box')?.classList.add('hidden');
@@ -13037,32 +13345,53 @@ async function saveAgentForm() {
   const publicIP = (document.getElementById('agent-public-ip').value || '').trim();
   const publicIPv6 = (document.getElementById('agent-public-ipv6')?.value || '').trim();
   const ipv6Enabled = !!(document.getElementById('agent-ipv6-enabled')?.checked);
+  const keyRaw = String(document.getElementById('agent-key')?.value || '').trim();
+  const pasted = keyRaw ? parseAgentKeyForImport(keyRaw) : null;
   if (!/^[A-Z]{2}$/.test(country)) { if (status) status.textContent = 'Choose a country.'; return; }
-  if (status) status.textContent = editing ? 'Saving…' : 'Creating agent…';
+  if (keyRaw && !pasted) {
+    if (status) status.textContent = 'Agent key must be the id:secret value copied from another server.';
+    return;
+  }
+  if (status) status.textContent = editing
+    ? (pasted ? 'Saving key…' : 'Saving…')
+    : (pasted ? 'Adding agent…' : 'Creating agent…');
   try {
     if (editing) {
+      const payload = {
+        name,
+        country,
+        public_ip: publicIP,
+        public_ipv6: publicIPv6,
+        ipv6_enabled: ipv6Enabled
+      };
+      if (pasted) payload.agent_key = pasted.key;
       const res = await fetch(api('/api/agents/' + encodeURIComponent(editing)), {
         method: 'PUT',
         headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          country,
-          public_ip: publicIP,
-          public_ipv6: publicIPv6,
-          ipv6_enabled: ipv6Enabled
-        })
+        body: JSON.stringify(payload)
       });
-      if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the agent'));
-      showToast('Agent saved.', 'success');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      const keyEl = document.getElementById('agent-key');
+      if (keyEl) keyEl.value = '';
+      if (data.key) {
+        showAgentKey(data.key, data.agent?.name || name);
+        showToast('Agent key replaced. Copy the new key before closing this box.', 'success');
+      } else {
+        showToast('Agent saved.', 'success');
+      }
       document.getElementById('agent-form').classList.add('hidden');
       agentEditingId = '';
+      if (status) status.textContent = '';
       await loadAgents();
       return;
     }
+    const payload = { name, country };
+    if (pasted) payload.agent_key = pasted.key;
     const res = await fetch(api('/api/agents'), {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, country })
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -13072,7 +13401,7 @@ async function saveAgentForm() {
     document.getElementById('agent-form').classList.add('hidden');
     agentEditingId = '';
     if (status) status.textContent = '';
-    showToast('Agent key created.', 'success');
+    showToast(pasted ? 'Agent added from its key.' : 'Agent key created.', 'success');
     await loadAgents();
   } catch (e) {
     if (status) status.textContent = e.message;
@@ -13084,6 +13413,10 @@ let agentPlatformChoice = 'auto';
 function renderAgentCommand() {
   const key = document.getElementById('agent-token-value')?.textContent || '';
   const hub = window.location.origin + ADMIN_BASE;
+  const extras = (document.getElementById('agent-extra-hubs')?.value || '')
+    .split(',').map((part) => part.trim()).filter(Boolean);
+  const hubs = [hub, ...extras].filter((value, index, all) => all.indexOf(value) === index);
+  const hubValue = hubs.join(',');
   const platform = agentPlatformChoice === 'auto' ? '' : `  --platform linux/${agentPlatformChoice}`;
   // Always track the published agent image; both the Docker run command and
   // the Compose stack force a fresh pull so a stale local tag cannot win.
@@ -13097,12 +13430,12 @@ function renderAgentCommand() {
     '  --network host --restart unless-stopped',
     '  -v /opt/digitdns-agent:/data',
     `  ${image}`,
-    "  -hub '" + hub + "'",
+    "  -hub '" + hubValue + "'",
     "  -key '" + key + "'",
     '  -listen :80,:443',
     '  -state /data/agent-state.json',
   ].filter(Boolean).join(continuation);
-  renderAgentCompose(image, platform, hub, key);
+  renderAgentCompose(image, platform, hubValue, key);
 }
 
 function renderAgentCompose(image, platform, hub, key) {
@@ -13165,9 +13498,12 @@ async function rotateAgentKey(id) {
   const data = await res.json();
   const agent = agentForId(id);
   const keyEl = document.getElementById('agent-key');
-  if (keyEl) keyEl.value = data.key || '';
+  if (keyEl) {
+    keyEl.value = '';
+    keyEl.placeholder = 'Paste a replacement id:secret, or leave blank to keep';
+  }
   showAgentKey(data.key, agent && agent.name);
-  showToast('Agent key rotated. The old key no longer works.', 'success');
+  showToast('Agent key rotated. Copy the new key above; the old key no longer works.', 'success');
 }
 
 async function copyClipboard(value, message, btnElement) {
@@ -13272,10 +13608,22 @@ function initAgentPage() {
     renderAgents();
   });
   save?.addEventListener('click', saveAgentForm);
+  document.getElementById('copy-agent-key-btn')?.addEventListener('click', (e) => {
+    const id = document.getElementById('agent-editing').value;
+    if (id) copyAgentKey(id, e.currentTarget);
+  });
   document.getElementById('rotate-agent-key-btn')?.addEventListener('click', () => {
     const id = document.getElementById('agent-editing').value;
     if (id) rotateAgentKey(id);
   });
+  document.getElementById('generate-agent-key-btn')?.addEventListener('click', () => {
+    const key = document.getElementById('agent-key');
+    if (key) key.value = '';
+    const status = document.getElementById('agent-form-status');
+    if (status) status.textContent = 'A new key will be generated when this agent is created.';
+    key?.focus();
+  });
+  document.getElementById('agent-extra-hubs')?.addEventListener('input', renderAgentCommand);
   document.getElementById('agent-country')?.addEventListener('change', updateAgentCountryFlag);
   document.getElementById('copy-agent-token-btn')?.addEventListener('click', (e) => {
     const value = document.getElementById('agent-token-value')?.textContent || '';
@@ -13339,10 +13687,17 @@ async function loadEgresses() {
 function updateEgressSummary() {
   const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
   const enabled = egressesCache.filter((e) => e.enabled);
-  const healthy = enabled.filter((e) => e.health === 'online').length;
-  const failed = enabled.filter((e) => e.health === 'offline').length;
+  // Relay agents are egress options too: this card is the single overview of
+  // where the hub can send traffic, so their state and bytes belong here as
+  // well as on the Relay Agents card below it.
+  const enabledAgents = agentsCache.filter((a) => a && a.enabled);
+  const healthy = enabled.filter((e) => e.health === 'online').length
+    + enabledAgents.filter(agentIsOnline).length;
+  const failed = enabled.filter((e) => e.health === 'offline').length
+    + enabledAgents.filter((a) => !agentIsOnline(a)).length;
   const failClosed = enabled.filter((e) => e.fail_closed).length;
-  const traffic = egressesCache.reduce((sum, e) => sum + Number(e.bytes_in || 0) + Number(e.bytes_out || 0), 0);
+  const traffic = egressesCache.reduce((sum, e) => sum + Number(e.bytes_in || 0) + Number(e.bytes_out || 0), 0)
+    + agentsCache.reduce((sum, a) => sum + Number(a?.bytes_in || 0) + Number(a?.bytes_out || 0), 0);
   set('egress-healthy-count', String(healthy));
   set('egress-failed-count', String(failed));
   set('egress-traffic', humanBytes(traffic));
@@ -13735,55 +14090,91 @@ function relayModeStatus(view) {
   return { text: view.last_error ? 'error' : 'offline', cls: 'is-offline' };
 }
 
-function relayHubCard(v, isNew) {
+function relayHubPingBadge(view) {
+  const ms = Number(view && view.last_test_ms) || 0;
+  if (!(ms > 0)) {
+    return {
+      cls: 'text-slate-400 bg-slate-500/10 border-slate-600/40',
+      text: 'ping —',
+      title: 'No relay hub connection test yet',
+    };
+  }
+  let cls = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
+  if (ms > 40) cls = 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30';
+  if (ms > 80) cls = 'text-red-400 bg-red-500/10 border-red-500/30';
+  return {
+    cls,
+    text: `ping ${ms.toFixed(1)} ms`,
+    title: view.last_test_at ? `Last test ${egressRelativeAge(view.last_test_at)}` : 'Last relay hub test',
+  };
+}
+
+function relayHubCard(v) {
   const view = v || {};
   const status = relayModeStatus(view);
   const traffic = humanBytes(Number(view.relay_bytes_in || 0) + Number(view.relay_bytes_out || 0));
   const lastSync = view.last_sync ? egressRelativeAge(view.last_sync) : '—';
-  const keyPlaceholder = view.agent_key_set ? 'Saved — leave blank to keep' : 'id:secret from the hub';
-  return `<div class="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3" data-relay-hub data-hub-id="${escapeHTML(view.id || '')}"${isNew ? ' data-relay-new="1"' : ''}>
-    <div class="flex items-start justify-between gap-2 flex-wrap">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <input data-relay-field="name" type="text" value="${escapeHTML(view.name || '')}" placeholder="Hub name"
-            class="panel-field text-xs font-bold w-44" aria-label="Hub name">
-          ${isNew ? '<span class="agent-badge is-editing">new</span>' : `<span class="agent-badge ${escapeHTML(status.cls)}">${escapeHTML(status.text)}</span>`}
+  const ping = relayHubPingBadge(view);
+  const domains = Number.isFinite(Number(view.domains))
+    ? Number(view.domains)
+    : (Number(view.hosts) || 0);
+  const domainTitle = view.domains == null
+    ? 'Older hub — showing raw catalogue entries'
+    : 'Unique domains from this hub’s relay catalogue; a domain and its wildcard count once';
+  const hubID = view.id || '';
+  const hubURL = view.hub_url || 'No hub URL';
+  const agentLine = view.agent_id ? 'Agent ' + view.agent_id : 'Not enrolled';
+  const keyLine = view.agent_key_set ? 'Key saved' : 'Key missing';
+  // The saved hub is read-only, but it borrows the relay-agent card's glass
+  // panel, header rhythm and side rail so every egress reads as one family.
+  const cardClass = 'agent-card glass-panel panel-card p-4 sm:p-5 flex flex-col justify-between space-y-3'
+    + (status.cls === 'is-offline' ? ' is-offline' : '')
+    + (status.cls === 'is-disabled' ? ' is-disabled' : '');
+  return `<div class="${escapeHTML(cardClass)}" data-relay-hub data-hub-id="${escapeHTML(hubID)}">
+    <div>
+      <div class="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-slate-800/80">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            ${agentFlagHTML(view)}
+            <h4 class="agent-name truncate">${escapeHTML(view.name || 'Relay hub')}</h4>
+            <span class="agent-badge ${escapeHTML(status.cls)}">${escapeHTML(status.text)}</span>
+          </div>
+          <div class="agent-meta mt-0.5 truncate" title="${escapeHTML(view.hub_url || '')}">${escapeHTML(agentLine)} · ${escapeHTML(keyLine)}</div>
         </div>
-        <div class="text-[10px] text-slate-500 font-mono mt-1 truncate">${escapeHTML(view.agent_id ? 'Agent ' + view.agent_id : 'Not enrolled')}</div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" class="agent-icon-btn" data-relay-action="edit" data-hub-id="${escapeHTML(hubID)}" title="Edit hub" aria-label="Edit hub"><i data-feather="edit-2" class="w-3.5 h-3.5"></i></button>
+          <button type="button" class="agent-icon-btn" data-relay-action="toggle" data-hub-id="${escapeHTML(hubID)}" data-enable="${escapeHTML(view.enabled === false ? '1' : '0')}" title="${escapeHTML(view.enabled === false ? 'Enable' : 'Disable')} hub" aria-label="${escapeHTML(view.enabled === false ? 'Enable' : 'Disable')} hub"><i data-feather="power" class="w-3.5 h-3.5"></i></button>
+          <button type="button" class="agent-icon-btn agent-icon-btn-danger" data-relay-action="delete" data-hub-id="${escapeHTML(hubID)}" title="Remove hub" aria-label="Remove hub"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>
+        </div>
       </div>
-      <div class="flex items-center gap-1 shrink-0">
-        ${isNew ? '' : `<button type="button" class="agent-icon-btn" data-relay-action="test" data-hub-id="${escapeHTML(view.id)}" title="Test connection"><i data-feather="activity" class="w-3.5 h-3.5"></i></button>`}
-        ${isNew ? '' : `<button type="button" class="agent-icon-btn agent-icon-btn-danger" data-relay-action="delete" data-hub-id="${escapeHTML(view.id)}" title="Remove hub"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`}
+
+      <div class="agent-card-body">
+        <div class="agent-card-values">
+          <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+            <span class="text-slate-500 font-semibold shrink-0">HUB URL</span>
+            <span class="text-cyan-300 min-w-0 flex-1 truncate text-right select-all" title="${escapeHTML(hubURL)}">${escapeHTML(hubURL)}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+            <span class="text-slate-500 font-semibold shrink-0">AGENT KEY</span>
+            <span class="text-cyan-300 min-w-0 flex-1 truncate text-right">${escapeHTML(view.agent_id ? view.agent_id + ':••••••' : 'not enrolled')}</span>
+            <button type="button" class="agent-icon-btn agent-icon-btn-inline" data-relay-action="copy-key" data-hub-id="${escapeHTML(hubID)}" title="Copy agent key" aria-label="Copy agent key"><i data-feather="copy" class="w-3 h-3"></i></button>
+          </div>
+          <div class="agent-meta agent-card-traffic" title="${escapeHTML(domainTitle)}">${escapeHTML(String(domains))} domains · ${escapeHTML(String(view.clients || 0))} clients · ${escapeHTML(traffic)} relayed · Last sync ${escapeHTML(lastSync)} · Heartbeat ${escapeHTML(view.last_heartbeat ? egressRelativeAge(view.last_heartbeat) : 'never')}</div>
+        </div>
+        <div class="agent-card-side">
+          <div class="agent-side-stat"><span>Domains</span><strong>${escapeHTML(String(domains))}</strong></div>
+          <div class="agent-side-stat"><span>Clients</span><strong>${escapeHTML(String(view.clients || 0))}</strong></div>
+          <div class="agent-side-stat"><span>Last sync</span><strong>${escapeHTML(lastSync)}</strong></div>
+        </div>
       </div>
+      ${view.last_error ? `<div class="egress-error" title="${escapeHTML(view.last_error)}">${escapeHTML(view.last_error)}</div>` : ''}
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <label class="block">
-        <span class="block text-[10px] font-semibold text-slate-400 mb-1">Hub URL (including the hidden admin path)</span>
-        <input data-relay-field="hub_url" type="text" value="${escapeHTML(view.hub_url || '')}" placeholder="https://hub:port/&lt;admin-path&gt;" autocomplete="off" class="panel-field w-full font-mono">
-      </label>
-      <label class="block">
-        <span class="block text-[10px] font-semibold text-slate-400 mb-1">Agent key (write-only)</span>
-        <div class="flex gap-2">
-          <input data-relay-field="agent_key" type="password" placeholder="${escapeHTML(keyPlaceholder)}" autocomplete="new-password" class="panel-field flex-1 min-w-0 font-mono">
-          ${isNew ? '' : `<button type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0" data-relay-action="copy-key" data-hub-id="${escapeHTML(view.id)}" title="Copy agent key" aria-label="Copy agent key"><i data-feather="copy" class="w-3.5 h-3.5"></i></button>`}
-        </div>
-      </label>
-      <label class="block">
-        <span class="block text-[10px] font-semibold text-slate-400 mb-1">Enrolment token (first time only)</span>
-        <input data-relay-field="token" type="password" placeholder="One-time token from the hub" autocomplete="new-password" class="panel-field w-full font-mono">
-      </label>
-      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800">
-        <div><span class="block text-[11px] font-semibold text-slate-300">Relay mode</span><span class="block text-[10px] text-slate-500">Sync this server with the hub</span></div>
-        <label class="switch" title="Enable this hub"><input data-relay-field="enabled" type="checkbox" ${view.enabled ? 'checked' : ''}><span class="slider"></span></label>
-      </div>
-    </div>
-
-    <div class="agent-meta agent-card-traffic">${escapeHTML(String(view.hosts || 0))} hosts · ${escapeHTML(String(view.clients || 0))} clients · ${escapeHTML(traffic)} relayed · Last sync ${escapeHTML(lastSync)}</div>
-    ${view.last_error ? `<div class="egress-error" title="${escapeHTML(view.last_error)}">${escapeHTML(view.last_error)}</div>` : ''}
     <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-      <button type="button" class="panel-btn panel-btn-sm panel-btn-primary" data-relay-action="save" data-hub-id="${escapeHTML(view.id || '')}">${isNew ? 'Add hub' : 'Save hub'}</button>
-      <span data-relay-ping class="shrink-0 inline-flex items-center justify-center min-w-[92px] px-2 py-0.5 rounded border text-slate-400 bg-slate-500/10 border-slate-600/40 text-[10px] font-bold font-mono whitespace-nowrap">ping —</span>
+      <button type="button" class="panel-btn panel-btn-sm panel-btn-neutral" data-relay-action="test" data-hub-id="${escapeHTML(hubID)}" title="Test the connection to this hub">
+        <i data-feather="activity" class="w-3.5 h-3.5"></i> Test connection
+      </button>
+      <span data-relay-ping class="shrink-0 px-2 py-0.5 rounded border ${escapeHTML(ping.cls)} text-[10px] font-bold font-mono whitespace-nowrap" title="${escapeHTML(ping.title)}">${escapeHTML(ping.text)}</span>
     </div>
   </div>`;
 }
@@ -13794,32 +14185,57 @@ function renderRelayHubs(views, force = false) {
   if (global) global.checked = !!relayGlobalEnabled;
   const list = document.getElementById('relay-hubs-list');
   if (!list) return;
-  // The agents poll refreshes this list every few seconds. Replacing the markup
-  // while an operator is filling in an "Add hub" card wiped the URL, key and
-  // token mid-entry — the form simply disappeared. A card that is still unsaved,
-  // or a field that currently has focus, wins over the poll; saving, deleting
-  // and the relay toggle pass force=true so their result is painted at once.
-  if (!force) {
-    const active = document.activeElement;
-    if (list.querySelector('[data-relay-new="1"]') || (active && list.contains(active))) {
-      return;
-    }
-  }
+  // Cards are read-only and all editing happens in the modal, so a background
+  // poll can safely refresh them without erasing an in-progress edit.
+  void force;
   if (!relayHubsCache.length) {
     list.innerHTML = `<div class="egress-empty"><p>No relay hubs yet — add one to let another DigitDNS use this server as a relay.</p></div>`;
   } else {
-    list.innerHTML = relayHubsCache.map((v) => relayHubCard(v, false)).join('');
+    list.innerHTML = relayHubsCache.map((v) => relayHubCard(v)).join('');
   }
   safeFeatherReplace();
 }
 
 function addRelayHub() {
-  const list = document.getElementById('relay-hubs-list');
-  if (!list) return;
-  const empty = list.querySelector('.egress-empty');
-  if (empty) empty.remove();
-  list.insertAdjacentHTML('afterbegin', relayHubCard(null, true));
+  openRelayHubForm(null);
+}
+
+function openRelayHubForm(view) {
+  const modal = document.getElementById('relay-hub-modal');
+  if (!modal) return;
+  const v = view || {};
+  const title = document.getElementById('relay-hub-modal-title');
+  if (title) title.textContent = v.id ? 'Edit relay hub' : 'Add relay hub';
+  const id = document.getElementById('relay-hub-id');
+  if (id) id.value = v.id || '';
+  const name = document.getElementById('relay-hub-name');
+  if (name) name.value = v.name || '';
+  const url = document.getElementById('relay-hub-url');
+  if (url) url.value = v.hub_url || '';
+  const key = document.getElementById('relay-hub-key');
+  if (key) {
+    key.value = '';
+    key.placeholder = v.agent_key_set ? 'Saved — leave blank to keep' : 'id:secret from the hub';
+  }
+  const enabled = document.getElementById('relay-hub-enabled');
+  if (enabled) enabled.checked = v.enabled !== false;
+  const save = document.getElementById('save-relay-hub-btn');
+  if (save) save.textContent = v.id ? 'Save hub' : 'Add hub';
+  const test = document.getElementById('test-relay-hub-btn');
+  if (test) test.disabled = !v.id;
+  setRelayHubFormStatus(v.id ? '' : 'Save the hub first, then test it.', '');
+  modal.classList.remove('hidden');
   safeFeatherReplace();
+  name?.focus();
+}
+
+function closeRelayHubForm() {
+  const modal = document.getElementById('relay-hub-modal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  setRelayHubFormStatus('', '');
+  const key = document.getElementById('relay-hub-key');
+  if (key) key.value = '';
 }
 
 async function loadRelayMode() {
@@ -13841,24 +14257,42 @@ async function loadRelayMode() {
   }
 }
 
-function relayHubField(card, name) {
-  return card.querySelector('[data-relay-field="' + name + '"]');
+function setRelayHubFormStatus(message, kind) {
+  const el = document.getElementById('relay-hub-form-status');
+  if (!el) return;
+  el.textContent = message || '';
+  el.className = 'text-[11px] ' + (
+    kind === 'error' ? 'text-red-400' : kind === 'ok' ? 'text-emerald-400' : 'text-slate-400'
+  );
 }
 
-async function saveRelayHub(card) {
-  if (!card) return;
-  const id = card.dataset.hubId || '';
+async function saveRelayHub() {
+  const btn = document.getElementById('save-relay-hub-btn');
+  const id = (document.getElementById('relay-hub-id')?.value || '').trim();
   const body = {
-    enabled: !!relayHubField(card, 'enabled')?.checked,
-    hub_url: (relayHubField(card, 'hub_url')?.value || '').trim(),
-    name: (relayHubField(card, 'name')?.value || '').trim(),
+    enabled: !!document.getElementById('relay-hub-enabled')?.checked,
+    hub_url: (document.getElementById('relay-hub-url')?.value || '').trim(),
+    name: (document.getElementById('relay-hub-name')?.value || '').trim(),
   };
   if (id) body.id = id;
-  const key = relayHubField(card, 'agent_key')?.value || '';
-  const token = relayHubField(card, 'token')?.value || '';
-  if (key.trim()) body.agent_key = key.trim();
-  if (token.trim()) body.token = token.trim();
-  const btn = card.querySelector('[data-relay-action="save"]');
+  const key = (document.getElementById('relay-hub-key')?.value || '').trim();
+  if (key) body.agent_key = key;
+
+  const fail = (message) => {
+    setRelayHubFormStatus(message, 'error');
+    showToast(message, 'error');
+  };
+  if (!body.hub_url) { fail('Enter the hub URL, including its hidden admin path.'); return; }
+  if (!key && !id) { fail('Paste the agent key (id:secret) from the hub’s Relay Agents card.'); return; }
+  if (key) {
+    const parts = key.split(':');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      fail('The agent key must be the id:secret value shown by the hub.');
+      return;
+    }
+  }
+
+  setRelayHubFormStatus('Saving…', '');
   if (btn) btn.disabled = true;
   try {
     const res = await fetch(api('/api/relay-mode'), {
@@ -13868,18 +14302,51 @@ async function saveRelayHub(card) {
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the relay hub'));
     const data = await res.json();
-    renderRelayHubs(data.relay_hubs || [], true);
+    const views = Array.isArray(data.relay_hubs) && data.relay_hubs.length
+      ? data.relay_hubs
+      : (data.relay_hub ? [data.relay_hub] : []);
+    closeRelayHubForm();
+    renderRelayHubs(views, true);
     showToast(body.enabled ? 'Relay hub saved — syncing.' : 'Relay hub disabled.', 'success');
   } catch (e) {
-    showToast(e.message || 'Could not save the relay hub', 'error');
+    // Keep the modal open and show why, exactly like the egress form.
+    const message = e.message || 'Could not save the relay hub';
+    setRelayHubFormStatus(message, 'error');
+    showToast(message, 'error');
+  } finally {
     if (btn) btn.disabled = false;
   }
 }
 
-async function testRelayHub(id, button, badge) {
+async function toggleRelayHub(id, enable) {
+  const view = relayHubsCache.find((v) => v && v.id === id);
+  if (!view) return;
+  const body = {
+    id,
+    name: view.name || '',
+    hub_url: view.hub_url || '',
+    enabled: !!enable,
+  };
+  try {
+    const res = await fetch(api('/api/relay-mode'), {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${authToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not update the relay hub'));
+    const data = await res.json();
+    renderRelayHubs(data.relay_hubs || [], true);
+    showToast(enable ? 'Relay hub enabled.' : 'Relay hub disabled.', 'success');
+  } catch (e) {
+    showToast(e.message || 'Could not update the relay hub', 'error');
+  }
+}
+
+async function testRelayHub(id, button, badge, status) {
   if (!id) return;
   if (button) button.disabled = true;
   if (badge) { badge.textContent = 'ping …'; }
+  if (status) setRelayHubFormStatus('Testing connection…', '');
   try {
     const res = await fetch(api('/api/relay-mode/' + encodeURIComponent(id) + '/test'), {
       method: 'POST',
@@ -13889,16 +14356,30 @@ async function testRelayHub(id, button, badge) {
     if (res.ok && data.ok) {
       const ms = Number(data.latency_ms || 0);
       if (badge) {
-        badge.textContent = `ping ${ms.toFixed(1)} ms`;
-        badge.className = 'shrink-0 inline-flex items-center justify-center min-w-[92px] px-2 py-0.5 rounded border text-emerald-400 bg-emerald-500/10 border-emerald-500/30 text-[10px] font-bold font-mono whitespace-nowrap';
+        const shown = { last_test_ms: ms, last_test_at: new Date().toISOString() };
+        const painted = relayHubPingBadge(shown);
+        badge.textContent = painted.text;
+        badge.className = 'shrink-0 px-2 py-0.5 rounded border ' + painted.cls + ' text-[10px] font-bold font-mono whitespace-nowrap';
+        badge.title = painted.title;
       }
-      showToast(`Relay connection OK — ${ms.toFixed(0)} ms`, 'success');
+      const message = `Relay connection OK — ${ms.toFixed(0)} ms`;
+      if (status) setRelayHubFormStatus(message, 'ok');
+      showToast(message, 'success');
+      // The server keeps the last latency; repaint so it survives the poll.
+      await loadRelayMode();
     } else {
+      const raw = String(data.error || 'hub unreachable');
+      // Never expose Go context plumbing to the operator, even on an older hub.
+      const reason = /context canceled|context deadline exceeded/i.test(raw)
+        ? 'the hub did not answer in time — try again'
+        : raw;
       if (badge) badge.textContent = 'ping —';
-      showToast(`Relay test failed — ${data.error || 'hub unreachable'}`, 'error');
+      if (status) setRelayHubFormStatus(`Test failed — ${reason}`, 'error');
+      showToast(`Relay test failed — ${reason}`, 'error');
     }
   } catch (e) {
     if (badge) badge.textContent = 'ping —';
+    if (status) setRelayHubFormStatus(e.message || 'Relay test failed', 'error');
     showToast(e.message || 'Relay test failed', 'error');
   } finally {
     if (button) button.disabled = false;
@@ -13944,7 +14425,8 @@ function handleRelayHubsClick(e) {
   if (!action) return;
   const card = action.closest('[data-relay-hub]');
   switch (action.dataset.relayAction) {
-    case 'save': saveRelayHub(card); break;
+    case 'edit': openRelayHubForm(relayHubsCache.find((v) => v && v.id === action.dataset.hubId)); break;
+    case 'toggle': toggleRelayHub(action.dataset.hubId, action.dataset.enable === '1'); break;
     case 'test': testRelayHub(action.dataset.hubId, action, card?.querySelector('[data-relay-ping]')); break;
     case 'copy-key': copyRelayHubKey(action.dataset.hubId, action); break;
     case 'delete': deleteRelayHub(action.dataset.hubId); break;
@@ -13990,7 +14472,19 @@ function initEgressPage() {
       showToast('Could not read that configuration file.', 'error');
     }
   });
-  document.getElementById('add-relay-hub-btn')?.addEventListener('click', addRelayHub);
+  document.getElementById('add-relay-hub-btn')?.addEventListener('click', () => addRelayHub());
+  document.getElementById('save-relay-hub-btn')?.addEventListener('click', saveRelayHub);
+  document.getElementById('test-relay-hub-btn')?.addEventListener('click', () => {
+    const id = (document.getElementById('relay-hub-id')?.value || '').trim();
+    if (!id) {
+      setRelayHubFormStatus('Save the hub first, then test it.', '');
+      return;
+    }
+    testRelayHub(id, document.getElementById('test-relay-hub-btn'), null,
+      document.getElementById('relay-hub-form-status'));
+  });
+  document.getElementById('cancel-relay-hub-btn')?.addEventListener('click', closeRelayHubForm);
+  document.getElementById('close-relay-hub-btn')?.addEventListener('click', closeRelayHubForm);
   document.getElementById('relay-global-enabled')?.addEventListener('change', async (e) => {
     const enabled = !!e.target.checked;
     try {
@@ -14015,8 +14509,13 @@ function initEgressPage() {
   document.getElementById('egress-modal')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeEgressForm();
   });
+  document.getElementById('relay-hub-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeRelayHubForm();
+  });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !document.getElementById('egress-modal')?.classList.contains('hidden')) closeEgressForm();
+    if (e.key !== 'Escape') return;
+    if (!document.getElementById('relay-hub-modal')?.classList.contains('hidden')) closeRelayHubForm();
+    else if (!document.getElementById('egress-modal')?.classList.contains('hidden')) closeEgressForm();
   });
 }
 
@@ -16550,6 +17049,12 @@ function initEventListeners() {
   // opens, not when Import is pressed, so the heading and the button label can name
   // exactly what is about to change.
   let bulkImportTarget = null;
+  // Service metadata read from a DigitDNS JSON export. It is applied only when
+  // the operator leaves "Restore service names and icons" checked.
+  let bulkImportServices = null;
+  // Proxied bundles keep paused names in custom_proxied_disabled. Carry them
+  // through the file picker so Apply can restore them as paused, not enabled.
+  let bulkImportPaused = [];
   const bulkImportModal = document.getElementById('bulk-import-modal');
 
   function setBulkImportStatus(msg, kind) {
@@ -16608,6 +17113,8 @@ function initEventListeners() {
 
   function openBulkImport(target) {
     bulkImportTarget = target;
+    bulkImportServices = null;
+    bulkImportPaused = [];
     const proxied = target === 'proxied';
     const records = target === 'records';
     const titleEl = document.getElementById('bulk-import-title');
@@ -16626,8 +17133,12 @@ function initEventListeners() {
     if (helpEl) {
       helpEl.innerHTML = records
         ? 'One record per line as <code>hostname target</code> — separated by spaces, commas, semicolons or <code>=</code>. Lines starting with <code>#</code> are ignored. A target may be an IPv4/IPv6 address or a hostname (served as a CNAME).'
-        : 'One name per line, or separated by commas, semicolons or spaces. Lines starting with <code>#</code> are ignored. A leading <code>*.</code> covers every subdomain. A DigitDNS configuration export (<code>.json</code>) is also accepted.';
+        : 'One name per line, or separated by commas, semicolons or spaces. Lines starting with <code>#</code> are ignored. A leading <code>*.</code> covers every subdomain. A DigitDNS export or selected-domain bundle (<code>.json</code>) is also accepted and can restore service names and icons.';
     }
+    const servicesRow = document.getElementById('bulk-import-services-row');
+    if (servicesRow) servicesRow.classList.add('hidden');
+    const servicesCheck = document.getElementById('bulk-import-services');
+    if (servicesCheck) servicesCheck.checked = true;
     const ta = document.getElementById('bulk-import-textarea');
     if (ta) {
       ta.value = '';
@@ -16940,16 +17451,33 @@ function initEventListeners() {
       const ta = document.getElementById('bulk-import-textarea');
       let text = String(reader.result || '');
       const looksJSON = /\.json$/i.test(file.name) || /^\s*[\[{]/.test(text);
+      bulkImportServices = null;
+      bulkImportPaused = [];
       if (looksJSON) {
-        const extracted = domainsFromExportedJSON(text, bulkImportTarget);
-        if (extracted === null) {
+        const bundle = domainBundleFromJSON(text, bulkImportTarget);
+        if (!bundle) {
           setBulkImportStatus('That JSON file could not be read as a DigitDNS export.', 'error');
           return;
         }
-        text = extracted;
+        text = bundle.text;
+        bulkImportServices = bundle.services;
+        bulkImportPaused = bundle.paused || [];
       }
       if (ta) ta.value = text;
-      setBulkImportStatus(text ? '' : 'That file contains no domains for this list.', text ? '' : 'error');
+      const servicesRow = document.getElementById('bulk-import-services-row');
+      if (servicesRow) servicesRow.classList.toggle('hidden', !bulkImportServices);
+      const servicesCheck = document.getElementById('bulk-import-services');
+      if (servicesCheck) servicesCheck.checked = !!bulkImportServices;
+      const pausedNote = bulkImportPaused.length
+        ? ` ${bulkImportPaused.length} paused domain(s) will stay paused.`
+        : '';
+      if (bulkImportServices) {
+        setBulkImportStatus(text
+          ? `Service names and icons found — they will be restored with the domains.${pausedNote}`
+          : 'That file has service metadata but no domains for this list.', text ? 'ok' : 'error');
+      } else {
+        setBulkImportStatus(text ? pausedNote.trim() : 'That file contains no domains for this list.', text ? 'ok' : 'error');
+      }
     };
     reader.onerror = () => setBulkImportStatus('Could not read that file.', 'error');
     reader.readAsText(file);
@@ -17014,7 +17542,19 @@ function initEventListeners() {
       ? accepted.filter((d) => ruleConflictFor(d, currentConfig.rules, 'custom_blocked'))
       : [];
 
-    const parts = [`${fresh.length} added`];
+    // A selected-domain bundle can carry paused names. They arrive in the text
+    // preview with the active names, so split them back out before writing and
+    // put them into custom_proxied_disabled with their service links intact.
+    const pausedSet = new Set((bulkImportPaused || []).map(bundleNormalizeDomain));
+    const activeFresh = bulkImportTarget === 'proxied'
+      ? fresh.filter((d) => !pausedSet.has(bundleNormalizeDomain(d)))
+      : fresh;
+    const pausedFresh = bulkImportTarget === 'proxied'
+      ? fresh.filter((d) => pausedSet.has(bundleNormalizeDomain(d)))
+      : [];
+
+    const parts = [`${activeFresh.length} added`];
+    if (pausedFresh.length) parts.push(`${pausedFresh.length} restored paused`);
     if (duplicates.length) parts.push(`${duplicates.length} already listed`);
     if (covered.length) parts.push(`${covered.length} already covered`);
     if (invalid.length) parts.push(`${invalid.length} invalid`);
@@ -17028,19 +17568,56 @@ function initEventListeners() {
       return;
     }
 
-    // Imported domains always land enabled; the operator can switch them off after.
-    currentConfig.rules[key] = active.concat(fresh);
+    // A JSON export can restore the service label and favicon attached to each
+    // imported domain. The merge is safe: it never overwrites an existing label.
+    let serviceResult = null;
+    const servicesCheck = document.getElementById('bulk-import-services');
+    if (servicesCheck && servicesCheck.checked && fresh.length) {
+      let services = bulkImportServices;
+      if (!services && /^\s*[\[{]/.test(ta ? ta.value : '')) {
+        const pasted = domainBundleFromJSON(ta ? ta.value : '', bulkImportTarget);
+        services = pasted ? pasted.services : null;
+      }
+      if (services) serviceResult = mergeImportedServiceMetadata(currentConfig.rules, services, fresh);
+    }
+
+    // Active names and paused names never share a routing list. An active
+    // import removes a locally paused copy; a paused import removes a locally
+    // active copy, so the bundle's state is what the destination receives.
+    if (bulkImportTarget === 'proxied') {
+      currentConfig.rules.custom_proxied = active.concat(activeFresh);
+      const disabled = Array.isArray(currentConfig.rules.custom_proxied_disabled)
+        ? currentConfig.rules.custom_proxied_disabled
+        : [];
+      const activeSet = new Set(activeFresh.map(bundleNormalizeDomain));
+      const pausedOut = disabled.filter((d) => !activeSet.has(bundleNormalizeDomain(d)));
+      const pausedOutSet = new Set(pausedOut.map(bundleNormalizeDomain));
+      for (const d of pausedFresh) {
+        const key = bundleNormalizeDomain(d);
+        if (!pausedOutSet.has(key)) {
+          pausedOut.push(d);
+          pausedOutSet.add(key);
+        }
+      }
+      currentConfig.rules.custom_proxied_disabled = pausedOut;
+    } else {
+      currentConfig.rules[key] = active.concat(fresh);
+    }
     stampDomainsAsAdded(currentConfig.rules, fresh);
     saveRules();
+    if (serviceResult) renderServices();
     renderConfig(currentConfig);
+    const serviceNote = serviceResult
+      ? ` Services: ${serviceResult.servicesAdded} added, ${serviceResult.linksAdded} attached${serviceResult.remapped ? `, ${serviceResult.remapped} renamed to avoid conflicts` : ''}.`
+      : '';
 
     if (invalid.length || duplicates.length || conflicts.length || covered.length) {
       const coveredNote = coveredPreview ? ` Covered: ${coveredPreview}.` : '';
-      setBulkImportStatus(`Imported (${summary}).${coveredNote}${invalidPreview ? ` Invalid: ${invalidPreview}.` : ''} Skipped entries are ignored, not added.`, conflicts.length ? 'error' : 'ok');
+      setBulkImportStatus(`Imported (${summary}).${serviceNote}${coveredNote}${invalidPreview ? ` Invalid: ${invalidPreview}.` : ''} Skipped entries are ignored, not added.`, conflicts.length ? 'error' : 'ok');
       return;
     }
     closeBulkImport();
-    showToast(`Imported ${fresh.length} domain(s)`, 'success');
+    showToast(`Imported ${fresh.length} domain(s)${pausedFresh.length ? ` (${pausedFresh.length} paused)` : ''}${serviceNote}`, 'success');
   });
 
   // Migration importer: Pi-hole / AdGuard Home -> two-step analyze/apply.
@@ -17445,8 +18022,24 @@ function initEventListeners() {
     }
   }
 
+  function exportSelectedDomains() {
+    if (!currentConfig || !proxiedSelected || proxiedSelected.size === 0) {
+      showToast('Select at least one domain to export.', 'warning');
+      return;
+    }
+    const bundle = buildSelectedDomainBundle(Array.from(proxiedSelected), currentConfig.rules);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadJSONFile(`digitdns-domains-${stamp}.json`, bundle);
+    const serviceCount = Object.keys(bundle.services.definitions).length;
+    const activeCount = bundle.domains.custom_proxied.length;
+    const pausedCount = bundle.domains.custom_proxied_disabled.length;
+    const pausedNote = pausedCount ? ` (${pausedCount} paused)` : '';
+    showToast(`Exported ${activeCount + pausedCount} domain(s)${pausedNote}${serviceCount ? ` and ${serviceCount} service(s)` : ''}`, 'success');
+  }
+
   document.getElementById('migrate-open-btn')?.addEventListener('click', openMigrate);
   document.getElementById('export-config-btn')?.addEventListener('click', exportConfig);
+  document.getElementById('export-selected-domains-btn')?.addEventListener('click', exportSelectedDomains);
   document.getElementById('migrate-cancel-btn')?.addEventListener('click', closeMigrate);
   document.getElementById('migrate-cancel-btn-bottom')?.addEventListener('click', closeMigrate);
   document.getElementById('migrate-analyze-btn')?.addEventListener('click', analyzeMigrate);

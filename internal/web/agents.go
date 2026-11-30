@@ -40,6 +40,9 @@ type agentView struct {
 func (ws *WebServer) agentView(a database.Agent) agentView {
 	view := agentView{Agent: a}
 	view.Online = a.Enabled && !a.LastSeen.IsZero() && time.Since(a.LastSeen) <= service.AgentOnlineFor
+	// -1 means "no catalogue has ever been applied". Zero is a real age and the
+	// clients used to render it as "just now" for an agent that never checked in.
+	view.SyncAgeSeconds = -1
 	if !a.CatalogueSyncedAt.IsZero() {
 		view.SyncAgeSeconds = int64(time.Since(a.CatalogueSyncedAt).Seconds())
 		if view.SyncAgeSeconds < 0 {
@@ -49,8 +52,11 @@ func (ws *WebServer) agentView(a database.Agent) agentView {
 	return view
 }
 
-// handleAgents is the panel collection endpoint: GET lists, POST mints a
-// one-time enrolment token.
+// handleAgents is the panel collection endpoint: GET lists, POST creates an
+// agent and returns its long-lived id:secret key. A POST carrying agent_key
+// imports that key instead, so one box can be registered on more than one hub.
+// The one-time enrolment token is a separate legacy bootstrap path handled by
+// /agent/enrol.
 func (ws *WebServer) handleAgents(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -85,8 +91,9 @@ func (ws *WebServer) handleAgents(w http.ResponseWriter, r *http.Request) {
 
 	case http.MethodPost:
 		var req struct {
-			Country string `json:"country"`
-			Name    string `json:"name"`
+			Country  string `json:"country"`
+			Name     string `json:"name"`
+			AgentKey string `json:"agent_key"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
 			httpx.WriteJSONError(w, http.StatusBadRequest, "the request body could not be read as JSON")
@@ -96,9 +103,32 @@ func (ws *WebServer) handleAgents(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSONError(w, http.StatusBadRequest, "a country is required")
 			return
 		}
-		agent, key, err := ws.db.CreateAgent(req.Country, req.Name)
+		var (
+			agent database.Agent
+			key   string
+			err   error
+		)
+		pasted := strings.TrimSpace(req.AgentKey)
+		if pasted != "" {
+			id, secret, ok := strings.Cut(pasted, ":")
+			if !ok {
+				httpx.WriteJSONError(w, http.StatusBadRequest, database.ErrAgentInvalidKey.Error())
+				return
+			}
+			agent, err = ws.db.ImportAgent(id, secret, req.Country, req.Name)
+			key = pasted
+		} else {
+			agent, key, err = ws.db.CreateAgent(req.Country, req.Name)
+		}
 		if err != nil {
-			httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			status := http.StatusInternalServerError
+			switch {
+			case errors.Is(err, database.ErrAgentInvalidKey):
+				status = http.StatusBadRequest
+			case errors.Is(err, database.ErrAgentExists):
+				status = http.StatusConflict
+			}
+			httpx.WriteJSONError(w, status, err.Error())
 			return
 		}
 		ws.refreshRelayAgents()
@@ -222,6 +252,7 @@ func (ws *WebServer) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			PublicIP    string  `json:"public_ip"`
 			PublicIPv6  *string `json:"public_ipv6"`
 			IPv6Enabled *bool   `json:"ipv6_enabled"`
+			AgentKey    string  `json:"agent_key"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
 			httpx.WriteJSONError(w, http.StatusBadRequest, "the request body could not be read as JSON")
@@ -265,15 +296,46 @@ func (ws *WebServer) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSONError(w, status, err.Error())
 			return
 		}
+		// A pasted key adopts its id, so the record may move to a new key before
+		// the final snapshot is read. Assignments are rewritten inside the same
+		// database transaction as the credential change.
+		finalID := id
+		replacedKey := strings.TrimSpace(req.AgentKey)
+		if replacedKey != "" {
+			updated, key, err := ws.db.ReplaceAgentKey(id, replacedKey)
+			if err != nil {
+				status := http.StatusInternalServerError
+				switch {
+				case errors.Is(err, database.ErrAgentInvalidKey):
+					status = http.StatusBadRequest
+				case errors.Is(err, database.ErrAgentExists):
+					status = http.StatusConflict
+				case errors.Is(err, database.ErrAgentNotFound):
+					status = http.StatusNotFound
+				}
+				httpx.WriteJSONError(w, status, err.Error())
+				return
+			}
+			finalID, replacedKey = updated.ID, key
+		}
 		ws.refreshRelayAgents()
 		ws.invalidateAgentListCache()
-		agent, err := ws.db.GetAgent(id)
+		rules := ws.loadRulesConfig()
+		domainAgents, _ := rules["domain_agents"].(map[string]string)
+		serviceAgents, _ := rules["service_agents"].(map[string]string)
+		domainServices, _ := rules["domain_services"].(map[string]string)
+		ws.refreshRelayAssignments(domainAgents, serviceAgents, domainServices)
+		agent, err := ws.db.GetAgent(finalID)
 		if err != nil {
 			httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"agent": agent})
+		response := map[string]any{"agent": agent}
+		if replacedKey != "" {
+			response["key"] = replacedKey
+		}
+		_ = json.NewEncoder(w).Encode(response)
 
 	default:
 		httpx.WriteMethodNotAllowed(w, "DELETE, GET, POST, PUT")
@@ -392,20 +454,30 @@ func (ws *WebServer) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request
 		RelayPort         int    `json:"relay_port"`
 		BytesIn           uint64 `json:"bytes_in"`
 		BytesOut          uint64 `json:"bytes_out"`
+		PublicIP          string `json:"public_ip"`
 		PublicIPv6        string `json:"public_ipv6"`
 		CatalogueRevision string `json:"catalogue_revision"`
+		Mirrored          bool   `json:"mirrored"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
 		httpx.WriteJSONError(w, http.StatusBadRequest, "the request body could not be read as JSON")
 		return
 	}
 	// The reported value wins; the source address of the heartbeat is the
-	// fallback when the agent itself could not detect an address.
+	// fallback when the agent itself could not detect an address. A mirrored
+	// heartbeat comes from a linked hub, so its source address must never
+	// replace the agent's real public IP carried in the body.
+	publicIP := clientIP(r)
+	if req.Mirrored {
+		if reported := net.ParseIP(strings.TrimSpace(req.PublicIP)); reported != nil && reported.To4() != nil {
+			publicIP = reported.String()
+		}
+	}
 	publicIPv6 := strings.TrimSpace(req.PublicIPv6)
 	if publicIPv6 == "" {
 		publicIPv6 = clientIP(r)
 	}
-	updated, err := ws.db.TouchAgent(agent.ID, req.Version, clientIP(r), publicIPv6, req.RelayPort, req.BytesIn, req.BytesOut, req.CatalogueRevision)
+	updated, err := ws.db.TouchAgent(agent.ID, req.Version, publicIP, publicIPv6, req.RelayPort, req.BytesIn, req.BytesOut, req.CatalogueRevision, req.Mirrored)
 	if err != nil {
 		httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -855,6 +855,10 @@
           placeholder="example.com&#10;*.sub.example.com&#10;another.example.net, third.example.org"
           class="panel-field w-full font-mono"></textarea>
         <p id="bulk-import-help" class="text-[10px] text-slate-500 mt-1">One name per line, or separated by commas, semicolons or spaces. Lines starting with <code>#</code> are ignored. A leading <code>*.</code> covers every subdomain.</p>
+        <label id="bulk-import-services-row" class="hidden mt-3 inline-flex items-center gap-2 text-[11px] text-slate-300">
+          <input id="bulk-import-services" type="checkbox" checked class="w-3.5 h-3.5 accent-cyan-500">
+          Restore service names and favicons from this DigitDNS export
+        </label>
       </div>
 
       <p id="bulk-import-status" class="text-[11px] text-slate-400"></p>
@@ -1995,6 +1999,12 @@
                  easier to scan than two stacked command rows. The buttons carry
                  .proxied-bulk-btn so their disabled state is styled in style.css. -->
             <span id="proxied-selected-count" role="status" aria-live="polite" class="shrink-0 whitespace-nowrap text-[11px] text-slate-500">No domains selected</span>
+            <button type="button" id="export-selected-domains-btn"
+              title="Export selected domains with their service names and icons"
+              class="proxied-bulk-btn panel-btn panel-btn-sm panel-btn-soft shrink-0" disabled>
+              <i data-feather="download" class="w-3.5 h-3.5"></i>
+              <span>Export</span>
+            </button>
             <div class="proxied-bulk-service-wrap">
               <button type="button" id="proxied-bulk-service" class="proxied-bulk-service"
                 title="Assign a service to the selected domains"
@@ -2239,7 +2249,7 @@
               </button>
             </div>
           </div>
-          <div id="relay-hubs-list" class="space-y-4"></div>
+          <div id="relay-hubs-list"></div>
         </div>
 
         <div class="glass-panel panel-card p-5 sm:p-6 space-y-4">
@@ -2299,14 +2309,26 @@
                   </label>
                 </div>
               </div>
-              <label class="block">
-                <span class="block text-[11px] font-semibold text-slate-400 mb-1">Agent key</span>
-                <div class="flex items-center gap-2">
-                  <input id="agent-key" type="text" readonly placeholder="Generated when you create the agent"
-                    class="panel-field w-full font-mono text-[11px]">
-                  <button id="rotate-agent-key-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0">Rotate</button>
+              <div class="block sm:col-span-2">
+                <div class="flex items-center justify-between gap-3 mb-1">
+                  <span class="block text-[11px] font-semibold text-slate-400">Agent key</span>
+                  <span class="text-[10px] text-slate-500">Copy the saved key, or paste one from another server.</span>
                 </div>
-              </label>
+                <div class="flex items-center gap-2">
+                  <input id="agent-key" type="password" aria-label="Agent key"
+                    placeholder="Paste an id:secret, or leave blank to generate"
+                    autocomplete="off" class="panel-field w-full font-mono text-[11px]">
+                  <button id="generate-agent-key-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0"
+                    title="Clear the field so a new key is generated on create">Generate new</button>
+                  <button id="copy-agent-key-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0"
+                    title="Copy the saved agent key">Copy</button>
+                  <button id="rotate-agent-key-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral shrink-0"
+                    title="Generate a new agent key">Rotate</button>
+                </div>
+                <p id="agent-key-note" class="text-[10px] text-slate-500 pt-2">
+                  Paste an existing id:secret to reuse that agent, or leave the field blank. On create, blank generates a new key; on edit, blank keeps the current key.
+                </p>
+              </div>
             </div>
             <p id="agent-ipv6-note" class="text-[10px] text-slate-500">
               Optional for this existing agent. IPv4 keeps working; the agent applies the hub policy on its next heartbeat (within 30 seconds).
@@ -2329,6 +2351,12 @@
                 <i data-feather="copy" class="w-3.5 h-3.5"></i>
               </button>
             </div>
+            <label class="block">
+              <span class="block text-[11px] font-bold text-cyan-300 uppercase tracking-wider">Additional hub URLs</span>
+              <input id="agent-extra-hubs" type="text" placeholder="https://second-hub.example/&lt;admin-path&gt;"
+                autocomplete="off" class="panel-field w-full font-mono text-[11px]">
+              <span class="block text-[10px] text-slate-500 pt-2">Optional. One agent can serve several hubs: register this same key on each hub with Add agent → paste key, then separate the hub URLs with commas below.</span>
+            </label>
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div id="agent-platform" class="agent-platform-group" role="group" aria-label="Agent CPU architecture">
                 <button type="button" data-agent-platform="auto" aria-pressed="true" class="agent-platform-btn is-active">Auto</button>
@@ -3631,11 +3659,12 @@ async function onBuySubscription(ctx, username) {
                   <div class="flex items-center gap-2 mt-1 flex-wrap">
                     <img id="geoip-flag" alt="" class="server-flag hidden">
                     <span id="geoip-country" class="text-xs text-slate-300">looking up…</span>
-                    <span id="geoip-db" class="text-[10px] text-slate-500 font-mono">GeoIP: checking…</span>
+                    <span id="geoip-db" class="text-[10px] text-slate-500 font-mono">GeoIP database: checking…</span>
                   </div>
                 </div>
               </div>
               <button type="button" id="geoip-update-btn"
+                title="GeoIP database: checking…" aria-label="Update GeoIP database"
                 class="panel-btn panel-btn-ghost shrink-0">
                 <i data-feather="refresh-cw" class="w-3.5 h-3.5"></i> <span>Update database</span>
               </button>
@@ -4737,6 +4766,67 @@ async function onBuySubscription(ctx, username) {
        and is positioned over the row that opened it. -->
   <div id="service-picker-menu" class="proxied-bulk-menu service-picker-popup hidden"
     role="listbox" aria-label="Assign a service to this domain"></div>
+
+  <!-- Add / edit a relay hub. Saved hubs are read-only cards; this modal owns
+       every write so polling can refresh the list without erasing an edit. -->
+  <div id="relay-hub-modal" role="dialog" aria-modal="true" aria-labelledby="relay-hub-modal-title"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel p-6 sm:p-7 w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3.5 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-cyan-500/20 flex items-center justify-center text-cyan-400 border border-cyan-500/30">
+            <i data-feather="radio" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 id="relay-hub-modal-title" class="text-base font-bold text-white font-heading">Add relay hub</h2>
+            <p class="text-[11px] text-slate-400">Let another DigitDNS hub use this server as a relay agent</p>
+          </div>
+        </div>
+        <button id="close-relay-hub-btn" type="button" aria-label="Close relay hub editor" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <input type="hidden" id="relay-hub-id" value="">
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <label class="block">
+          <span class="block text-[11px] font-semibold text-slate-400 mb-1">Hub name</span>
+          <input id="relay-hub-name" type="text" placeholder="Norwich hub" autocomplete="off" class="panel-field w-full">
+        </label>
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800">
+          <div>
+            <span class="block text-[11px] font-semibold text-slate-300">Relay mode</span>
+            <span class="block text-[10px] text-slate-500">Sync this server with the hub</span>
+          </div>
+          <label class="switch" title="Enable this hub">
+            <input type="checkbox" id="relay-hub-enabled" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <label class="block">
+        <span class="block text-[11px] font-semibold text-slate-400 mb-1">Hub URL (including the hidden admin path)</span>
+        <input id="relay-hub-url" type="text" placeholder="https://hub:port/&lt;admin-path&gt;" autocomplete="off" class="panel-field w-full font-mono text-[11px]">
+      </label>
+      <label class="block">
+        <span class="block text-[11px] font-semibold text-slate-400 mb-1">Agent key (write-only)</span>
+        <input id="relay-hub-key" type="password" placeholder="id:secret from the hub" autocomplete="new-password" class="panel-field w-full font-mono text-[11px]">
+        <span class="block text-[10px] text-slate-500 pt-2">Copy the key from the other hub’s Relay Agents card. Leave the field blank while editing to keep the saved key.</span>
+      </label>
+
+      <div class="flex items-center gap-2 flex-wrap pt-2">
+        <button id="save-relay-hub-btn" type="button" class="panel-btn panel-btn-primary">Add hub</button>
+        <button id="test-relay-hub-btn" type="button" class="panel-btn panel-btn-neutral"
+          title="Test the saved hub connection (save first for a new hub)">
+          <i data-feather="activity" class="w-3.5 h-3.5"></i> Test connection
+        </button>
+        <button id="cancel-relay-hub-btn" type="button" class="panel-btn panel-btn-neutral">Cancel</button>
+        <span id="relay-hub-form-status" class="text-[11px] text-slate-400"></span>
+      </div>
+    </div>
+  </div>
 
   <!-- Add / edit an egress. One modal for both kinds keeps the list page compact;
        the SOCKS5 and WireGuard field groups swap with the kind. -->

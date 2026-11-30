@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 
 	"golang.org/x/net/http2"
 	"os"
@@ -56,6 +57,11 @@ func main() {
 	if *showVersion {
 		fmt.Printf("digitdns-agent %s\n", version.Display())
 		return
+	}
+
+	hubURLs, err := parseHubURLs(*hubURL)
+	if err != nil {
+		log.Fatalf("[agent] %v", err)
 	}
 
 	cfg, err := loadConfig(*configPath)
@@ -132,14 +138,21 @@ func main() {
 		state.Key = strings.TrimSpace(*key)
 	}
 
-	var hub *agent.Hub
-	if *hubURL != "" {
-		hub = agent.NewHub(*hubURL)
+	// One key can be registered on several hubs. Each hub keeps its own cached
+	// catalogue; the agent applies their union so clients from any hub can use
+	// the same relay instance.
+	if len(hubURLs) > 1 && state.Key == "" {
+		log.Fatalf("[agent] multiple -hub URLs require -key (or a cached key): enrolment mints a key on only one hub")
+	}
+	state.MigrateLegacyHub(firstHubURL(hubURLs))
+	hubs := make([]*agent.Hub, 0, len(hubURLs))
+	for _, u := range hubURLs {
+		hubs = append(hubs, agent.NewHub(u))
 	}
 
 	switch {
-	case hub != nil && state.Key == "" && *token != "":
-		enr, err := hub.Enrol(*token, version.Display())
+	case len(hubs) == 1 && state.Key == "" && *token != "":
+		enr, err := hubs[0].Enrol(*token, version.Display())
 		if err != nil {
 			log.Fatalf("[agent] enrolment failed: %v", err)
 		}
@@ -150,53 +163,73 @@ func main() {
 			cfg.Country = enr.Country
 		}
 		log.Printf("[agent] enrolled as %s (%s)", enr.AgentID, enr.Country)
-	case hub != nil && state.Key == "":
-		log.Fatalf("[agent] no key cached and no --token given: enrol once with --hub and --token")
+	case len(hubs) > 0 && state.Key == "":
+		log.Fatalf("[agent] no key cached and no -token given: enrol once with -hub and -token")
 	}
 
-	if hub != nil && state.Key != "" {
-		// An ETag with no cached catalogue (an old or hand-edited state file)
-		// would make the hub answer 304 and leave the agent with an empty
-		// allowlist. Force one full fetch in that case.
-		if state.CatalogueETag != "" && len(state.Hosts) == 0 && len(state.Clients) == 0 {
-			state.CatalogueETag = ""
+	if len(hubs) > 0 && state.Key != "" {
+		for i, hub := range hubs {
+			u := hubURLs[i]
+			hs := state.Hubs[u]
+			// An ETag with no cached catalogue (an old or hand-edited state file)
+			// would make the hub answer 304 and leave the agent with an empty
+			// allowlist. Force one full fetch in that case.
+			if hs.CatalogueETag != "" && len(hs.Hosts) == 0 && len(hs.Clients) == 0 {
+				hs.CatalogueETag = ""
+			}
+			cat, etag, notModified, err := hub.FetchConditional(context.Background(), state.Key, hs.CatalogueETag, 0)
+			switch {
+			case err != nil:
+				// One hub being down must not stop playback for the others.
+				log.Printf("[agent] catalogue fetch failed for %s (%v) - serving its cached list", u, err)
+			case notModified:
+				log.Printf("[agent] catalogue unchanged for %s at %s", u, hs.CatalogueETag)
+			default:
+				hs.Hosts = cat.Hosts
+				hs.Clients = cat.Clients
+				hs.SyncedAt = time.Now().UTC()
+				if etag != "" {
+					hs.CatalogueETag = etag
+				}
+				if cat.IPv6Enabled != nil {
+					hs.IPv6Enabled = cat.IPv6Enabled
+				}
+				if cat.Country != "" && state.Country == "" {
+					state.Country = cat.Country
+				}
+				log.Printf("[agent] catalogue synced from %s: %d hosts, %d clients", u, len(cat.Hosts), len(cat.Clients))
+			}
+			state.Hubs[u] = hs
 		}
-		cat, etag, notModified, err := hub.FetchConditional(context.Background(), state.Key, state.CatalogueETag, 0)
-		switch {
-		case err != nil:
-			// A hub outage must not stop playback: keep the cached list and say so.
-			log.Printf("[agent] catalogue fetch failed (%v) - serving the cached list", err)
-		case notModified:
-			log.Printf("[agent] catalogue unchanged at %s", state.CatalogueETag)
-		default:
-			state.Hosts = cat.Hosts
-			state.Clients = cat.Clients
-			state.SyncedAt = time.Now().UTC()
-			if etag != "" {
-				state.CatalogueETag = etag
-			}
-			if cat.Country != "" {
-				state.Country = cat.Country
-			}
-			if cat.IPv6Enabled != nil {
-				cfg.IPv6Enabled = *cat.IPv6Enabled
-				state.IPv6Enabled = *cat.IPv6Enabled
-			}
-			log.Printf("[agent] catalogue synced: %d hosts, %d clients · IPv6 %s",
-				len(cat.Hosts), len(cat.Clients), onOff(cfg.IPv6Enabled))
+	}
+
+	mergedHosts, mergedClients := state.Hosts, state.Clients
+	if len(hubs) > 0 {
+		var policy *bool
+		var conflict bool
+		mergedHosts, mergedClients, policy, conflict = agent.MergeHubStates(state.Hubs)
+		if conflict {
+			log.Printf("[agent] hubs disagree on IPv6 policy; keeping the current policy")
+		} else if policy != nil {
+			cfg.IPv6Enabled = *policy
 		}
 	}
 
 	// Flags win over the synced list, so a local test can pin a single host
 	// without editing the state file.
 	if len(cfg.Hosts) == 0 {
-		cfg.Hosts = state.Hosts
+		cfg.Hosts = mergedHosts
 	}
 	if len(cfg.Clients) == 0 {
-		cfg.Clients = state.Clients
+		cfg.Clients = mergedClients
 	}
 	if cfg.Country == "" {
 		cfg.Country = state.Country
+	}
+	state.IPv6Enabled = cfg.IPv6Enabled
+	if len(hubs) > 0 {
+		state.LegacyFromHub(hubURLs[0])
+		state.IPv6Enabled = cfg.IPv6Enabled
 	}
 
 	// Auto-detect only after the hub policy is known. A disabled agent must not
@@ -240,6 +273,16 @@ func main() {
 			}
 		}
 		state.IPv6Enabled = enabled
+		for u := range state.Hubs {
+			v := enabled
+			hs := state.Hubs[u]
+			hs.IPv6Enabled = &v
+			state.Hubs[u] = hs
+		}
+		if len(hubs) > 0 {
+			state.LegacyFromHub(hubURLs[0])
+			state.IPv6Enabled = enabled
+		}
 		if err := agent.SaveState(*statePath, state); err != nil {
 			log.Printf("[agent] could not write state: %v", err)
 		}
@@ -270,72 +313,107 @@ func main() {
 		log.Fatalf("[agent] %v", err)
 	}
 
-	// Catalogue control plane. One long-poll is in flight at a time; the main
-	// loop owns every write to state/cfg, so the fetch goroutine only carries a
-	// request in and a result out. A 304 costs no catalogue computation on the
-	// hub and no apply work here.
-	type catalogueRequest struct {
-		etag string
-		wait time.Duration
-	}
-	type catalogueResult struct {
+	// Catalogue control plane. Every hub owns one long-poll worker and its own
+	// backoff, but only the main loop writes state/cfg. A worker sends a result
+	// and waits for the re-arm command, so a slow hub cannot stall the others.
+	type hubSyncResult struct {
+		index       int
 		cat         agent.Catalogue
 		etag        string
 		notModified bool
 		err         error
 		// dropped marks a transport-level end to an established long-poll (hub
-		// restart, idle proxy). It is not a rejection or a 5xx, so the next
-		// successful heartbeat may re-arm the poll immediately instead of
-		// serving out the full error backoff.
+		// restart, idle proxy). It is not a rejection or a 5xx, so the next poll
+		// can re-arm immediately instead of serving out the full backoff.
 		dropped bool
 	}
-	var (
-		syncReq    chan catalogueRequest
-		syncRes    chan catalogueResult
-		syncCtx    context.Context
-		cancelSync context.CancelFunc
-	)
-	if hub != nil && state.Key != "" {
-		syncCtx, cancelSync = context.WithCancel(context.Background())
-		syncReq = make(chan catalogueRequest, 1)
-		syncRes = make(chan catalogueResult, 1)
-		go func() {
-			for req := range syncReq {
-				cat, etag, notModified, err := hub.FetchConditional(syncCtx, state.Key, req.etag, req.wait)
-				dropped := err != nil && req.wait > 0 && isTransportDrop(err)
-				select {
-				case syncRes <- catalogueResult{cat: cat, etag: etag, notModified: notModified, err: err, dropped: dropped}:
-				case <-syncCtx.Done():
-					return
-				}
-			}
-		}()
-		defer func() {
-			cancelSync()
-			close(syncReq)
-		}()
+	type hubSyncCommand struct {
+		etag  string
+		delay time.Duration
 	}
 
-	applyCatalogue := func(cat agent.Catalogue, etag string) {
+	syncCtx, cancelSync := context.WithCancel(context.Background())
+	defer cancelSync()
+	syncRes := make(chan hubSyncResult, len(hubs))
+	syncCmds := make([]chan hubSyncCommand, len(hubs))
+	agentKey := state.Key
+	for i, h := range hubs {
+		cmds := make(chan hubSyncCommand, 1)
+		syncCmds[i] = cmds
+		go func(i int, h *agent.Hub, initial agent.HubState, cmds <-chan hubSyncCommand) {
+			etag := initial.CatalogueETag
+			// An ETag with no cached catalogue would make the hub answer 304 and
+			// leave this hub's allowlist empty. Force one full fetch in that case.
+			if etag != "" && len(initial.Hosts) == 0 && len(initial.Clients) == 0 {
+				etag = ""
+			}
+			lastFull := time.Now()
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-syncCtx.Done():
+					return
+				case <-timer.C:
+					reqEtag := etag
+					// A full fetch every half hour is the backstop for a hub-side
+					// change whose notifier and revision bump were both missed.
+					if time.Since(lastFull) >= agentFullSyncInterval {
+						reqEtag = ""
+						lastFull = time.Now()
+					}
+					cat, nextETag, notModified, err := h.FetchConditional(syncCtx, agentKey, reqEtag, 25*time.Second)
+					dropped := err != nil && isTransportDrop(err)
+					select {
+					case syncRes <- hubSyncResult{
+						index: i, cat: cat, etag: nextETag, notModified: notModified,
+						err: err, dropped: dropped,
+					}:
+					case <-syncCtx.Done():
+						return
+					}
+					select {
+					case cmd := <-cmds:
+						etag = cmd.etag
+						timer.Reset(cmd.delay)
+					case <-syncCtx.Done():
+						return
+					}
+				}
+			}
+		}(i, h, state.Hubs[hubURLs[i]], cmds)
+	}
+
+	applyMergedCatalogues := func() {
 		// Applied in place rather than rebuilding the server: a resync must not
-		// drop connections that are mid-stream.
-		srv.UpdateAllowlists(cat.Hosts, cat.Clients)
-		state.Hosts, state.Clients = cat.Hosts, cat.Clients
-		state.SyncedAt = time.Now().UTC()
-		if etag != "" {
-			state.CatalogueETag = etag
+		// drop connections that are mid-stream. A shared agent uses the union of
+		// every hub's allowlists, so clients from either hub can reach it.
+		hosts, clients, policy, conflict := agent.MergeHubStates(state.Hubs)
+		srv.UpdateAllowlists(hosts, clients)
+		state.Hosts, state.Clients = hosts, clients
+		var latest time.Time
+		for _, hs := range state.Hubs {
+			if hs.SyncedAt.After(latest) {
+				latest = hs.SyncedAt
+			}
 		}
-		if cat.Country != "" {
-			state.Country = cat.Country
+		if !latest.IsZero() {
+			state.SyncedAt = latest
 		}
-		if cat.IPv6Enabled != nil {
-			applyIPv6Policy(*cat.IPv6Enabled)
+		if conflict {
+			log.Printf("[agent] hubs disagree on IPv6 policy; keeping the current policy")
+		} else if policy != nil {
+			applyIPv6Policy(*policy)
+		}
+		if len(hubs) > 0 {
+			state.LegacyFromHub(hubURLs[0])
+			state.IPv6Enabled = cfg.IPv6Enabled
 		}
 		if err := agent.SaveState(*statePath, state); err != nil {
 			log.Printf("[agent] could not write state: %v", err)
 		}
-		log.Printf("[agent] catalogue resynced: %d hosts, %d clients · IPv6 %s · %s",
-			len(cat.Hosts), len(cat.Clients), onOff(cfg.IPv6Enabled), orDash(state.CatalogueETag))
+		log.Printf("[agent] catalogue merged: %d hosts, %d client entries · IPv6 %s",
+			srv.Allowlist().Len(), srv.ClientList().Len(), onOff(cfg.IPv6Enabled))
 	}
 
 	stop := make(chan os.Signal, 1)
@@ -346,19 +424,15 @@ func main() {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 
-	var syncTimer *time.Timer
-	var syncTick <-chan time.Time
-	if syncReq != nil {
-		syncTimer = time.NewTimer(0)
-		syncTick = syncTimer.C
-		defer syncTimer.Stop()
+	var beatTimer *time.Timer
+	var beatTick <-chan time.Time
+	if len(hubs) > 0 && agentKey != "" {
+		beatTimer = time.NewTimer(jitteredInterval(agentHeartbeatBase, 0))
+		beatTick = beatTimer.C
+		defer beatTimer.Stop()
 	}
-	beatTimer := time.NewTimer(jitteredInterval(agentHeartbeatBase, 0))
-	defer beatTimer.Stop()
-	syncFailures, heartbeatFailures := 0, 0
-	syncInFlight := false
-	syncDropped := false
-	lastFullSync := time.Now()
+	syncFailures := make([]int, len(hubs))
+	heartbeatFailures := make([]int, len(hubs))
 
 	for {
 		select {
@@ -370,87 +444,75 @@ func main() {
 		case <-ticker.C:
 			logSummary(srv)
 
-		case <-beatTimer.C:
-			if hub != nil && state.Key != "" {
+		case <-beatTick:
+			if agentKey != "" {
 				in, out := srv.Counters().Totals()
 				publicIPv6 := ""
 				if cfg.IPv6Enabled {
 					publicIPv6 = cfg.PublicIPv6
 				}
-				hb, err := hub.Heartbeat(state.Key, version.Display(), advertisedPort(cfg.Listen), in, out, publicIPv6, state.CatalogueETag)
-				if err != nil {
-					// Logged, never fatal: a hub that is down cannot be allowed to
-					// stop a relay that is working.
-					heartbeatFailures++
-					log.Printf("[agent] heartbeat failed: %v", err)
-				} else {
-					heartbeatFailures = 0
+				worst := 0
+				for i, h := range hubs {
+					revision := state.Hubs[hubURLs[i]].CatalogueETag
+					hb, err := h.Heartbeat(agentKey, version.Display(), advertisedPort(cfg.Listen), in, out, publicIPv6, revision)
+					if err != nil {
+						// Logged, never fatal: one hub being down cannot be allowed
+						// to stop a relay that is working for the others.
+						heartbeatFailures[i]++
+						if heartbeatFailures[i] > worst {
+							worst = heartbeatFailures[i]
+						}
+						log.Printf("[agent] heartbeat failed for %s: %v", hubURLs[i], err)
+						continue
+					}
+					heartbeatFailures[i] = 0
 					if hb.IPv6Enabled != nil {
 						applyIPv6Policy(*hb.IPv6Enabled)
 					}
-					// If the long-poll dropped during a change, the heartbeat is
-					// the fallback that notices the agent is behind. Also re-arm
-					// immediately after a transport drop (hub restart or an idle
-					// proxy): that is not a failure, and waiting out the full
-					// error backoff delayed the resumed poll by minutes.
-					if !syncInFlight && syncTimer != nil &&
-						(syncDropped || (hb.ConfigRevision != "" && hb.ConfigRevision != state.CatalogueETag)) {
-						syncDropped = false
-						syncTimer.Reset(0)
-					}
 					_, _, _, _ = srv.Stats()
 				}
-			}
-			beatTimer.Reset(jitteredIntervalCapped(agentHeartbeatBase, heartbeatFailures, agentHeartbeatMaxBackoff))
-
-		case <-syncTick:
-			if syncInFlight {
-				continue
-			}
-			req := catalogueRequest{etag: state.CatalogueETag, wait: 25 * time.Second}
-			// A full fetch every half hour is the backstop for a hub-side change
-			// whose notifier and revision bump were both missed. The normal path
-			// is ETag/304; the old five-minute cadence made every agent pull a
-			// complete catalogue twelve times an hour for no additional safety.
-			if time.Since(lastFullSync) >= agentFullSyncInterval {
-				req.etag = ""
-				lastFullSync = time.Now()
-			}
-			syncInFlight = true
-			select {
-			case syncReq <- req:
-			default:
-				// The worker is still busy despite syncInFlight; retry shortly.
-				syncInFlight = false
-				if syncTimer != nil {
-					syncTimer.Reset(time.Second)
+				if beatTimer != nil {
+					beatTimer.Reset(jitteredIntervalCapped(agentHeartbeatBase, worst, agentHeartbeatMaxBackoff))
 				}
 			}
 
 		case res := <-syncRes:
-			syncInFlight = false
+			u := hubURLs[res.index]
+			hs := state.Hubs[u]
+			delay := time.Duration(0)
 			if res.err != nil {
-				syncDropped = res.dropped
-				syncFailures++
-				log.Printf("[agent] catalogue resync failed (%v) - keeping the current list", res.err)
-				if syncTimer != nil {
-					syncTimer.Reset(jitteredInterval(agentSyncBase, syncFailures))
+				syncFailures[res.index]++
+				if !res.dropped {
+					delay = jitteredInterval(agentSyncBase, syncFailures[res.index])
 				}
-				continue
-			}
-			syncFailures = 0
-			syncDropped = false
-			if !res.notModified {
-				applyCatalogue(res.cat, res.etag)
-			}
-			// An old hub has no ETag: fall back to the periodic pull rather than
-			// re-fetching the same document in a hot loop.
-			if res.etag == "" {
-				if syncTimer != nil {
-					syncTimer.Reset(jitteredInterval(agentSyncBase, 0))
+				log.Printf("[agent] catalogue resync failed for %s (%v) - keeping its cached list", u, res.err)
+			} else {
+				syncFailures[res.index] = 0
+				if !res.notModified {
+					hs.Hosts = res.cat.Hosts
+					hs.Clients = res.cat.Clients
+					hs.SyncedAt = time.Now().UTC()
+					if res.etag != "" {
+						hs.CatalogueETag = res.etag
+					}
+					if res.cat.IPv6Enabled != nil {
+						hs.IPv6Enabled = res.cat.IPv6Enabled
+					}
+					if res.cat.Country != "" && state.Country == "" {
+						state.Country = res.cat.Country
+					}
+					state.Hubs[u] = hs
+					applyMergedCatalogues()
 				}
-			} else if syncTimer != nil {
-				syncTimer.Reset(0)
+				// An old hub has no ETag: fall back to the periodic pull rather
+				// than re-fetching the same document in a hot loop.
+				if res.etag == "" {
+					delay = jitteredInterval(agentSyncBase, 0)
+				}
+			}
+			select {
+			case syncCmds[res.index] <- hubSyncCommand{etag: state.Hubs[u].CatalogueETag, delay: delay}:
+			case <-syncCtx.Done():
 			}
 		}
 	}
@@ -636,6 +698,46 @@ func splitList(s string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// parseHubURLs accepts one hub URL or a comma-separated list. The same agent
+// key can be registered on several hubs, so one relay process can report to all
+// of them. Duplicates are dropped without changing the operator's order.
+func parseHubURLs(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		u := strings.TrimSpace(part)
+		if u == "" {
+			continue
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("-hub %q must be an http or https URL", u)
+		}
+		if parsed.RawQuery != "" || parsed.Fragment != "" {
+			return nil, fmt.Errorf("-hub %q must not contain a query or fragment", u)
+		}
+		parsed.RawPath = ""
+		normalized := strings.TrimRight(parsed.String(), "/")
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func firstHubURL(hubs []string) string {
+	if len(hubs) == 0 {
+		return ""
+	}
+	return hubs[0]
 }
 
 func onOff(v bool) string {

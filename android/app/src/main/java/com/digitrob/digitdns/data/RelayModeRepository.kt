@@ -22,7 +22,6 @@ class RelayModeRepository @Inject constructor(
         enabled: Boolean,
         hubUrl: String,
         agentKey: String,
-        token: String,
     ): List<RelayModeDto> = api.save(
         RelayModeRequest(
             id = id.ifBlank { null },
@@ -30,7 +29,6 @@ class RelayModeRepository @Inject constructor(
             enabled = enabled,
             hubUrl = hubUrl,
             agentKey = agentKey.ifBlank { null },
-            token = token.ifBlank { null },
         ),
     ).relayHubs
 
@@ -41,4 +39,5 @@ class RelayModeRepository @Inject constructor(
 
     suspend fun test(): RelayModeTestResponse = api.test()
     suspend fun testHub(id: String): RelayModeTestResponse = api.testHub(id)
+    suspend fun copyKey(id: String): String = api.hubKey(id).agentKey
 }

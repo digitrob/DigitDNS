@@ -120,6 +120,12 @@ docker run -d --name digitdns-agent --network host --restart unless-stopped \
   the reported port.
 - `-state /data/agent-state.json` keeps the key and the last catalogue across
   container recreation. Back up `/opt/digitdns-agent`.
+- One agent can serve more than one hub. Register the **same** `id:secret` key on
+  each hub with **Add agent → paste key**, then pass comma-separated URLs:
+  `-hub 'https://hub-a.example/ADMIN_PATH,https://hub-b.example/ADMIN_PATH'`.
+  The agent heartbeats to every hub, keeps a separate cached catalogue for each,
+  and applies the union of their host and client allowlists. Enrolment tokens
+  remain single-hub only.
 - IPv6 is controlled by the hub. Enabling **Use IPv6 for this agent** in the
   panel (and the global **Proxy IPv6** switch) is what makes the agent publish
   AAAA and listen on IPv6. `-public-ipv6` supplies the address when automatic
@@ -151,9 +157,9 @@ on the agent host:
 
 ```bash
 curl -fL -o /tmp/agent-image.tar.gz \
-  https://github.com/digitrob/DigitDNS/releases/download/v5.14.1/digitdns-agent-5.14.1-linux-arm64-image.tar.gz
+  https://github.com/digitrob/DigitDNS/releases/download/v5.15.0/digitdns-agent-5.15.0-linux-arm64-image.tar.gz
 gunzip -c /tmp/agent-image.tar.gz | docker load
-docker tag ghcr.io/digitrob/digitdns-agent:5.14.1 ghcr.io/digitrob/digitdns-agent:latest
+docker tag ghcr.io/digitrob/digitdns-agent:5.15.0 ghcr.io/digitrob/digitdns-agent:latest
 ```
 
 As an offline fallback from another machine, save the image and load it on the
@@ -161,15 +167,15 @@ agent host:
 
 ```bash
 # on a connected machine
-docker pull --platform linux/arm64 ghcr.io/digitrob/digitdns-agent:5.14.1
-docker save ghcr.io/digitrob/digitdns-agent:5.14.1 | gzip > agent-arm64.tar.gz
+docker pull --platform linux/arm64 ghcr.io/digitrob/digitdns-agent:5.15.0
+docker save ghcr.io/digitrob/digitdns-agent:5.15.0 | gzip > agent-arm64.tar.gz
 scp agent-arm64.tar.gz admin@agent-host:/tmp/
 
 # on the agent host
 gunzip -c /tmp/agent-arm64.tar.gz | docker load
 docker run -d --name digitdns-agent --pull never --network host \
   --restart unless-stopped -v /opt/digitdns-agent:/data \
-  ghcr.io/digitrob/digitdns-agent:5.14.1 \
+  ghcr.io/digitrob/digitdns-agent:5.15.0 \
   -hub 'https://panel.example.com:8080/ADMIN_PATH' \
   -key 'AGENT_ID:SECRET' -listen :80,:443 \
   -state /data/agent-state.json
@@ -267,10 +273,16 @@ sudo journalctl -u digitdns-agent -f
 Running as root is only for binding ports 80/443. The agent exposes no admin
 surface.
 
-### First run without `-key` (enrolment token)
+### First run without `-key` (legacy enrolment token)
 
-If you created the agent before the key was shown, or your deployment process
-hands out a one-time token instead, run once with `-token`:
+The normal flow is **Add agent** in the hub panel: it returns an `id:secret`
+agent key immediately, and the dashboard's Docker/Compose snippets pass that
+key with `-key`. No enrolment token is needed, and the dashboard does not mint
+one. The token path below remains for standalone deployments that obtain an
+`agt_…` token from their own provisioning process; it is one-use and expires
+after 15 minutes.
+
+If your deployment process hands out a one-time token instead, run once with `-token`:
 
 ```bash
 digitdns-agent -hub 'https://panel.example.com:8080/ADMIN_PATH' \
@@ -295,7 +307,7 @@ On the hub card:
 In the agent log:
 
 ```
-[agent] v5.14.1-stable · country DE · IPv6 on · public IPv6 2001:db8::2 · listening :80,:443 · dialling http :80 / https :443
+[agent] v5.15.0-stable · country DE · IPv6 on · public IPv6 2001:db8::2 · listening :80,:443 · dialling http :80 / https :443
 [agent] 2 hosts allowed · 3 client entries · private guard blocked
 ```
 
@@ -333,10 +345,10 @@ store. They are part of the rules API and survive a partial save.
 
 | Control | Effect |
 | :--- | :--- |
-| Edit | Change name, country, the reported public IPv4/IPv6, or the per-agent IPv6 opt-in. |
+| Edit | Change name, country, the reported public IPv4/IPv6, the per-agent IPv6 opt-in, or paste a replacement key in the Agent key field. |
 | Pause / play | Disable or re-enable the agent. Disabled agents are not selected for DNS answers. |
 | Rotate key | Issue a new key. The old key stops working immediately. |
-| Copy key | Return the encrypted clear-key copy. A legacy key answers 409 and must be rotated once. |
+| Copy key | Return the encrypted clear-key copy from the card or the edit form. A legacy key answers 409 and must be rotated once. |
 | Delete | Remove the agent and prune every domain/service assignment that pointed at it. |
 | Test connection | TCP connect to the relay port, store `ping_ms` / `ping_at`, update the badge. |
 
@@ -361,6 +373,15 @@ Replace `/usr/local/bin/digitdns-agent` and restart the unit.
 3. The old key is invalid as soon as rotation returns; the card will go offline
    until the agent presents the new one.
 
+### Use one agent on several hubs
+
+1. Copy the `id:secret` key from the first hub's Agent key field.
+2. On the other hub, add an agent and paste that key into the Agent key field, or
+   open an existing agent and paste it there to replace the local credential.
+3. The pasted id becomes the agent id on this hub; its domain and service
+   assignments move with it. The box keeps the same `-key` value and heartbeats
+   to both hubs.
+
 ### Back up
 
 The only state is the state file:
@@ -384,7 +405,7 @@ then stop and remove the container or unit and its state directory.
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
-| `-hub` | — | Hub base URL including the hidden admin path. |
+| `-hub` | — | One hub URL, or comma-separated hub URLs, each including its hidden admin path. |
 | `-key` | — | Agent key in `id:secret` form. Cached in the state file. |
 | `-token` | — | One-time enrolment token, if your flow uses one. |
 | `-listen` | `:80,:443` | Comma-separated listen addresses. |
@@ -451,8 +472,8 @@ The control plane is also available over v3:
 | Method | Route | Purpose |
 | :--- | :--- | :--- |
 | `GET` | `/api/v3/agents` | List agents. Never includes a clear key. |
-| `POST` | `/api/v3/agents` | Create; returns the agent and its key once. |
-| `PUT` | `/api/v3/agents/{id}` | Edit name, country, public IPv4. |
+| `POST` | `/api/v3/agents` | Create; returns the agent and its key once. Accepts `agent_key` to register an existing `id:secret`. |
+| `PUT` | `/api/v3/agents/{id}` | Edit details. An optional `agent_key` replaces the credential and adopts its id, moving assignments. |
 | `DELETE` | `/api/v3/agents/{id}` | Delete and prune assignments. |
 | `POST` | `/api/v3/agents/{id}/enable` · `disable` | Enable or disable. |
 | `POST` | `/api/v3/agents/{id}/rotate-key` | Rotate and return the new key. |

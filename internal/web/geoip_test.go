@@ -4,6 +4,8 @@ package web
 // the settings view.
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -125,5 +127,42 @@ func TestGeoIPUpdateHandlerDownloads(t *testing.T) {
 	}
 	if got := ws.countryOfServer(); got != "NL" {
 		t.Errorf("country after update = %q, want NL", got)
+	}
+}
+
+func TestGeoIPUpdateIgnoresBrowserCancellation(t *testing.T) {
+	ws, _, cleanup := setupTestWebServer(t)
+	defer cleanup()
+
+	body, err := os.ReadFile(filepath.Join("..", "geoip", "testdata", "country.mmdb"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	ws.SetGeoIP(geoip.New(dir, srv.URL))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/geoip/update", nil).WithContext(ctx)
+	cancel()
+
+	w := httptest.NewRecorder()
+	ws.handleGeoIPUpdate(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("update with cancelled browser request = %d: %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, geoip.FileName)); err != nil {
+		t.Errorf("database was not written: %v", err)
+	}
+}
+
+func TestFriendlyGeoIPUpdateErrorHidesContextPlumbing(t *testing.T) {
+	got := friendlyGeoIPUpdateError(fmt.Errorf(`Get "https://mirror.example/country.mmdb": context canceled`))
+	if got != "the GeoIP update did not finish in time — try again" {
+		t.Fatalf("friendly error = %q", got)
 	}
 }

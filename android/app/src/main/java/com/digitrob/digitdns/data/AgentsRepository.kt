@@ -7,6 +7,7 @@ import com.digitrob.digitdns.core.network.AgentsApi
 import com.digitrob.digitdns.domain.model.AgentTestResult
 import com.digitrob.digitdns.domain.model.CreatedAgent
 import com.digitrob.digitdns.domain.model.RelayAgentInfo
+import com.digitrob.digitdns.domain.model.UpdatedAgent
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,6 +33,17 @@ class AgentsRepository @Inject constructor(
         )
     }
 
+    /** Register an agent key issued by another hub, so one box can relay for both. */
+    suspend fun importAgent(name: String, country: String, agentKey: String): CreatedAgent {
+        val response = api.create(
+            AgentCreateRequest(name = name, country = country, agentKey = agentKey),
+        )
+        return CreatedAgent(
+            agent = response.agent?.let(RelayAgentInfo::from) ?: error("the server returned no agent"),
+            key = response.key,
+        )
+    }
+
     suspend fun update(
         id: String,
         name: String,
@@ -39,7 +51,8 @@ class AgentsRepository @Inject constructor(
         publicIp: String,
         publicIpv6: String,
         ipv6Enabled: Boolean,
-    ): RelayAgentInfo {
+        agentKey: String,
+    ): UpdatedAgent {
         val response = api.update(
             id,
             AgentUpdateRequest(
@@ -48,9 +61,13 @@ class AgentsRepository @Inject constructor(
                 publicIp = publicIp,
                 publicIpv6 = publicIpv6,
                 ipv6Enabled = ipv6Enabled,
+                agentKey = agentKey.ifBlank { null },
             ),
         )
-        return response.agent?.let(RelayAgentInfo::from) ?: error("the server returned no agent")
+        return UpdatedAgent(
+            agent = response.agent?.let(RelayAgentInfo::from) ?: error("the server returned no agent"),
+            key = response.key,
+        )
     }
 
     suspend fun delete(id: String) {

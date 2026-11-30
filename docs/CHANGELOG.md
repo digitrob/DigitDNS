@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.15.0] — domains that carry their services
+
+### Added
+- **Export selected domains with services.** The proxied bulk bar writes a compact JSON bundle containing the selected domains plus only the service definitions, icons and domain links they reference. The full configuration export gains explicit `format`/`schema` markers and still contains the same service metadata.
+- **Service-preserving bulk import.** DigitDNS JSON exports and selected-domain bundles restore service names and favicons. Conflicts merge safely: exact matches are reused, same-name services under another ID are reused, colliding IDs become `-import` services, and existing names/icons are never overwritten. Relay agent assignments are ignored because they are instance-specific.
+- **Paused domains travel with selected bundles.** A paused domain is exported in `custom_proxied_disabled` with its service label and Added stamp, previewed alongside active domains, and imported back as paused.
+- **Paste an existing agent key.** The web and Android Relay Agents forms accept an `id:secret` key from another server, so one relay box can be registered with more than one DigitDNS hub without rotating its credential. The same key is idempotent when adding; an occupied id with a different secret is refused.
+- **The web Agent key field is now a real key control.** Copy fetches the saved key, Rotate replaces it, Generate new clears the field on create, and pasting an `id:secret` replaces the credential in place. A pasted key from another hub adopts its id in the same transaction, and domain/service assignments follow it.
+- **One agent process can serve several hubs.** `-hub` accepts comma-separated URLs; each hub keeps its own catalogue and the agent applies their union, so the same key can be registered on two servers without running two agents. The generated Docker and Compose commands include an optional **Additional hub URLs** field.
+- **GeoIP database date is visible.** The card shows `GeoIP database: <date> · updates daily` and the tooltip uses the same wording as Android, including the unavailable state.
+
+### Fixed
+- **Saved relay hubs are read-only egress-like cards.** Add/Edit opens one modal; validation errors stay visible in the dialog, the save button is re-enabled in a `finally` block, and a successful save closes the dialog and repaints the cards. A background poll can no longer leave an editable form behind.
+- **Removed the misleading “Enrolment token (first time only)” field** from the web and Android relay hub forms. The normal credential is the long-lived agent key (`id:secret`); `/agent/enrol` and the one-time token remain supported for legacy standalone agents.
+- **Egress Options counts relay agents.** Healthy and failed totals, traffic and the card summary now include relay agents as well as local SOCKS5/WireGuard egresses; `fail-closed` remains local-only.
+- **Relay traffic is attributed again.** A catalogue client named `any` is mapped to the relay hub's policy, so heartbeats report real bytes instead of zeros.
+- **Saved hub cards match relay-agent cards.** The glass-panel shell, header rhythm, side rail and key row are shared with the agent cards; the hub stays read-only and keeps Test connection, the persisted ping badge and all edit/copy/toggle/delete actions.
+- **Manual GeoIP refresh finishes in the background.** A browser that navigates away no longer cancels the update; a slow mirror reports a friendly timeout instead of a context error.
+
+### Android
+- The hub/relay-mode card is now a read-only card with a dialog for add/edit, matching the egress cards; saving closes the form instead of leaving a live Save button behind.
+- The Relay Agents add/edit dialog owns the key workflow: blank generates a new key on create, and a pasted `id:secret` registers that exact agent.
+- **Logging back into a saved server keeps its friendly name.** The login form has no name field, so re-authenticating no longer clears a name set in the server list.
+- `android-v5.15.0`, version code 604.
+
+---
+
 ## 🏷️ [v5.14.1] — DoT crash fix, certificate card, and background fetches that finish
 
 A patch release for 5.14.0's first-run wizard.

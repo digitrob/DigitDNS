@@ -33,9 +33,18 @@ func TestConfigExportOmitsSecrets(t *testing.T) {
 			t.Errorf("export includes access.%s", key)
 		}
 	}
-	for _, key := range []string{"version", "dns", "rules", "filtering", "filter_lists", "subscription"} {
+	for _, key := range []string{"format", "schema", "version", "dns", "rules", "filtering", "filter_lists", "subscription"} {
 		if _, ok := export[key]; !ok {
 			t.Errorf("export is missing %q", key)
+		}
+	}
+	if export["format"] != "digitdns-config" {
+		t.Errorf("format = %v, want digitdns-config", export["format"])
+	}
+	rules, _ := export["rules"].(map[string]any)
+	for _, key := range []string{"services", "domain_services", "service_icons", "custom_proxied"} {
+		if _, ok := rules[key]; !ok {
+			t.Errorf("export rules is missing %q", key)
 		}
 	}
 }

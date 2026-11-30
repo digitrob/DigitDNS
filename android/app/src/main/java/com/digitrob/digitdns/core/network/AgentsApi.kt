@@ -70,6 +70,8 @@ data class AgentDto(
     @SerialName("catalogue_revision") val catalogueRevision: String = "",
     /** Age of that applied revision, computed by the hub when it answered. */
     @SerialName("sync_age_seconds") val syncAgeSeconds: Long = 0,
+    /** When that revision changed. Older hubs omit it; the panel falls back to the age. */
+    @SerialName("catalogue_synced_at") val catalogueSyncedAt: String = "",
 )
 
 @Serializable
@@ -80,6 +82,8 @@ data class AgentsResponse(
 @Serializable
 data class AgentEnvelope(
     val agent: AgentDto? = null,
+    /** Present only when the update replaced the key with a pasted id:secret. */
+    val key: String? = null,
 )
 
 @Serializable
@@ -97,6 +101,8 @@ data class AgentKey(
 data class AgentCreateRequest(
     val name: String = "",
     val country: String,
+    /** Paste an id:secret from another hub to register the same agent here. */
+    @SerialName("agent_key") val agentKey: String? = null,
 )
 
 @Serializable
@@ -110,6 +116,8 @@ data class AgentUpdateRequest(
     // default.
     @SerialName("public_ipv6") val publicIpv6: String? = null,
     @SerialName("ipv6_enabled") val ipv6Enabled: Boolean? = null,
+    /** Paste an id:secret to replace the key; null keeps the current one. */
+    @SerialName("agent_key") val agentKey: String? = null,
 )
 
 /** The result of the real TCP test; [ok] is false with [error] on a failed connect. */

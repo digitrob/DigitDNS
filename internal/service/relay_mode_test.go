@@ -6,12 +6,67 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
+	"digitdns/internal/agent"
 	"digitdns/internal/core/proxy"
 	"digitdns/internal/database"
 )
+
+func policyForHubClients(t *testing.T, clients ...[]string) *multiRelayPolicy {
+	t.Helper()
+	m := &RelayModeManager{globalEnabled: true, hubs: map[string]*relayHub{}}
+	for i, list := range clients {
+		id := "hub-" + string(rune('a'+i))
+		m.order = append(m.order, id)
+		m.hubs[id] = &relayHub{settings: database.RelayHubSettings{
+			Enabled: true,
+			Hosts:   []string{"example.com"},
+			Clients: append([]string(nil), list...),
+		}}
+	}
+	m.rebuildPolicyLocked()
+	return m.policy
+}
+
+func TestMultiRelayPolicyAnyClient(t *testing.T) {
+	policy := policyForHubClients(t, []string{"any"})
+	hub, ok := policy.ForClient(net.ParseIP("203.0.113.9"))
+	if !ok || hub.HubID() != "hub-a" {
+		t.Fatalf("allow-all client was not attributed to the default hub: hub=%v ok=%v", hub, ok)
+	}
+}
+
+func TestMultiRelayPolicyExplicitClientWinsOverAny(t *testing.T) {
+	policy := policyForHubClients(t, []string{"192.0.2.10"}, []string{"any"})
+	hub, ok := policy.ForClient(net.ParseIP("192.0.2.10"))
+	if !ok || hub.HubID() != "hub-a" {
+		t.Fatalf("explicit client lost to the any hub: hub=%v ok=%v", hub, ok)
+	}
+	hub, ok = policy.ForClient(net.ParseIP("203.0.113.9"))
+	if !ok || hub.HubID() != "hub-b" {
+		t.Fatalf("unmatched client did not use the any hub: hub=%v ok=%v", hub, ok)
+	}
+}
+
+func TestMultiRelayPolicyAmbiguousAnyRefused(t *testing.T) {
+	policy := policyForHubClients(t, []string{"any"}, []string{"any"})
+	if hub, ok := policy.ForClient(net.ParseIP("203.0.113.9")); ok {
+		t.Fatalf("ambiguous any hubs must be refused, got %s", hub.HubID())
+	}
+}
+
+func TestCatalogueDomainCount(t *testing.T) {
+	got := CatalogueDomainCount([]string{
+		"example.com", "*.example.com", "EXAMPLE.COM.", "wild.example.net",
+		"*.wild.example.net", "*.only.example.org", "", "  ",
+	})
+	if got != 3 {
+		t.Fatalf("unique catalogue domains = %d, want 3", got)
+	}
+}
 
 func TestRelayModeManagerSyncsAndHeartbeats(t *testing.T) {
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +114,7 @@ func TestRelayModeManagerSyncsAndHeartbeats(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		view := manager.Status()
-		if view.Online && view.Hosts == 1 && view.Clients == 1 {
+		if view.Online && view.Hosts == 1 && view.Domains == 1 && view.Clients == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -81,5 +136,99 @@ func TestRelayModeManagerSyncsAndHeartbeats(t *testing.T) {
 	}
 	if latency <= 0 {
 		t.Fatalf("relay mode test latency = %v, want a measured duration", latency)
+	}
+	view := manager.Status()
+	if view.LastTestMs <= 0 || view.LastTestAt.IsZero() {
+		t.Fatalf("relay mode test was not retained for the card: %+v", view)
+	}
+
+	// A cancelled panel request must not leak into the catalogue fetch. The
+	// server test used to surface as "context canceled" when the UI repainted.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := manager.Test(cancelled); err != nil {
+		t.Fatalf("relay mode test with cancelled caller context: %v", err)
+	}
+}
+
+func TestRelayModeMirrorsHealthyLocalAgentsToLinkedHub(t *testing.T) {
+	type heartbeat struct {
+		key      string
+		version  string
+		publicIP string
+		revision string
+		mirrored bool
+	}
+	var (
+		mu   sync.Mutex
+		seen []heartbeat
+	)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/heartbeat" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Version           string `json:"version"`
+			PublicIP          string `json:"public_ip"`
+			CatalogueRevision string `json:"catalogue_revision"`
+			Mirrored          bool   `json:"mirrored"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		seen = append(seen, heartbeat{
+			key: r.Header.Get("X-Agent-Key"), version: body.Version,
+			publicIP: body.PublicIP, revision: body.CatalogueRevision,
+			mirrored: body.Mirrored,
+		})
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"config_revision": `"v1"`})
+	}))
+	defer remote.Close()
+
+	db := egressTestDB(t)
+	live, key, err := db.CreateAgent("DE", "Germany")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.TouchAgent(live.ID, "v5.14.1-stable", "77.90.63.9", "", 443, 12, 34, `"v-local"`); err != nil {
+		t.Fatal(err)
+	}
+	// An agent that never checked in must not be reported as alive elsewhere.
+	if _, _, err := db.CreateAgent("FR", "Never seen"); err != nil {
+		t.Fatal(err)
+	}
+	// A heartbeat already forwarded by another hub must stop here, otherwise an
+	// outage would ping-pong between linked hubs and never look offline.
+	forwarded, _, err := db.CreateAgent("IT", "Forwarded")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.TouchAgent(forwarded.ID, "v5.14.2-stable", "198.51.100.4", "", 443, 1, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewRelayModeManager(db, nil, 443, func() string { return "" }, nil)
+	manager.mirrorAgentHeartbeats(context.Background(), agent.NewHub(remote.URL))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 {
+		t.Fatalf("mirrored %d heartbeats, want 1: %+v", len(seen), seen)
+	}
+	if seen[0].key != key {
+		t.Fatalf("mirrored key = %q, want %q", seen[0].key, key)
+	}
+	if seen[0].version != "v5.14.1-stable" {
+		t.Fatalf("mirrored version = %q", seen[0].version)
+	}
+	if seen[0].publicIP != "77.90.63.9" {
+		t.Fatalf("mirrored public IP = %q, want the agent's own address", seen[0].publicIP)
+	}
+	if seen[0].revision != "" {
+		t.Fatalf("mirrored catalogue revision = %q, want empty", seen[0].revision)
+	}
+	if !seen[0].mirrored {
+		t.Fatal("mirrored heartbeat was not marked, so the remote would forward it again")
 	}
 }

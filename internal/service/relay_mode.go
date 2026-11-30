@@ -34,6 +34,9 @@ type RelayModeManager struct {
 	policy        *multiRelayPolicy
 	cancel        context.CancelFunc
 	wg            sync.WaitGroup
+	// mirrorErrors suppresses a repeated remote rejection every 30 s. The key is
+	// hub URL + agent id, so one missing import cannot spam the log.
+	mirrorErrors map[string]string
 }
 
 type relayHub struct {
@@ -41,6 +44,8 @@ type relayHub struct {
 	online        bool
 	lastHeartbeat time.Time
 	lastError     string
+	lastTestMs    float64
+	lastTestAt    time.Time
 	policy        *relayModePolicy
 	cancel        context.CancelFunc
 }
@@ -57,10 +62,13 @@ type RelayModeView struct {
 	Country       string    `json:"country,omitempty"`
 	IPv6Enabled   bool      `json:"ipv6_enabled"`
 	Hosts         int       `json:"hosts"`
+	Domains       int       `json:"domains"`
 	Clients       int       `json:"clients"`
 	Online        bool      `json:"online"`
 	LastSync      time.Time `json:"last_sync,omitempty"`
 	LastHeartbeat time.Time `json:"last_heartbeat,omitempty"`
+	LastTestMs    float64   `json:"last_test_ms,omitempty"`
+	LastTestAt    time.Time `json:"last_test_at,omitempty"`
 	LastError     string    `json:"last_error,omitempty"`
 	RelayBytesIn  uint64    `json:"relay_bytes_in"`
 	RelayBytesOut uint64    `json:"relay_bytes_out"`
@@ -81,6 +89,7 @@ func NewRelayModeManager(
 		db: db, proxy: sni, relayPort: relayPort,
 		publicIPv6: publicIPv6, localHostAllowed: localHostAllowed,
 		hubs: map[string]*relayHub{}, globalEnabled: true,
+		mirrorErrors: map[string]string{},
 	}
 }
 
@@ -117,6 +126,13 @@ type multiRelayPolicy struct {
 	ambiguous map[string]bool
 }
 
+// relayAnyClientKey is the byClient slot for a hub whose catalogue says
+// "any". It can never collide with ip.String(), so an explicit client rule
+// always wins over the hub-wide default. Two hubs declaring "any" are marked
+// ambiguous and refused instead of silently attributing traffic to whichever
+// hub happened to be compiled first.
+const relayAnyClientKey = "any"
+
 func (p *multiRelayPolicy) Enabled() bool { return p != nil && len(p.hubs) > 0 }
 func (p *multiRelayPolicy) ForClient(ip net.IP) (proxy.RelayHostPolicy, bool) {
 	if p == nil || ip == nil {
@@ -126,7 +142,13 @@ func (p *multiRelayPolicy) ForClient(ip net.IP) (proxy.RelayHostPolicy, bool) {
 	if p.ambiguous[key] {
 		return nil, false
 	}
-	hub := p.byClient[key]
+	if hub := p.byClient[key]; hub != nil {
+		return hub, true
+	}
+	if p.ambiguous[relayAnyClientKey] {
+		return nil, false
+	}
+	hub := p.byClient[relayAnyClientKey]
 	if hub == nil {
 		return nil, false
 	}
@@ -328,11 +350,17 @@ func (m *RelayModeManager) rebuildPolicyLocked() {
 		}
 		h.policy = p
 		for _, raw := range h.settings.Clients {
-			ip := net.ParseIP(strings.TrimSpace(raw))
-			if ip == nil {
-				continue
+			raw = strings.TrimSpace(raw)
+			key := raw
+			if key == "any" {
+				key = relayAnyClientKey
+			} else {
+				ip := net.ParseIP(raw)
+				if ip == nil {
+					continue
+				}
+				key = ip.String()
 			}
-			key := ip.String()
 			if prev, ok := byClient[key]; ok && prev != p {
 				ambiguous[key] = true
 				continue
@@ -441,6 +469,14 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 			ipv6 = m.publicIPv6()
 		}
 		_, err := hub.Heartbeat(key, version.Display(), m.relayPort, in, out, ipv6, settings.CatalogueETag)
+		if err == nil {
+			// A hub link is an explicit operator trust relationship. Forward the
+			// health of locally registered agents that the remote hub also knows
+			// (same imported key), so an agent that only heartbeats here still
+			// appears online on the other hub. Its catalogue revision is left
+			// empty: it belongs to this hub's catalogue, not the remote one.
+			m.mirrorAgentHeartbeats(ctx, hub)
+		}
 		m.mu.Lock()
 		h = m.hubs[id]
 		if h != nil {
@@ -463,6 +499,59 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 			_ = m.saveHubs(m.snapshotHubs())
 		}
 		timer.Reset(30 * time.Second)
+	}
+}
+
+// mirrorAgentHeartbeats forwards the real heartbeat of every healthy local
+// agent to a hub this server already relays to. The remote accepts it only when
+// the same id:secret is registered there, so an agent can be seen on several
+// hubs even when its process was started before multi-hub support existed.
+func (m *RelayModeManager) mirrorAgentHeartbeats(ctx context.Context, remote *agent.Hub) {
+	agents, err := m.db.ListAgents()
+	if err != nil {
+		log.Printf("[Relay Mode] could not list agents to mirror to %s: %v", remote.BaseURL, err)
+		return
+	}
+	now := time.Now()
+	for _, a := range agents {
+		if ctx.Err() != nil {
+			return
+		}
+		if !a.Enabled || a.HeartbeatMirrored || a.LastSeen.IsZero() || now.Sub(a.LastSeen) > AgentOnlineFor {
+			continue
+		}
+		key, err := m.db.AgentKey(a.ID)
+		if err != nil || key == "" {
+			// Older agents have no stored clear key; only the operator can restore
+			// one by rotating or pasting the key again.
+			continue
+		}
+		port := a.RelayPort
+		if port == 0 {
+			port = 443
+		}
+		_, err = remote.HeartbeatMirrored(key, a.Version, a.PublicIP, a.PublicIPv6, port, a.BytesIn, a.BytesOut, "")
+		m.noteMirrorResult(remote.BaseURL+"|"+a.ID, err)
+	}
+}
+
+func (m *RelayModeManager) noteMirrorResult(key string, err error) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mirrorErrors == nil {
+		m.mirrorErrors = map[string]string{}
+	}
+	previous := m.mirrorErrors[key]
+	if message == previous {
+		return
+	}
+	m.mirrorErrors[key] = message
+	if message != "" {
+		log.Printf("[Relay Mode] agent status mirror %s: %s", key, message)
 	}
 }
 
@@ -499,6 +588,23 @@ func (m *RelayModeManager) persistHubError(id string, err error) {
 	_ = m.saveHubs(m.snapshotHubs())
 }
 
+// CatalogueDomainCount turns a catalogue host allowlist into the number of
+// domains an operator recognises. The hub sends both `example.com` and
+// `*.example.com` for a plain assignment, so counting raw entries roughly
+// doubles the visible number; collapsing the pair keeps the card honest.
+func CatalogueDomainCount(hosts []string) int {
+	seen := make(map[string]struct{}, len(hosts))
+	for _, host := range hosts {
+		domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+		domain = strings.TrimPrefix(domain, "*.")
+		if domain == "" {
+			continue
+		}
+		seen[domain] = struct{}{}
+	}
+	return len(seen)
+}
+
 // Statuses returns every hub view, in creation order.
 func (m *RelayModeManager) Statuses() []RelayModeView {
 	if m == nil {
@@ -521,8 +627,10 @@ func (m *RelayModeManager) Statuses() []RelayModeView {
 			HubURL: h.settings.HubURL, AgentID: h.settings.AgentID,
 			AgentKeySet: h.settings.AgentKey != "", Country: h.settings.Country,
 			IPv6Enabled: h.settings.IPv6Enabled, Hosts: len(h.settings.Hosts),
+			Domains: CatalogueDomainCount(h.settings.Hosts),
 			Clients: len(h.settings.Clients), Online: h.online,
 			LastSync: h.settings.LastSync, LastHeartbeat: h.lastHeartbeat,
+			LastTestMs: h.lastTestMs, LastTestAt: h.lastTestAt,
 			LastError: h.lastError, RelayBytesIn: in, RelayBytesOut: outBytes,
 			RelayPort: m.relayPort,
 		})
@@ -548,7 +656,12 @@ func (m *RelayModeManager) Test(ctx context.Context) (time.Duration, error) {
 	return m.TestHub(ctx, views[0].ID)
 }
 
-func (m *RelayModeManager) TestHub(ctx context.Context, id string) (time.Duration, error) {
+// TestHub performs a real catalogue request against one hub. The operator's
+// HTTP request context is deliberately ignored: a browser navigation or poll
+// repaint must not turn an in-flight test into "context canceled". The test
+// owns a bounded background context instead, and stores the measured latency
+// so the card keeps showing it after the next refresh.
+func (m *RelayModeManager) TestHub(_ context.Context, id string) (time.Duration, error) {
 	if m == nil {
 		return 0, fmt.Errorf("relay mode is unavailable")
 	}
@@ -562,16 +675,20 @@ func (m *RelayModeManager) TestHub(ctx context.Context, id string) (time.Duratio
 	if settings.HubURL == "" || settings.AgentKey == "" {
 		return 0, fmt.Errorf("relay mode is not enabled")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
 	if _, _, _, err := agent.NewHub(settings.HubURL).FetchConditional(ctx, settings.AgentKey, "", 0); err != nil {
 		return 0, err
 	}
-	return time.Since(start), nil
+	latency := time.Since(start)
+	if h != nil {
+		m.mu.Lock()
+		h.lastTestMs = float64(latency.Microseconds()) / 1000.0
+		h.lastTestAt = time.Now().UTC()
+		m.mu.Unlock()
+	}
+	return latency, nil
 }
 
 // Enroll exchanges a one-time hub token for an agent key.

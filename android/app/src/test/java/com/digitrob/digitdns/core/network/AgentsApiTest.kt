@@ -61,6 +61,7 @@ class AgentsApiTest {
             publicIp = "127.0.0.1",
             publicIpv6 = "2001:db8::2",
             ipv6Enabled = false,
+            agentKey = "",
         )
 
         val recorded = server.takeRequest()
@@ -70,8 +71,33 @@ class AgentsApiTest {
             """{"name":"Test Agent","country":"DE","public_ip":"127.0.0.1","public_ipv6":"2001:db8::2","ipv6_enabled":false}""",
             recorded.body.readUtf8(),
         )
-        assertEquals("2001:db8::2", updated.publicIpv6)
-        assertFalse(updated.ipv6Enabled)
+        assertEquals("2001:db8::2", updated.agent.publicIpv6)
+        assertFalse(updated.agent.ipv6Enabled)
+    }
+
+    @Test
+    fun updateSendsThePastedKeyAndMapsTheReturnedOne() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"agent":{"id":"imported-id","name":"Test Agent","country":"DE"},
+                "key":"imported-id:pasted-secret"}""",
+            ),
+        )
+
+        val updated = repo.update(
+            id = "a1",
+            name = "Test Agent",
+            country = "DE",
+            publicIp = "",
+            publicIpv6 = "",
+            ipv6Enabled = true,
+            agentKey = "imported-id:pasted-secret",
+        )
+
+        val recorded = server.takeRequest()
+        assertTrue(recorded.body.readUtf8().contains("\"agent_key\":\"imported-id:pasted-secret\""))
+        assertEquals("imported-id", updated.agent.id)
+        assertEquals("imported-id:pasted-secret", updated.key)
     }
 
     @Test

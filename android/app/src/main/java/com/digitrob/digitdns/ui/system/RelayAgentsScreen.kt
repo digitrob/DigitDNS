@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Pause
@@ -36,15 +37,20 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +81,7 @@ import com.digitrob.digitdns.core.network.EgressSaveRequest
 import com.digitrob.digitdns.core.network.RelayModeDto
 import com.digitrob.digitdns.core.network.RelayModeTestResponse
 import com.digitrob.digitdns.domain.model.EgressInfo
+import com.digitrob.digitdns.domain.model.egressSummaryCounts
 import com.digitrob.digitdns.domain.model.RelayAgentInfo
 import com.digitrob.digitdns.domain.model.egressTrafficLabel
 import com.digitrob.digitdns.domain.model.relayRelativeAge
@@ -94,6 +102,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+private const val ImportedKeyMaxIdLength = 64
+private const val ImportedKeyMaxSecretLength = 256
+private val importedKeyIdRegex = Regex("[A-Za-z0-9_-]+")
+
+@Suppress("ReturnCount")
+private fun importedAgentKeyIsValid(raw: String): Boolean {
+    val parts = raw.trim().split(":", limit = 2)
+    if (parts.size != 2) return false
+    val id = parts[0].trim()
+    val secret = parts[1].trim()
+    if (id.isBlank() || secret.isBlank()) return false
+    if (id.length > ImportedKeyMaxIdLength || secret.length > ImportedKeyMaxSecretLength) return false
+    if (!importedKeyIdRegex.matches(id)) return false
+    return secret.none { it.isWhitespace() || it == ':' }
+}
 
 /**
  * Settings → Relay Agents: the agent catalogue, shaped like a client card.
@@ -120,6 +144,8 @@ fun RelayAgentsScreen(
     var creatingEgressKind by remember { mutableStateOf<String?>(null) }
     var editingEgress by remember { mutableStateOf<EgressInfo?>(null) }
     var deletingEgress by remember { mutableStateOf<EgressInfo?>(null) }
+    var creatingRelayHub by remember { mutableStateOf(false) }
+    var editingRelayHub by remember { mutableStateOf<RelayModeDto?>(null) }
     val onlineCount = state.agents.count { it.isOnline() }
 
     LaunchedEffect(state.message) {
@@ -170,7 +196,7 @@ fun RelayAgentsScreen(
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        EgressSummary(state.egresses)
+                        EgressSummary(state.egresses, state.agents)
                         if (state.agents.isNotEmpty()) {
                             Text(
                                 text = stringResource(
@@ -188,40 +214,49 @@ fun RelayAgentsScreen(
                 }
 
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // The switch reads a server setting; painting it before
-                        // the first load shows the default and then flips it.
-                        if (!state.isLoading) {
-                            RelayGlobalSwitch(
-                                enabled = state.relayGlobalEnabled,
-                                onChange = viewModel::setRelayGlobal,
-                            )
-                        }
-                        state.relayHubs.forEach { hub ->
-                            RelayModeCard(
-                                hub = hub,
-                                isNew = false,
-                                saving = state.relaySavingId == hub.id,
-                                testing = state.relayTestingId == hub.id,
-                                testResult = state.relayTests[hub.id],
-                                onSave = { name, enabled, url, key, token ->
-                                    viewModel.saveRelayHub(hub.id, name, enabled, url, key, token)
-                                },
-                                onTest = { viewModel.testRelayHub(hub.id) },
-                                onDelete = { viewModel.deleteRelayHub(hub.id) },
-                            )
-                        }
+                    EgressSectionHeader(
+                        title = "This Server as Relay",
+                        body = "Let another DigitDNS instance use this server as a relay agent. " +
+                            "Local proxying keeps the same 80/443 listeners.",
+                        action = "Add hub",
+                        onAdd = { creatingRelayHub = true },
+                    )
+                }
+
+                // The switch reads a server setting; painting it before the first
+                // load shows the default and then flips it.
+                if (!state.isLoading) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        RelayGlobalSwitch(
+                            enabled = state.relayGlobalEnabled,
+                            onChange = viewModel::setRelayGlobal,
+                        )
+                    }
+                }
+                if (state.relayHubs.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyEgress("No hubs yet. Add one to let another server relay through this one.")
+                    }
+                } else {
+                    items(state.relayHubs, key = { "hub-" + it.id }) { hub ->
                         RelayModeCard(
-                            hub = null,
-                            isNew = true,
-                            saving = state.relaySavingId == "new",
-                            testing = false,
-                            testResult = null,
-                            onSave = { name, enabled, url, key, token ->
-                                viewModel.saveRelayHub("", name, enabled, url, key, token)
+                            hub = hub,
+                            saving = state.relaySavingId == hub.id,
+                            testing = state.relayTestingId == hub.id,
+                            testResult = state.relayTests[hub.id],
+                            onEdit = { editingRelayHub = hub },
+                            onToggle = { enabled ->
+                                viewModel.saveRelayHub(
+                                    hub.id,
+                                    hub.name,
+                                    enabled,
+                                    hub.hubUrl,
+                                    "",
+                                )
                             },
-                            onTest = {},
-                            onDelete = {},
+                            onTest = { viewModel.testRelayHub(hub.id) },
+                            onCopyKey = { viewModel.copyRelayHubKey(hub.id) },
+                            onDelete = { viewModel.deleteRelayHub(hub.id) },
                         )
                     }
                 }
@@ -343,8 +378,8 @@ fun RelayAgentsScreen(
             agent = null,
             saving = state.isSaving,
             onDismiss = { creating = false },
-            onSave = { name, country, _, _, _ ->
-                viewModel.create(name, country)
+            onSave = { name, country, _, _, _, agentKey ->
+                viewModel.create(name, country, agentKey)
                 creating = false
             },
         )
@@ -355,8 +390,8 @@ fun RelayAgentsScreen(
             agent = agent,
             saving = state.isSaving,
             onDismiss = { editing = null },
-            onSave = { name, country, publicIp, publicIpv6, ipv6Enabled ->
-                viewModel.update(agent.id, name, country, publicIp, publicIpv6, ipv6Enabled)
+            onSave = { name, country, publicIp, publicIpv6, ipv6Enabled, agentKey ->
+                viewModel.update(agent.id, name, country, publicIp, publicIpv6, ipv6Enabled, agentKey)
                 editing = null
             },
         )
@@ -426,6 +461,36 @@ fun RelayAgentsScreen(
         )
     }
 
+    if (creatingRelayHub) {
+        RelayHubFormDialog(
+            hub = null,
+            saving = state.relaySavingId == "new",
+            testing = false,
+            testResult = null,
+            onTest = {},
+            onDismiss = { creatingRelayHub = false },
+            onSave = { name, enabled, url, key ->
+                viewModel.saveRelayHub("", name, enabled, url, key)
+                creatingRelayHub = false
+            },
+        )
+    }
+
+    editingRelayHub?.let { hub ->
+        RelayHubFormDialog(
+            hub = hub,
+            saving = state.relaySavingId == hub.id,
+            testing = state.relayTestingId == hub.id,
+            testResult = state.relayTests[hub.id],
+            onTest = { viewModel.testRelayHub(hub.id) },
+            onDismiss = { editingRelayHub = null },
+            onSave = { name, enabled, url, key ->
+                viewModel.saveRelayHub(hub.id, name, enabled, url, key)
+                editingRelayHub = null
+            },
+        )
+    }
+
     state.revealedKey?.let { revealed ->
         PanelDialog(
             onDismissRequest = viewModel::dismissKey,
@@ -484,153 +549,250 @@ private fun RelayGlobalSwitch(enabled: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+/** Read-only hub card. Editing and saving happen in [RelayHubFormDialog], the
+ * same pattern the relay-agent and SOCKS5/WireGuard sections use, so a saved
+ * hub no longer leaves an editable form and its Save button on the page. */
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun RelayModeCard(
-    hub: RelayModeDto?,
-    isNew: Boolean,
+    hub: RelayModeDto,
     saving: Boolean,
     testing: Boolean,
     testResult: RelayModeTestResponse?,
-    onSave: (String, Boolean, String, String, String) -> Unit,
+    onEdit: () -> Unit,
+    onToggle: (Boolean) -> Unit,
     onTest: () -> Unit,
+    onCopyKey: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var name by remember(hub?.name) { mutableStateOf(hub?.name.orEmpty()) }
-    var url by remember(hub?.hubUrl) { mutableStateOf(hub?.hubUrl.orEmpty()) }
-    var key by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var enabled by remember(hub?.enabled) { mutableStateOf(hub?.enabled == true) }
     val status = when {
-        hub == null -> "unknown"
         !hub.enabled -> "disabled"
         hub.online -> "online"
         else -> "offline"
     }
     val tone = when {
-        hub?.online == true -> DigitDnsTheme.colors.success
-        hub?.enabled == true -> DigitDnsTheme.colors.warning
+        hub.online -> DigitDnsTheme.colors.success
+        hub.enabled -> DigitDnsTheme.colors.warning
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val displayName = hub.name.ifBlank { hub.hubUrl.ifBlank { hub.id } }
+    // Older hubs only send raw catalogue entries; prefer the unique domain count.
+    val domains = if (hub.domains > 0) hub.domains else hub.hosts
+    val pingMs = if (testResult?.ok == true && testResult.latencyMs > 0) {
+        testResult.latencyMs
+    } else if (testResult == null) {
+        hub.lastTestMs
+    } else {
+        0.0
+    }
     PanelCard(contentPadding = 8.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Hub name") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!isNew) {
-                    Spacer(Modifier.width(6.dp))
-                    StatusBadge(status, tone)
-                    AgentActionButton(
-                        icon = Icons.Filled.Delete,
-                        label = "Remove hub",
-                        onClick = onDelete,
-                        tint = DigitDnsTheme.colors.danger,
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        hub.hubUrl,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (hub.agentId.isBlank()) "Not enrolled" else "Agent ${hub.agentId}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            if (isNew) {
-                Text(
-                    "Let another DigitDNS instance use this server as a relay agent. " +
-                        "Local proxying continues on the same 80/443 listeners; " +
-                        "each hub's clients only reach that hub's approved hosts.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Spacer(Modifier.width(6.dp))
+                StatusBadge(status, tone)
+                AgentActionButton(
+                    icon = Icons.Filled.ContentCopy,
+                    label = "Copy agent key",
+                    onClick = onCopyKey,
+                )
+                AgentActionButton(
+                    icon = Icons.Filled.Edit,
+                    label = "Edit hub",
+                    onClick = onEdit,
+                )
+                AgentActionButton(
+                    icon = Icons.Filled.Delete,
+                    label = "Remove hub",
+                    onClick = onDelete,
+                    tint = DigitDnsTheme.colors.danger,
                 )
             }
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text("Hub URL (including the hidden admin path)") },
-                placeholder = { Text("https://hub:port/<admin-path>") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = key,
-                onValueChange = { key = it },
-                label = { Text("Agent key (write-only)") },
-                placeholder = {
-                    Text(if (hub?.agentKeySet == true) "Saved — leave blank to keep" else "id:secret from the hub")
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("Enrolment token (first time only)") },
-                placeholder = { Text("One-time token from the hub") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
             ToggleRow(
                 title = "Relay mode for this hub",
                 subtitle = "Sync this server with the hub",
-                checked = enabled,
-                onCheckedChange = { enabled = it },
+                checked = hub.enabled,
+                enabled = !saving,
+                onCheckedChange = onToggle,
             )
             Text(
                 text = buildString {
-                    append("${hub?.hosts ?: 0} hosts · ${hub?.clients ?: 0} clients")
+                    append("$domains domains · ${hub.clients} clients")
                     append(" · ")
-                    append(egressTrafficLabel((hub?.relayBytesIn ?: 0) + (hub?.relayBytesOut ?: 0)))
+                    append(egressTrafficLabel(hub.relayBytesIn + hub.relayBytesOut))
                     append(" relayed")
-                    if (!hub?.lastSync.isNullOrBlank()) {
+                    if (hub.lastSync.isNotBlank()) {
                         append(" · Last sync ")
                         append(relayRelativeAge(hub.lastSync))
                     }
+                    append(" · Heartbeat ")
+                    append(if (hub.lastHeartbeat.isNotBlank()) relayRelativeAge(hub.lastHeartbeat) else "never")
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            hub?.lastError?.takeIf { it.isNotBlank() }?.let { message ->
+            hub.lastError.takeIf { it.isNotBlank() }?.let { message ->
                 Text(message, style = MaterialTheme.typography.labelSmall, color = DigitDnsTheme.colors.warning, maxLines = 2)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = {
-                        onSave(name.trim(), enabled, url, key, token)
-                        key = ""
-                        token = ""
-                    },
-                    enabled = !saving,
+                    onClick = onTest,
+                    enabled = !testing && !saving,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) {
-                    Text(if (saving) "Saving…" else if (isNew) "Add hub" else "Save hub")
-                }
-                if (!isNew) {
-                    OutlinedButton(
-                        onClick = onTest,
-                        enabled = !testing && !saving,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(34.dp),
-                    ) {
-                        if (testing) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(4.dp))
-                        } else {
-                            Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(if (testing) "Testing…" else "Test connection")
+                    if (testing) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(4.dp))
+                    } else {
+                        Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
-                    Spacer(Modifier.weight(1f))
-                    val ms = testResult?.latencyMs ?: 0.0
-                    val ok = testResult?.ok == true
-                    RelayTestPingBadge(ms, ok)
+                    Text(if (testing) "Testing…" else "Test connection")
                 }
+                Spacer(Modifier.weight(1f))
+                RelayTestPingBadge(pingMs, pingMs > 0)
             }
         }
     }
+}
+
+@Suppress("LongMethod", "CyclomaticComplexMethod")
+@Composable
+private fun RelayHubFormDialog(
+    hub: RelayModeDto?,
+    saving: Boolean,
+    testing: Boolean,
+    testResult: RelayModeTestResponse?,
+    onTest: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (String, Boolean, String, String) -> Unit,
+) {
+    var name by remember(hub?.name) { mutableStateOf(hub?.name.orEmpty()) }
+    var url by remember(hub?.hubUrl) { mutableStateOf(hub?.hubUrl.orEmpty()) }
+    var key by remember { mutableStateOf("") }
+    var enabled by remember(hub?.enabled) { mutableStateOf(hub?.enabled == true) }
+    val keyParts = key.trim().split(":", limit = 2)
+    val keyShapeOk = key.isBlank() || (keyParts.size == 2 && keyParts[0].isNotBlank() && keyParts[1].isNotBlank())
+    val keyAvailable = key.isNotBlank() || hub?.agentKeySet == true
+    val valid = url.isNotBlank() && keyShapeOk && (!enabled || keyAvailable)
+    PanelDialog(
+        onDismissRequest = onDismiss,
+        solid = true,
+        title = { Text(if (hub == null) "Add relay hub" else "Edit relay hub") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Hub name") },
+                    placeholder = { Text("Minsk Pi5") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Hub URL (including the hidden admin path)") },
+                    placeholder = { Text("https://hub:port/<admin-path>") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text("Agent key (write-only)") },
+                    placeholder = {
+                        Text(if (hub?.agentKeySet == true) "Saved — leave blank to keep" else "id:secret from the hub")
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (key.isNotBlank() && !keyShapeOk) {
+                    Text(
+                        "Agent key must be the id:secret value from the hub.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DigitDnsTheme.colors.warning,
+                    )
+                } else if (enabled && !keyAvailable) {
+                    Text(
+                        "Enter the agent key (id:secret) from the hub to enable relay mode.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DigitDnsTheme.colors.warning,
+                    )
+                }
+                ToggleRow(
+                    title = "Relay mode for this hub",
+                    subtitle = "Sync this server with the hub",
+                    checked = enabled,
+                    enabled = !saving,
+                    onCheckedChange = { enabled = it },
+                )
+                if (hub != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = onTest,
+                            enabled = !testing && !saving,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            if (testing) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text(if (testing) "Testing…" else "Test connection")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        val dialogPing = if (testResult?.ok == true) testResult.latencyMs else 0.0
+                        RelayTestPingBadge(dialogPing, dialogPing > 0)
+                    }
+                    testResult?.error?.takeIf { it.isNotBlank() }?.let { message ->
+                        Text(
+                            "Test failed — $message",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DigitDnsTheme.colors.warning,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(name.trim(), enabled, url.trim(), key.trim())
+                    onDismiss()
+                },
+                enabled = valid && !saving,
+            ) {
+                Text(stringResource(if (hub == null) R.string.action_add else R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
 }
 
 /** Same badge and thresholds as a relay agent's ping: green fast, yellow over
@@ -647,22 +809,18 @@ private fun RelayTestPingBadge(pingMs: Double, ok: Boolean) {
 }
 
 @Composable
-private fun EgressSummary(egresses: List<EgressInfo>) {
-    val enabled = egresses.filter { it.enabled }
-    val healthy = enabled.count { it.health == "online" }
-    val failed = enabled.count { it.health == "offline" }
-    val failClosed = enabled.count { it.failClosed }
-    val traffic = egresses.sumOf { it.bytesIn + it.bytesOut }
-    val trafficLabel = egressTrafficLabel(traffic)
+private fun EgressSummary(egresses: List<EgressInfo>, agents: List<RelayAgentInfo>) {
+    val counts = egressSummaryCounts(egresses, agents)
+    val trafficLabel = egressTrafficLabel(counts.traffic)
     PanelCard(contentPadding = 8.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            EgressSummaryItem(stringResource(R.string.egress_summary_healthy, healthy), Modifier.weight(1f))
-            EgressSummaryItem(stringResource(R.string.egress_summary_failed, failed), Modifier.weight(1f))
+            EgressSummaryItem(stringResource(R.string.egress_summary_healthy, counts.healthy), Modifier.weight(1f))
+            EgressSummaryItem(stringResource(R.string.egress_summary_failed, counts.failed), Modifier.weight(1f))
             EgressSummaryItem(stringResource(R.string.egress_summary_traffic, trafficLabel), Modifier.weight(1f))
-            EgressSummaryItem(stringResource(R.string.egress_summary_failclosed, failClosed), Modifier.weight(1f))
+            EgressSummaryItem(stringResource(R.string.egress_summary_failclosed, counts.failClosed), Modifier.weight(1f))
         }
     }
 }
@@ -692,7 +850,12 @@ private fun EgressSummaryItem(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EgressSectionHeader(title: String, body: String, action: String, onAdd: () -> Unit) {
+private fun EgressSectionHeader(
+    title: String,
+    body: String,
+    action: String,
+    onAdd: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -708,10 +871,12 @@ private fun EgressSectionHeader(title: String, body: String, action: String, onA
             )
         }
         Spacer(Modifier.width(8.dp))
-        TextButton(onClick = onAdd, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(action, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onAdd, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(action, maxLines = 1)
+            }
         }
     }
 }
@@ -1082,6 +1247,7 @@ private fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1094,7 +1260,7 @@ private fun ToggleRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        PanelToggle(checked = checked, onCheckedChange = onCheckedChange)
+        PanelToggle(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1323,6 +1489,7 @@ private fun agentMeta(agent: RelayAgentInfo): String {
 
 /** A compact card-header action: 32 dp, so the agent name keeps the space that
  * three stock 48 dp IconButtons used to take. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentActionButton(
     icon: ImageVector,
@@ -1330,19 +1497,27 @@ private fun AgentActionButton(
     onClick: () -> Unit,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
+    // Long-press tooltip matches the web card's `title`; contentDescription keeps
+    // TalkBack useful on every icon, including the SOCKS5/WireGuard egress cards.
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(16.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -1433,15 +1608,17 @@ private fun AgentFormDialog(
     agent: RelayAgentInfo?,
     saving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Boolean) -> Unit,
+    onSave: (String, String, String, String, Boolean, String) -> Unit,
 ) {
     var name by remember(agent) { mutableStateOf(agent?.name.orEmpty()) }
     var country by remember(agent) { mutableStateOf(agent?.country.orEmpty().uppercase(Locale.US)) }
     var publicIp by remember(agent) { mutableStateOf(agent?.publicIp.orEmpty()) }
     var publicIpv6 by remember(agent) { mutableStateOf(agent?.publicIpv6.orEmpty()) }
     var ipv6Enabled by remember(agent) { mutableStateOf(agent?.ipv6Enabled == true) }
+    var agentKey by remember(agent) { mutableStateOf("") }
     val editing = agent != null
-    val valid = country.trim().length == 2
+    val keyValid = agentKey.isBlank() || importedAgentKeyIsValid(agentKey)
+    val valid = country.trim().length == 2 && keyValid
 
     PanelDialog(
         onDismissRequest = onDismiss,
@@ -1468,6 +1645,34 @@ private fun AgentFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 CountryField(selected = country, onSelect = { country = it })
+                OutlinedTextField(
+                    value = agentKey,
+                    onValueChange = { agentKey = it },
+                    label = { Text(stringResource(R.string.agents_key_entry_label)) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                if (editing) R.string.agents_key_edit_placeholder else R.string.agents_key_add_placeholder,
+                            ),
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    stringResource(if (editing) R.string.agents_key_edit_note else R.string.agents_key_add_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!keyValid) {
+                    Text(
+                        stringResource(R.string.agents_key_entry_error),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DigitDnsTheme.colors.warning,
+                    )
+                }
                 if (editing) {
                     OutlinedTextField(
                         value = publicIp,
@@ -1525,7 +1730,7 @@ private fun AgentFormDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(name, country, publicIp, publicIpv6, ipv6Enabled) },
+                onClick = { onSave(name, country, publicIp, publicIpv6, ipv6Enabled, agentKey.trim()) },
                 enabled = valid && !saving,
             ) { Text(stringResource(if (editing) R.string.action_save else R.string.action_add)) }
         },

@@ -1,3 +1,48 @@
+# DigitDNS v5.15.0 — domains that carry their services
+
+A minor release for moving lists between DigitDNS instances without redoing labels by hand, and for making relay hubs feel like first-class egresses. The configuration export now carries an explicit format marker, the dashboard can export selected domains together with their service names and favicons, and bulk import restores those service labels with a safe merge that never overwrites existing services. Saved **This Server as Relay** hubs are read-only cards with one Add/Edit dialog that closes on success, and now use the same card design as relay agents. One agent process can also serve several hubs from the same key. The misleading **Enrolment token (first time only)** field has been removed from the web and Android relay forms; the long-lived agent key (`id:secret`) remains the normal credential, and the token path is still accepted by the API for legacy standalone agents.
+
+## Domain and service bundles
+
+- **Export selected domains** from the proxied bulk bar. The downloaded JSON contains only the selected domains and the service definitions/icons they reference.
+- The existing full **Export** is unchanged apart from explicit `format` and `schema` markers; it already includes `services`, `domain_services` and `service_icons`.
+- **Bulk import** accepts both formats and can restore service names and favicons. Existing services are never renamed or have their icons replaced: exact matches are reused, same-name services under another ID are reused, and ID collisions create a new `-import` service. Only accepted domains receive an imported label.
+- Agent IDs and relay assignments are deliberately not imported; they are instance-specific.
+- Paused proxied domains are included in selected bundles and restored as paused, with their service label and Added stamp intact.
+
+## One agent, several hubs
+
+In the web Relay Agents form, the **Agent key** field is now the whole key workflow: **Generate new** clears the field so a create issues a fresh key, **Copy** fetches the saved key, **Rotate** issues a new one, and pasting an `id:secret` adds that exact agent or replaces the current credential. On Android the add/edit dialog owns the same choice.
+
+Paste the `id:secret` key copied from another server, choose a name and country, and the same agent works on this hub too. When replacing an existing agent, the id in the key becomes the local agent id and its domain/service assignments move with it in one database transaction. Adding the same key twice is harmless; registering a different secret under an id that is already occupied is refused. Keys are stored encrypted and never appear in list responses.
+
+The agent itself now accepts comma-separated `-hub` URLs. This is what makes one relay box genuinely shared: it heartbeats to every hub and applies the union of their host/client allowlists. The generated Docker and Compose commands gained an **Additional hub URLs** field; enrolment tokens remain single-hub only.
+
+## Relay hub form
+
+- Saved hubs are read-only cards with status, agent id, URL, counts, traffic and ping. Add and Edit open one modal, matching egress creation.
+- Missing hub URL or malformed/empty agent key is reported inline in the dialog before the request; server validation errors are shown inline too.
+- The button is always re-enabled after a failed save, and a successful save closes the dialog and repaints the cards. A background poll can no longer leave an editable form behind.
+- On Android the add/edit form now lives in a dialog, so a saved hub leaves a normal card instead of an editable card with a lingering Save button.
+- Saved hub cards now share the relay-agent card shell — glass panel, header, side rail and key row — while staying read-only. Test connection, the persisted ping badge and the edit/copy/toggle/delete actions are unchanged.
+
+## Dashboard polish
+
+- **GeoIP database date.** The card shows `GeoIP database: <date> · updates daily`, with the same wording in the tooltip and the same unavailable state as Android. A manual refresh is no longer cancelled when the browser navigates away; a slow mirror reports a friendly timeout.
+- **Android friendly names persist.** Logging back into a saved server no longer clears the name set in the server list — the login form has no name field, so the saved label is kept.
+
+## Relay counters and Egress Options
+
+A client named `any` is now mapped to the relay hub's policy, so relayed traffic is counted in heartbeats instead of staying at zero. The Egress Options overview counts online relay agents alongside healthy local egresses, lists offline agents as failed egress options, and includes their bytes in the traffic total. `fail-closed` still refers only to local egresses.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.15.0`, version code 604.
+- No database schema migration is required.
+
+---
+
 # DigitDNS v5.14.1 — a DoT crash fix, a usable certificate card, and list updates that finish
 
 A patch release. It fixes one remote crash, makes the Certificate source card actually apply to DoH/DoT, stops the plain-HTTP warning from lying once a certificate exists, and repairs the three background fetches (public IP, GeoIP, blocklists) on hosts whose resolver cannot reach GitHub.

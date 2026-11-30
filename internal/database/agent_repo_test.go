@@ -117,6 +117,110 @@ func TestCreateAgentAndRotateKey(t *testing.T) {
 	}
 }
 
+func TestImportAgentKeyIsReusableAndSafe(t *testing.T) {
+	db := newAgentTestDB(t)
+	const id = "sharedagent001"
+	const secret = "agk_sharedsecret"
+
+	imported, err := db.ImportAgent(id, secret, "gb", "Norwich")
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if imported.ID != id || imported.Country != "GB" || imported.Name != "Norwich" || !imported.Enabled {
+		t.Fatalf("imported agent = %+v", imported)
+	}
+	if _, err := db.AuthenticateAgent(id, secret); err != nil {
+		t.Fatalf("pasted key does not authenticate: %v", err)
+	}
+	if _, err := db.AuthenticateAgent(id, secret+"x"); !errors.Is(err, ErrAgentUnauthorized) {
+		t.Fatalf("a wrong secret must not authenticate, got %v", err)
+	}
+	if stored, err := db.AgentKey(id); err != nil || stored != id+":"+secret {
+		t.Fatalf("AgentKey = %q, %v", stored, err)
+	}
+
+	// A second paste of the same key is idempotent and must not undo local edits.
+	if err := db.SetAgentEnabled(id, false); err != nil {
+		t.Fatalf("disable before repeat: %v", err)
+	}
+	again, err := db.ImportAgent(id, secret, "us", "Renamed")
+	if err != nil {
+		t.Fatalf("repeat import: %v", err)
+	}
+	if again.Enabled || again.Country != "GB" || again.Name != "Norwich" {
+		t.Fatalf("repeat import changed the local record: %+v", again)
+	}
+	if _, err := db.ImportAgent(id, "agk_different", "GB", "Other"); !errors.Is(err, ErrAgentExists) {
+		t.Fatalf("a different secret for the same id must be refused, got %v", err)
+	}
+	if _, err := db.ImportAgent("bad/id", secret, "GB", ""); !errors.Is(err, ErrAgentInvalidKey) {
+		t.Fatalf("an unsafe id must be refused, got %v", err)
+	}
+}
+
+func TestReplaceAgentKeyAdoptsPastedIdAndAssignments(t *testing.T) {
+	db := newAgentTestDB(t)
+	agent, oldKey, err := db.CreateAgent("DE", "DE-1")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := db.SavePolicy(Policy{
+		Key: "domain_agents", Name: "Domain Relay Agents", Category: "custom", Enabled: true,
+		CustomDomains: []string{"example.de=" + agent.ID},
+	}); err != nil {
+		t.Fatalf("save domain assignment: %v", err)
+	}
+	if err := db.SavePolicy(Policy{
+		Key: "service_agents", Name: "Service Relay Agents", Category: "custom", Enabled: true,
+		CustomDomains: []string{"tv=" + agent.ID},
+	}); err != nil {
+		t.Fatalf("save service assignment: %v", err)
+	}
+
+	const newID = "sharedagent002"
+	const newSecret = "agk_replacement"
+	updated, key, err := db.ReplaceAgentKey(agent.ID, newID+":"+newSecret)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if updated.ID != newID || key != newID+":"+newSecret {
+		t.Fatalf("replace returned agent %+v key %q", updated, key)
+	}
+	if _, err := db.AuthenticateAgent(newID, newSecret); err != nil {
+		t.Fatalf("pasted key does not authenticate: %v", err)
+	}
+	if _, err := db.AuthenticateAgent(agent.ID, strings.TrimPrefix(oldKey, agent.ID+":")); !errors.Is(err, ErrAgentUnauthorized) {
+		t.Fatalf("old key still authenticates: %v", err)
+	}
+	if stored, err := db.AgentKey(newID); err != nil || stored != key {
+		t.Fatalf("AgentKey = %q, %v, want %q", stored, err, key)
+	}
+	if _, err := db.GetAgent(agent.ID); !errors.Is(err, ErrAgentNotFound) {
+		t.Fatalf("old id still resolves: %v", err)
+	}
+
+	for _, policyKey := range []string{"domain_agents", "service_agents"} {
+		policy, err := db.GetPolicy(policyKey)
+		if err != nil {
+			t.Fatalf("get %s: %v", policyKey, err)
+		}
+		if len(policy.CustomDomains) != 1 || !strings.HasSuffix(policy.CustomDomains[0], "="+newID) {
+			t.Fatalf("%s = %v, want values pointing at %s", policyKey, policy.CustomDomains, newID)
+		}
+	}
+
+	other, _, err := db.CreateAgent("GB", "Other")
+	if err != nil {
+		t.Fatalf("create conflict target: %v", err)
+	}
+	if _, _, err := db.ReplaceAgentKey(newID, other.ID+":agk_other"); !errors.Is(err, ErrAgentExists) {
+		t.Fatalf("replacing with an occupied id must be refused, got %v", err)
+	}
+	if _, _, err := db.ReplaceAgentKey(newID, "bad/id:secret"); !errors.Is(err, ErrAgentInvalidKey) {
+		t.Fatalf("malformed replacement must be refused, got %v", err)
+	}
+}
+
 func TestAgentListTouchDisableDelete(t *testing.T) {
 	db := newAgentTestDB(t)
 

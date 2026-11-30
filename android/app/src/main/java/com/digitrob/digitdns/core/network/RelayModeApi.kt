@@ -28,6 +28,9 @@ interface RelayModeApi {
 
     @POST("relay-mode/{id}/test")
     suspend fun testHub(@Path("id") id: String): RelayModeTestResponse
+
+    @GET("relay-mode/{id}/key")
+    suspend fun hubKey(@Path("id") id: String): RelayHubKey
 }
 
 @Serializable
@@ -46,6 +49,10 @@ data class RelayModeDto(
     @SerialName("last_sync") val lastSync: String = "",
     @SerialName("last_heartbeat") val lastHeartbeat: String = "",
     @SerialName("last_error") val lastError: String = "",
+    /** Unique domains from the hub catalogue; falls back to raw host count on old hubs. */
+    val domains: Int = 0,
+    @SerialName("last_test_ms") val lastTestMs: Double = 0.0,
+    @SerialName("last_test_at") val lastTestAt: String = "",
     @SerialName("relay_bytes_in") val relayBytesIn: Long = 0,
     @SerialName("relay_bytes_out") val relayBytesOut: Long = 0,
     @SerialName("relay_port") val relayPort: Int = 443,
@@ -69,11 +76,15 @@ data class RelayModeTestResponse(
 )
 
 @Serializable
+data class RelayHubKey(
+    @SerialName("agent_key") val agentKey: String = "",
+)
+
+@Serializable
 data class RelayModeRequest(
     val id: String? = null,
     val name: String? = null,
     val enabled: Boolean,
     @SerialName("hub_url") val hubUrl: String,
     @SerialName("agent_key") val agentKey: String? = null,
-    val token: String? = null,
 )

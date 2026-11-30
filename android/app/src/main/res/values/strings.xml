@@ -114,6 +114,12 @@
     <string name="agents_add">Add agent</string>
     <string name="agents_add_title">Add relay agent</string>
     <string name="agents_add_body">Create the agent record here, then install the agent on a server in the chosen country and give it the key shown after saving.</string>
+    <string name="agents_key_entry_label">Agent key (write-only)</string>
+    <string name="agents_key_add_placeholder">Paste id:secret, or leave blank to generate</string>
+    <string name="agents_key_add_note">Leave blank to generate a new key, or paste an id:secret from another server to reuse it.</string>
+    <string name="agents_key_edit_placeholder">Paste id:secret to replace, or leave blank to keep</string>
+    <string name="agents_key_edit_note">Leave blank to keep the current key, or paste an id:secret to replace it.</string>
+    <string name="agents_key_entry_error">Agent key must be the id:secret value from another server.</string>
     <string name="agents_edit_title">Edit relay agent</string>
     <string name="agents_edit_body">The addresses are what the agent reported. Correct them only if its heartbeat cannot reach the hub.</string>
     <string name="agents_name">Name</string>

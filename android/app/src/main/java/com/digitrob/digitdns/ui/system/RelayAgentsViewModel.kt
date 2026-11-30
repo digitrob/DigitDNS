@@ -25,6 +25,10 @@ import java.util.Locale
 import javax.inject.Inject
 import timber.log.Timber
 
+private const val MaxAgentKeyIdLength = 64
+private const val MaxAgentKeySecretLength = 256
+private val agentKeyIdRegex = Regex("[A-Za-z0-9_-]+")
+
 /** A key the screen must show once, either from creation or a rotation. */
 data class RevealedAgentKey(
     val agentName: String,
@@ -55,7 +59,7 @@ data class RelayAgentsUiState(
     val testingId: String? = null,
     val error: String? = null,
     val message: String? = null,
-    /** Set when a create/rotate returns the clear key; the dialog clears it. */
+    /** Set when a create, key replacement, or rotation returns the clear key. */
     val revealedKey: RevealedAgentKey? = null,
     /** Text the screen should put on the clipboard, then call [RelayAgentsViewModel.consumeClipboard]. */
     val clipboardText: String? = null,
@@ -131,28 +135,53 @@ class RelayAgentsViewModel @Inject constructor(
 
     fun clearError() = _state.update { it.copy(error = null) }
 
-    fun create(name: String, country: String) {
+    /** One add path: a blank key generates a new credential, a pasted id:secret
+     * registers the same agent here. Only one of the two calls is ever made. */
+    @Suppress("CyclomaticComplexMethod")
+    fun create(name: String, country: String, agentKey: String) {
         val code = country.trim().uppercase(Locale.US)
         if (code.length != 2) {
             _state.update { it.copy(error = "Choose a two-letter country.") }
             return
         }
+        val parsed = parseAgentKey(agentKey)
+        if (agentKey.isNotBlank() && parsed == null) {
+            _state.update { it.copy(error = "Agent key must be the id:secret value from another server.") }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, error = null) }
             try {
-                val created = repository.create(name.trim(), code)
-                _state.update {
-                    it.copy(
-                        agents = (it.agents + created.agent).sortedBy { a -> a.displayName.lowercase(Locale.US) },
-                        isSaving = false,
-                        revealedKey = RevealedAgentKey(created.agent.displayName, created.key),
-                        message = "Added ${created.agent.displayName}. Give the agent its key.",
-                    )
+                if (parsed == null) {
+                    val created = repository.create(name.trim(), code)
+                    _state.update { state ->
+                        state.copy(
+                            agents = (state.agents + created.agent)
+                                .distinctBy { agent -> agent.id }
+                                .sortedBy { agent -> agent.displayName.lowercase(Locale.US) },
+                            isSaving = false,
+                            revealedKey = RevealedAgentKey(created.agent.displayName, created.key),
+                            message = "Added ${created.agent.displayName}. Give the agent its key.",
+                        )
+                    }
+                } else {
+                    // A pasted key adopts its id on the server; dedupe so the same
+                    // agent never appears twice if it was already in the list.
+                    val imported = repository.importAgent(name.trim(), code, parsed.first + ":" + parsed.second)
+                    _state.update { state ->
+                        state.copy(
+                            agents = (state.agents + imported.agent)
+                                .distinctBy { agent -> agent.id }
+                                .sortedBy { agent -> agent.displayName.lowercase(Locale.US) },
+                            isSaving = false,
+                            message = "Added ${imported.agent.displayName} using the pasted key.",
+                        )
+                    }
                 }
             } catch (e: ApiException) {
                 _state.update { it.copy(isSaving = false, error = e.userMessage) }
             } catch (e: IOException) {
-                _state.update { it.copy(isSaving = false, error = e.message ?: "Could not create the agent.") }
+                _state.update { it.copy(isSaving = false, error = e.message ?: "Could not add the agent.") }
             }
         }
     }
@@ -164,12 +193,19 @@ class RelayAgentsViewModel @Inject constructor(
         publicIp: String,
         publicIpv6: String,
         ipv6Enabled: Boolean,
+        agentKey: String,
     ) {
         val code = country.trim().uppercase(Locale.US)
         if (code.length != 2) {
             _state.update { it.copy(error = "Choose a two-letter country.") }
             return
         }
+        val parsed = parseAgentKey(agentKey)
+        if (agentKey.isNotBlank() && parsed == null) {
+            _state.update { it.copy(error = "Agent key must be the id:secret value from another server.") }
+            return
+        }
+        val replacedKey = parsed?.let { it.first + ":" + it.second }.orEmpty()
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, error = null) }
             try {
@@ -180,13 +216,22 @@ class RelayAgentsViewModel @Inject constructor(
                     publicIp.trim(),
                     publicIpv6.trim(),
                     ipv6Enabled,
+                    replacedKey,
                 )
+                // A pasted key adopts its id, so the saved card may have a new id.
                 _state.update { state ->
                     state.copy(
-                        agents = state.agents.map { if (it.id == id) updated else it }
-                            .sortedBy { a -> a.displayName.lowercase(Locale.US) },
+                        agents = (state.agents.filterNot { it.id == id || it.id == updated.agent.id } + updated.agent)
+                            .sortedBy { agent -> agent.displayName.lowercase(Locale.US) },
                         isSaving = false,
-                        message = "Saved ${updated.displayName}.",
+                        revealedKey = updated.key?.takeIf { it.isNotBlank() }
+                            ?.let { RevealedAgentKey(updated.agent.displayName, it, rotated = true) }
+                            ?: state.revealedKey,
+                        message = if (replacedKey.isBlank()) {
+                            "Saved ${updated.agent.displayName}."
+                        } else {
+                            "Saved ${updated.agent.displayName} with the pasted key."
+                        },
                     )
                 }
             } catch (e: ApiException) {
@@ -264,6 +309,21 @@ class RelayAgentsViewModel @Inject constructor(
                 _state.update { it.copy(error = message) }
             } catch (e: IOException) {
                 _state.update { it.copy(error = e.message ?: "Could not read the agent key.") }
+            }
+        }
+    }
+
+    /** Saved hub keys stay write-only in list responses; copy fetches on demand. */
+    fun copyRelayHubKey(id: String) {
+        if (id.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val key = relayModeRepository.copyKey(id)
+                _state.update { it.copy(clipboardText = key, message = "Relay hub key copied.") }
+            } catch (e: ApiException) {
+                _state.update { it.copy(error = e.userMessage) }
+            } catch (e: IOException) {
+                _state.update { it.copy(error = e.message ?: "Could not read the relay hub key.") }
             }
         }
     }
@@ -444,10 +504,11 @@ class RelayAgentsViewModel @Inject constructor(
             _state.update { it.copy(relayTestingId = id, error = null) }
             try {
                 val result = relayModeRepository.testHub(id)
+                val shown = if (result.error.isBlank()) result else result.copy(error = friendlyRelayTestError(result.error))
                 _state.update {
                     it.copy(
                         relayTestingId = null,
-                        relayTests = it.relayTests + (id to result),
+                        relayTests = it.relayTests + (id to shown),
                     )
                 }
             } catch (e: ApiException) {
@@ -472,14 +533,37 @@ class RelayAgentsViewModel @Inject constructor(
         }
     }
 
+    /** The agent key is the only credential: blank keeps a saved key, but any
+     * entered key must be id:secret, and an enabled hub needs URL plus a key. */
+    private fun relayHubSaveError(
+        enabled: Boolean,
+        hubUrl: String,
+        key: String,
+        savedKey: Boolean,
+    ): String? = when {
+        hubUrl.isBlank() -> "Hub URL is required."
+        key.isNotBlank() && key.split(":", limit = 2).let {
+            it.size != 2 || it[0].isBlank() || it[1].isBlank()
+        } -> "Agent key must be the id:secret value from the hub."
+        enabled && key.isBlank() && !savedKey ->
+            "An agent key (id:secret) is required when relay mode is enabled."
+        else -> null
+    }
+
     fun saveRelayHub(
         id: String,
         name: String,
         enabled: Boolean,
         hubUrl: String,
         agentKey: String,
-        token: String,
     ) {
+        val key = agentKey.trim()
+        val savedKey = _state.value.relayHubs.firstOrNull { it.id == id }?.agentKeySet == true
+        val validationError = relayHubSaveError(enabled, hubUrl, key, savedKey)
+        if (validationError != null) {
+            _state.update { it.copy(error = validationError) }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(relaySavingId = id.ifBlank { "new" }, error = null) }
             try {
@@ -489,7 +573,6 @@ class RelayAgentsViewModel @Inject constructor(
                     enabled = enabled,
                     hubUrl = hubUrl.trim(),
                     agentKey = agentKey.trim(),
-                    token = token.trim(),
                 )
                 _state.update {
                     it.copy(
@@ -505,6 +588,19 @@ class RelayAgentsViewModel @Inject constructor(
             }
         }
     }}
+
+@Suppress("ReturnCount")
+private fun parseAgentKey(raw: String): Pair<String, String>? {
+    val parts = raw.trim().split(":", limit = 2)
+    if (parts.size != 2) return null
+    val id = parts[0].trim()
+    val secret = parts[1].trim()
+    if (id.isBlank() || secret.isBlank()) return null
+    if (id.length > MaxAgentKeyIdLength || secret.length > MaxAgentKeySecretLength) return null
+    if (!agentKeyIdRegex.matches(id)) return null
+    if (secret.any { it.isWhitespace() || it == ':' }) return null
+    return id to secret
+}
 
 /**
  * Count the domains that resolve to each agent: direct assignments first, then a
@@ -538,3 +634,13 @@ private fun serviceDefaults(rules: RuleLists): Map<String, List<String>> {
     }
     return out.mapValues { (_, names) -> names.distinct().sorted() }
 }
+
+/** Go context plumbing is never useful to an operator, including on an older hub. */
+private fun friendlyRelayTestError(raw: String): String =
+    if (raw.contains("context canceled", ignoreCase = true) ||
+        raw.contains("context deadline exceeded", ignoreCase = true)
+    ) {
+        "the hub did not answer in time — try again"
+    } else {
+        raw
+    }

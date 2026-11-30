@@ -16,13 +16,12 @@ function fixture() {
 }
 
 const metrics = ['qps', 'cache', 'sni', 'cpu', 'ram', 'traffic'];
-const main = ['chart', 'upstream', 'latency'];
 
 test('default metrics sit on one aligned 12-column row', () => {
   const run = fixture();
   const cards = JSON.parse(JSON.stringify(run(`dashDefaultCards('metrics', ${JSON.stringify(metrics)})`)));
-  assert.deepEqual(cards.qps, { x: 0, y: 0, w: 2, h: 7 });
-  assert.deepEqual(cards.traffic, { x: 10, y: 0, w: 2, h: 7 });
+  assert.deepEqual(cards.qps, { x: 0, y: 0, w: 2, h: 6 });
+  assert.deepEqual(cards.traffic, { x: 10, y: 0, w: 2, h: 6 });
   assert.equal(new Set(Object.values(cards).map((c) => c.y)).size, 1);
 });
 
@@ -115,31 +114,43 @@ test('minimum sizes are enforced for a tiny chart', () => {
   assert.deepEqual(card, { x: 0, y: 0, w: 12, h: 10 });
 });
 
-test('the main defaults preserve the chart / latency / racer arrangement', () => {
+test('a fresh layout uses the Norwich card homes, not the markup groups', () => {
   const run = fixture();
-  const layout = JSON.parse(JSON.stringify(run(`dashNormalizeLayout({}, { metrics: [], main: ${JSON.stringify(main)} })`)));
-  assert.deepEqual(layout.grids.main.cards.chart, { x: 0, y: 0, w: 8, h: 19 });
-  assert.deepEqual(layout.grids.main.cards.latency, { x: 0, y: 19, w: 8, h: 13 });
-  assert.deepEqual(layout.grids.main.cards.upstream, { x: 8, y: 0, w: 4, h: 33 });
+  // The supplied ids are the original markup groups. A genuinely empty layout
+  // must still move these cards to the built-in cross-grid arrangement.
+  const layout = JSON.parse(JSON.stringify(run(`dashNormalizeLayout({}, {
+    metrics: ['qps', 'cache', 'sni', 'cpu', 'ram', 'traffic'],
+    main: ['chart', 'upstream', 'latency'],
+    history: [
+      'history-total', 'history-blocked', 'history-proxied', 'history-cache',
+      'history-clients', 'history-latency', 'history-chart',
+      'history-top-domains', 'history-top-blocked', 'history-top-clients',
+      'history-top-upstreams', 'history-top-protocols', 'history-top-relay',
+    ],
+  })`)));
+  assert.deepEqual(layout.grids.main.cards['history-top-domains'], { x: 0, y: 0, w: 4, h: 21 });
+  assert.deepEqual(layout.grids.main.cards['history-top-blocked'], { x: 4, y: 0, w: 4, h: 21 });
+  assert.deepEqual(layout.grids.main.cards.upstream, { x: 8, y: 0, w: 4, h: 31 });
+  assert.deepEqual(layout.grids.main.cards.chart, { x: 0, y: 21, w: 4, h: 10 });
+  assert.deepEqual(layout.grids.main.cards['history-chart'], { x: 4, y: 21, w: 4, h: 10 });
+  assert.equal(layout.grids.main.cards.latency, undefined);
+  assert.deepEqual(layout.grids.history.cards.latency, { x: 0, y: 17, w: 8, h: 8 });
+  assert.equal(layout.grids.history.cards.chart, undefined);
 });
 
-test('history cards get an aligned KPI row, a wide chart and ranked tables', () => {
+test('fresh History gets the KPI row, ranked tables and latency card', () => {
   const run = fixture();
-  const history = [
-    'history-total', 'history-blocked', 'history-proxied',
-    'history-cache', 'history-clients', 'history-latency',
-    'history-chart', 'history-top-domains', 'history-top-blocked',
-    'history-top-clients', 'history-top-upstreams', 'history-top-protocols',
-    'history-top-relay',
-  ];
-  const layout = JSON.parse(JSON.stringify(run(
-    `dashNormalizeLayout({}, { metrics: [], main: [], history: ${JSON.stringify(history)} })`,
-  )));
-  assert.deepEqual(layout.grids.history.cards['history-total'], { x: 0, y: 0, w: 2, h: 7 });
-  assert.deepEqual(layout.grids.history.cards['history-latency'], { x: 10, y: 0, w: 2, h: 7 });
-  assert.deepEqual(layout.grids.history.cards['history-chart'], { x: 0, y: 7, w: 12, h: 19 });
-  assert.deepEqual(layout.grids.history.cards['history-top-domains'], { x: 0, y: 26, w: 4, h: 11 });
-  assert.deepEqual(layout.grids.history.cards['history-top-relay'], { x: 8, y: 37, w: 4, h: 11 });
+  const layout = JSON.parse(JSON.stringify(run(`dashNormalizeLayout({}, { metrics: [], main: [] })`)));
+  const cards = layout.grids.history.cards;
+  assert.deepEqual(cards['history-total'], { x: 0, y: 0, w: 2, h: 6 });
+  assert.deepEqual(cards['history-latency'], { x: 10, y: 0, w: 2, h: 6 });
+  assert.deepEqual(cards['history-top-upstreams'], { x: 0, y: 6, w: 4, h: 11 });
+  assert.deepEqual(cards['history-top-protocols'], { x: 4, y: 6, w: 4, h: 11 });
+  assert.deepEqual(cards['history-top-clients'], { x: 8, y: 6, w: 4, h: 11 });
+  assert.deepEqual(cards.latency, { x: 0, y: 17, w: 8, h: 8 });
+  assert.deepEqual(cards['history-top-relay'], { x: 8, y: 17, w: 4, h: 8 });
+  assert.equal(cards['history-chart'], undefined);
+  assert.equal(cards['history-top-domains'], undefined);
 });
 
 test('history chart and tables keep their minimum sizes', () => {

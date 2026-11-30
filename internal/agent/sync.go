@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/http2"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
@@ -183,6 +184,18 @@ func (h *Hub) FetchConditional(ctx context.Context, key, etag string, wait time.
 // returns the hub's effective IPv6 policy. An empty publicIPv6 tells the hub
 // nothing new; it must not erase an operator's manual value.
 func (h *Hub) Heartbeat(key, version string, relayPort int, in, out uint64, publicIPv6, catalogueRevision string) (HeartbeatState, error) {
+	return h.heartbeat(key, version, "", publicIPv6, relayPort, in, out, catalogueRevision, false)
+}
+
+// HeartbeatMirrored forwards an agent's health from a linked hub. The source
+// address is the linking hub, not the agent, so the real public IP travels in
+// the body. The marker stops the receiver from forwarding it onward, keeping an
+// offline agent from ping-ponging between linked hubs.
+func (h *Hub) HeartbeatMirrored(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string) (HeartbeatState, error) {
+	return h.heartbeat(key, version, publicIP, publicIPv6, relayPort, in, out, catalogueRevision, true)
+}
+
+func (h *Hub) heartbeat(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string, mirrored bool) (HeartbeatState, error) {
 	body := map[string]any{
 		"version":            version,
 		"relay_port":         relayPort,
@@ -190,6 +203,10 @@ func (h *Hub) Heartbeat(key, version string, relayPort int, in, out uint64, publ
 		"bytes_out":          out,
 		"public_ipv6":        publicIPv6,
 		"catalogue_revision": catalogueRevision,
+	}
+	if mirrored {
+		body["mirrored"] = true
+		body["public_ip"] = publicIP
 	}
 	var state HeartbeatState
 	if err := h.post("/agent/heartbeat", key, body, &state); err != nil {
@@ -261,6 +278,101 @@ type State struct {
 	// make an agent that the operator switched off start listening on IPv6
 	// again; a zero value from an old state file therefore means IPv4-only.
 	IPv6Enabled bool `json:"ipv6_enabled"`
+	// Hubs keeps one cached catalogue per control plane. A single agent key can
+	// be registered on more than one hub; each hub sends its own allowlists and
+	// revision, so sharing one slot would let the last poll overwrite the others.
+	Hubs map[string]HubState `json:"hubs,omitempty"`
+}
+
+// HubState is the cached catalogue and revision for one hub URL.
+type HubState struct {
+	CatalogueETag string    `json:"catalogue_etag,omitempty"`
+	Hosts         []string  `json:"hosts"`
+	Clients       []string  `json:"clients"`
+	SyncedAt      time.Time `json:"synced_at"`
+	// Pointer so an unknown policy does not silently become "IPv6 off" when a
+	// hub does not send the field.
+	IPv6Enabled *bool `json:"ipv6_enabled,omitempty"`
+}
+
+// MigrateLegacyHub copies the old single-hub fields into the per-hub map. It is
+// called once with the first configured hub URL, so an upgraded agent keeps its
+// cached allowlist and ETag instead of refetching from scratch.
+func (s *State) MigrateLegacyHub(hubURL string) {
+	if s.Hubs == nil {
+		s.Hubs = make(map[string]HubState)
+	}
+	if hubURL == "" {
+		return
+	}
+	if _, ok := s.Hubs[hubURL]; ok {
+		return
+	}
+	if s.AgentID == "" && s.CatalogueETag == "" && len(s.Hosts) == 0 && len(s.Clients) == 0 && s.SyncedAt.IsZero() {
+		return
+	}
+	enabled := s.IPv6Enabled
+	s.Hubs[hubURL] = HubState{
+		CatalogueETag: s.CatalogueETag,
+		Hosts:         append([]string(nil), s.Hosts...),
+		Clients:       append([]string(nil), s.Clients...),
+		SyncedAt:      s.SyncedAt,
+		IPv6Enabled:   &enabled,
+	}
+}
+
+// LegacyFromHub mirrors the first hub's catalogue into the old top-level
+// fields, so an operator who rolls back to an older binary still has a usable
+// cached allowlist. The per-hub map remains the source of truth for this build.
+func (s *State) LegacyFromHub(hubURL string) {
+	hs, ok := s.Hubs[hubURL]
+	if !ok {
+		return
+	}
+	s.Hosts = append([]string(nil), hs.Hosts...)
+	s.Clients = append([]string(nil), hs.Clients...)
+	s.SyncedAt = hs.SyncedAt
+	s.CatalogueETag = hs.CatalogueETag
+	if hs.IPv6Enabled != nil {
+		s.IPv6Enabled = *hs.IPv6Enabled
+	}
+}
+
+// MergeHubStates combines every hub's cached catalogue into the allowlist the
+// shared relay applies. A host or client approved by any registered hub can use
+// the agent. The policy pointer is nil unless a hub actually sent one; conflict
+// tells the caller that hubs disagree and the current local policy must stay.
+func MergeHubStates(states map[string]HubState) ([]string, []string, *bool, bool) {
+	hosts := make(map[string]struct{})
+	clients := make(map[string]struct{})
+	var policy *bool
+	conflict := false
+	for _, hs := range states {
+		for _, h := range hs.Hosts {
+			hosts[h] = struct{}{}
+		}
+		for _, c := range hs.Clients {
+			clients[c] = struct{}{}
+		}
+		if hs.IPv6Enabled != nil {
+			if policy == nil {
+				v := *hs.IPv6Enabled
+				policy = &v
+			} else if *policy != *hs.IPv6Enabled {
+				conflict = true
+			}
+		}
+	}
+	return sortedKeys(hosts), sortedKeys(clients), policy, conflict
+}
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // LoadState reads the cached identity, returning a zero State when the file is

@@ -61,4 +61,19 @@ class AuthRepositorySwitchTest {
         // The previous server is still active; probing it would report a bogus Ready.
         coVerify(exactly = 0) { authApi.me() }
     }
+
+    @Test
+    fun reloginPreservesTheSavedFriendlyName() = runTest {
+        val saved = connection("saved").copy(label = "Minsk Pi")
+        every { connectionStore.servers } returns MutableStateFlow(listOf(saved))
+        every { connectionStore.connection } returns MutableStateFlow(saved)
+        coEvery { connectionStore.setActive("saved") } returns Unit
+        coEvery { connectionStore.saveActive(any()) } returns Unit
+
+        // The login form has no label field, so it hands back a blank one.
+        val result = repository().saveConnection(connection("saved"))
+
+        assertEquals("Minsk Pi", result.label)
+        coVerify { connectionStore.saveActive(saved) }
+    }
 }

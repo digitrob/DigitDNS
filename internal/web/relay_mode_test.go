@@ -9,6 +9,34 @@ import (
 	"digitdns/internal/database"
 )
 
+func TestRelayHubViewReportsUniqueCatalogueDomains(t *testing.T) {
+	ws := newAgentWebServer(t)
+	hubs := []database.RelayHubSettings{{
+		ID: "hub-1", HubURL: "https://hub.example:8080",
+		Hosts: []string{"example.com", "*.example.com", "*.other.example.net"},
+	}}
+	if err := ws.db.SetSetting("relay_hubs", hubs); err != nil {
+		t.Fatalf("seed relay hubs: %v", err)
+	}
+
+	rec := doJSON(t, ws.handleRelayMode, http.MethodGet, "/api/relay-mode", "", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("relay mode list = %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Hubs []struct {
+			Hosts   int `json:"hosts"`
+			Domains int `json:"domains"`
+		} `json:"relay_hubs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Hubs) != 1 || body.Hubs[0].Hosts != 3 || body.Hubs[0].Domains != 2 {
+		t.Fatalf("catalogue counts = %+v, want hosts=3 domains=2", body.Hubs)
+	}
+}
+
 func TestRelayModeSaveMasksAgentKey(t *testing.T) {
 	ws := newAgentWebServer(t)
 	rec := doJSON(t, ws.handleRelayMode, http.MethodPost, "/api/relay-mode",
