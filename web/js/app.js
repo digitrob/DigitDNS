@@ -10959,8 +10959,8 @@ function renderFiltering(status) {
   renderFilteringPresets();
   if (filteringCounting) scheduleFilteringCountPoll();
   // Only now is the switch carrying the saved value, so revealing it cannot
-  // replay an OFF→ON slide.
-  revealFilteringControls();
+  // replay an OFF→ON slide. Reveal on next frame so the painted state is the real one.
+  requestAnimationFrame(() => revealFilteringControls());
 }
 
 const FILTERING_PRESET_GROUPS = [

@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.15.2] — interval saves, aligned mTLS card and clearer API exposure
+
+A patch release for dashboard correctness and one Android label.
+
+### Fixed
+- **The Adaptive interval no longer depends on DNSCrypt being configured first.** The Upstream Resolvers card was reporting every protocol, including the opt-in DNSCrypt endpoint, for a legacy record whose stored transport list was empty. Changing the interval then sent DNSCrypt back in the save, tried to start it without generated provider keys, and rolled the whole save back. The card now derives its transport chips from the client switches that are actually on, and a save whose listener set has not changed does not re-apply transports at all. The interval, strategy and other resolution-only settings save independently of DNSCrypt state.
+- **The mTLS card's fields line up.** On wide screens the client CA bundle and the explanatory note share the same top edge; the note no longer floats a label-line above the textarea.
+- **The AdBlocking switch no longer flashes OFF before ON.** The saved checked state is painted before the control is revealed, so opening the tab does not replay an OFF→ON transition.
+- **Relay hub cards use three columns on wide screens.** `This Server as Relay` shows three cards per row at 1024 px and above, two from 768 px, and one on phones; the empty state still spans the full row.
+
+### Android
+- **API exposure reads as a state, not a setting name.** The System card converts `0.0.0.0`/`::` to **All interfaces**, loopback or an unset bind to **Local only**, and an allowlist to **Restricted: 10.0.0.0/8** or **Restricted: N networks**. A server that already sends a friendly label is passed through unchanged.
+- `android-v5.15.2`, version code 606.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.15.0] — domains that carry their services
 
 ### Added

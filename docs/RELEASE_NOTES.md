@@ -1,3 +1,31 @@
+# DigitDNS v5.15.2 — interval saves that stay independent
+
+A patch release for the dashboard and Android. The Adaptive upstream interval can be changed without setting up DNSCrypt first, the mTLS card's CA field and guidance now share a top edge, the AdBlocking switch no longer flashes through OFF on load, and Android names the API exposure instead of printing the stored setting.
+
+## Adaptive interval without DNSCrypt
+
+A record written before the transport chips existed has no stored transport list. The Upstream Resolvers card treated that as every protocol, including DNSCrypt, so changing only the interval sent DNSCrypt back in the save. The applier then tried to start a DNSCrypt listener whose provider keys had never been generated, failed, and rolled the interval back. The only workaround was to toggle DNSCrypt on and off once.
+
+The card now reads the protocols from the client transport switches that are actually on, and a resolution save whose listener set has not changed does not re-apply transports at all. Interval, strategy and other resolution-only edits leave the listeners and DNSCrypt state untouched.
+
+## Dashboard alignment and flash fixes
+
+- **mTLS card.** The client CA bundle and its explanatory note now begin at the same top edge on wide screens; on narrow screens they stack as before.
+- **AdBlocking switch.** The saved checked state is painted before the control is revealed, so opening the tab does not replay an OFF→ON slide.
+- **Relay hubs.** `This Server as Relay` uses three cards per row at 1024 px and above, two from 768 px, and one on phones. The empty state still spans the row.
+
+## Android
+
+The System card's **API exposure** line now describes the gate: `0.0.0.0` and `::` read as **All interfaces**, loopback or an unset bind as **Local only**, and an allowlist as **Restricted: 10.0.0.0/8** or **Restricted: N networks**. A server that already sends a friendly label is passed through unchanged.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.15.2`, version code 606.
+- No database schema migration is required.
+
+---
+
 # DigitDNS v5.15.0 — domains that carry their services
 
 A minor release for moving lists between DigitDNS instances without redoing labels by hand, and for making relay hubs feel like first-class egresses. The configuration export now carries an explicit format marker, the dashboard can export selected domains together with their service names and favicons, and bulk import restores those service labels with a safe merge that never overwrites existing services. Saved **This Server as Relay** hubs are read-only cards with one Add/Edit dialog that closes on success, and now use the same card design as relay agents. One agent process can also serve several hubs from the same key. The misleading **Enrolment token (first time only)** field has been removed from the web and Android relay forms; the long-lived agent key (`id:secret`) remains the normal credential, and the token path is still accepted by the API for legacy standalone agents.

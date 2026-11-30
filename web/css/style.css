@@ -2159,6 +2159,15 @@ input:checked + .slider:before {
   line-height: 1.55;
   color: var(--text-muted);
 }
+/* A note that shares a row with a labelled field: the note has no label of its
+   own, so it starts a label-line higher than the field it explains. Push it
+   down by exactly that line (10px * 1.5 + 4px margin) so both boxes begin at
+   the same top edge. Single-column layouts stack them and need no offset. */
+@media (min-width: 1024px) {
+  .transport-note-field {
+    margin-top: 1.1875rem;
+  }
+}
 .transport-footer {
   display: flex;
   align-items: center;
@@ -6347,6 +6356,9 @@ html.dash-layout-pending #tab-dashboard {
 }
 @media (min-width: 768px) {
   #relay-hubs-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  #relay-hubs-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 #relay-hubs-list > .egress-empty { grid-column: 1 / -1; }
 .egress-subcard {

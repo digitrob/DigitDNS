@@ -64,6 +64,21 @@ class SystemApiTest {
     }
 
     @Test
+    fun summaryNamesTheWildcardApiBind() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"status":"ok","version":{"version":"5.15.1","display":"DigitDNS 5.15.1"},
+                "public_ip":"203.0.113.7","api_bind":"0.0.0.0",
+                "api_exposure":"api_bind = 0.0.0.0"}""",
+            ),
+        )
+
+        val summary = repo.summary()
+
+        assertEquals("All interfaces", summary.apiExposure)
+    }
+
+    @Test
     fun checkUpdateReadsAnAvailableUpdate() = runTest {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(

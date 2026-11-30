@@ -3234,7 +3234,7 @@ async function onBuySubscription(ctx, username) {
                   <textarea id="mtls-ca-input" rows="3" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----" class="panel-field w-full font-mono text-[10px] focus:border-amber-400"></textarea>
                   <p id="mtls-warning" class="hidden text-[10px] text-amber-300 mt-1">A CA bundle is required when mTLS is on.</p>
                 </div>
-                <div class="transport-note">
+                <div class="transport-note transport-note-field">
                   <p>The CA verifies client certificates only; it is not a server certificate.</p>
                   <p>DoT refuses the TLS handshake without a verified client certificate. DoH and DoQ request one but enforce it only on the DNS query path, so the subscriber portal on the DoH port stays reachable.</p>
                 </div>

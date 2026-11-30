@@ -108,7 +108,12 @@ func (ws *WebServer) writeResolutionRanked(w http.ResponseWriter, withStats, fre
 func (ws *WebServer) writeResolutionView(w http.ResponseWriter, withStats, fresh, restartRequired bool) {
 	ws.dnsMu.Lock()
 	cfg := ws.mutableDNSLocked()
-	transports := resolution.NormalizeProtocols(cfg.Transports)
+	// The client transport switches are the authority: a listener that is off
+	// cannot serve a protocol, whatever an older resolution record stored in
+	// Transports. Deriving the chips from the switches also keeps a record with
+	// no Transports (the zero value) from advertising the opt-in DNSCrypt/DoQ
+	// endpoints, which the next interval save would otherwise try to enable.
+	transports := protocolsFromClient(cfg)
 	transport := resolution.LegacyTransportFor(transports)
 	defaultUpstream := canonicalUpstream(cfg.DefaultUpstream)
 	defaultStrategy := resolution.NormalizeStrategy(cfg.DefaultStrategy)
@@ -353,7 +358,11 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 	ws.dnsMu.Lock()
 	cfg := ws.mutableDNSLocked()
 	before := *cfg
-	transports := cfg.Transports
+	// With no transport field in the request, keep the protocols the listeners
+	// are already serving. Falling back to the stored Transports list made an
+	// old client that sent only an interval disable DoT/DoH whenever that list
+	// was still the empty legacy value.
+	transports := protocolsFromClient(cfg)
 	switch {
 	case body.Transports != nil:
 		transports = body.Transports
@@ -362,7 +371,13 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 	case body.EncryptedOnly != nil && *body.EncryptedOnly:
 		transports = resolution.ProtocolsForTransport(resolution.TransportEncrypted)
 	}
-	transports = applyProtocolsToClient(cfg, transports)
+	nextTransports := applyProtocolsToClient(cfg, transports)
+	// The chips are derived from the client switches, so an unchanged set is a
+	// no-op for the listeners. Skipping the applier keeps an interval or strategy
+	// save from rebinding transports it did not touch — and from being blocked by
+	// a DNSCrypt listener that still has no generated keys.
+	listenersChanged := !slices.Equal(protocolsFromClient(&before), nextTransports)
+	transports = nextTransports
 	cfg.Transports = transports
 	cfg.Transport = resolution.LegacyTransportFor(transports)
 	// Keep the legacy flag in step so a downgrade to 3.4.11 still means the
@@ -428,28 +443,10 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 	}
 	// The resolver chips and the client transport switches are one policy:
 	// apply the listener changes before persisting so a failed bind leaves the
-	// stored record untouched. A nil applier is a test harness.
+	// stored record untouched. A nil applier is a test harness. DNSCrypt key
+	// lifecycle is handled by the transports settings API, not by resolution saves.
 	tokens := ws.loadAccessConfig().DoQTokens
-	if cfg.DNSCryptEnabled && ws.dnscryptApplier != nil {
-		rc, cert := ws.dnscryptRuntime()
-		if rc == nil {
-			var keyErr error
-			_, rc, cert, keyErr = ws.ensureDNSCrypt(cfg.DNSCryptProviderName)
-			if keyErr != nil {
-				*cfg = before
-				ws.dnsMu.Unlock()
-				httpx.WriteJSONError(w, http.StatusInternalServerError, "Could not prepare the DNSCrypt keys: "+keyErr.Error())
-				return
-			}
-			if err := ws.dnscryptApplier(rc, cert); err != nil {
-				*cfg = before
-				ws.dnsMu.Unlock()
-				httpx.WriteJSONError(w, http.StatusInternalServerError, "Could not install the DNSCrypt keys: "+err.Error())
-				return
-			}
-		}
-	}
-	if ws.transportApplier != nil {
+	if listenersChanged && ws.transportApplier != nil {
 		if err := ws.transportApplier(*cfg, tokens); err != nil {
 			_ = ws.transportApplier(before, tokens)
 			*cfg = before
@@ -464,7 +461,7 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 	legacyTransport := cfg.Transport
 	ws.dnsMu.Unlock()
 	if err != nil {
-		if ws.transportApplier != nil {
+		if listenersChanged && ws.transportApplier != nil {
 			_ = ws.transportApplier(before, tokens)
 		}
 		httpx.WriteJSONError(w, http.StatusInternalServerError, "Could not persist the resolution settings")

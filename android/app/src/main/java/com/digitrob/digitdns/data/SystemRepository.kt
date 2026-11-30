@@ -38,7 +38,7 @@ class SystemRepository @Inject constructor(
             channel = version?.channel ?: "",
             commit = version?.commit ?: "",
             publicIp = dto.publicIp,
-            apiExposure = dto.apiExposure,
+            apiExposure = friendlyApiExposure(dto.apiExposure, dto.apiBind, dto.apiBindList),
             apiBindList = dto.apiBindList,
         )
     }
@@ -54,4 +54,33 @@ class SystemRepository @Inject constructor(
 
     /** Flush the resolver cache. Returns the server's acknowledgement flag. */
     suspend fun flushCache(): Boolean = api.flushCache().flushed
+}
+
+/**
+ * The About card shows what the API gate means, not the stored setting's name.
+ * The server's raw `api_exposure` reads `api_bind = 0.0.0.0`, which is an
+ * implementation detail in a read-only summary; the same server also sends the
+ * bind rule as structured fields, so derive a short label from those.
+ *
+ * A newer server may already send a friendly label; anything that is not the
+ * `api_bind...` spelling is passed through unchanged so this stays compatible
+ * in both directions.
+ */
+internal fun friendlyApiExposure(raw: String, bind: String, allowlist: List<String>): String {
+    val text = raw.trim()
+    val rules = allowlist.map { it.trim() }.filter { it.isNotEmpty() }
+    val allInterfaces = rules.any {
+        it == "*" || it == "0.0.0.0" || it == "::" || it == "0.0.0.0/0" || it == "::/0"
+    }
+    return when {
+        text.isNotEmpty() && !text.startsWith("api_bind") -> text
+        allInterfaces -> "All interfaces"
+        rules.size == 1 -> "Restricted: ${rules.first()}"
+        rules.size > 1 -> "Restricted: ${rules.size} networks"
+        else -> when (bind.trim().lowercase()) {
+            "", "127.0.0.1", "::1", "localhost" -> "Local only"
+            "0.0.0.0", "::", "0.0.0.0/0", "::/0", "*" -> "All interfaces"
+            else -> "Restricted: ${bind.trim()}"
+        }
+    }
 }
