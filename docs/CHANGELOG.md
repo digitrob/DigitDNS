@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.16.1] — real refused/unreadable figures and a compact live-log filter
+
+A patch release for the SNI Proxy card and Android.
+
+### Fixed
+- **Refused counts only actionable relay decisions.** Blocked/private targets, quota, relay-table exhaustion, resolution failures and dial/fail-closed egress remain. Self-dial guards, flood/penalty-box drops, relay-host/catalogue mismatches, bare-IP probes, clients outside the allowlist and malformed probes are excluded, so a public relay's scanner traffic no longer looks like relay failure.
+- **Unreadable counts registered clients only.** Anonymous scanner probes are ignored; an agent configured with `any` reports 0 because it cannot tell a real client from a probe.
+- **Old refusal history is cleared once.** The aggregate store resets refused/unreadable counters written under the previous definition while preserving connection and byte history.
+- **Relay agents refuse self-dials.** A hostname resolving to the agent's own interface address or configured public IP is no longer relayed back into itself. A new `-public-ip` flag covers NAT deployments, and self-dial hits stay out of the card.
+- **The card tooltip explains the definitions**, including which drops are tracked separately.
+
+### Android
+- The live-log action buttons are back to their text labels.
+- The compact **Hide LAN** switch now sits between the All/Proxy/Direct/Block chips and the Live pill.
+- The filter row no longer scrolls horizontally.
+- `android-v5.16.1`, version code 608.
+
+### Notes
+- No database schema migration is required. The aggregate store performs a one-time refusal-counter reset.
+
+---
+
 ## 🏷️ [v5.16.0] — proxied-connection counters, LAN log filters and range-aware cards
 
 A feature release for the dashboard, relay agents and Android.

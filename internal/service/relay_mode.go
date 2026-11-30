@@ -473,7 +473,7 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 		var stats agent.RelayStats
 		if m.proxy != nil {
 			active, total := m.proxy.GetRelayClientStats()
-			refused, unreadable := m.proxy.GuardStats()
+			refused, unreadable := m.proxy.GetCardGuardStats()
 			stats = agent.RelayStats{
 				Active:     active,
 				Total:      total,

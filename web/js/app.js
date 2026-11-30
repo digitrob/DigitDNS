@@ -7168,15 +7168,14 @@ function renderProxyDrops(data, periodLabel = '') {
   const quicLimited = summaryShape ? 0 : (data.relays_quic_limited || 0);
   const period = periodLabel ? ` in the selected ${periodLabel} range` : ' since start';
 
-  // Flood attempts are the penalty box counting every retry from a source
-  // already blocked for malformed probes. One scanner can produce tens of
-  // thousands of them, which says nothing about relay health, so the headline
-  // reports only actionable refusals. The tooltip keeps the full breakdown.
-  const actionableRefused = summaryShape ? refused : Math.max(refused - flood, 0);
+  // The live counters and the history summary both carry actionable refusals
+  // now: self-dial, flood/penalty-box and malformed probes are already excluded
+  // upstream. Do not subtract flood again here or a healthy card undercounts.
+  const actionableRefused = refused;
 
   const breakdown = summaryShape
-    ? `These are successful SNI/TCP relay connections${period}, not DNS queries answered. Refused and unreadable connections are excluded from the relay total.`
-    : `These are SNI/TCP relay connections, not DNS queries answered; cached DNS answers are not represented here. Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, self ${fmtWhole(selfDial)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · flood attempts ${fmtWhole(flood)} (excluded) · malformed probes ${fmtWhole(malformed)} (excluded)`;
+    ? `These are successful SNI/TCP relay connections${period}, not DNS queries answered. Refused counts actionable relay decisions only; self-dial guards, relay-host/catalogue refusals, flood attempts and malformed probes are excluded. Unreadable counts registered clients only.`
+    : `These are SNI/TCP relay connections, not DNS queries answered; cached DNS answers are not represented here. Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · self-dial ${fmtWhole(selfDial)}, relay-host/catalogue and flood ${fmtWhole(flood)} excluded · malformed probes ${fmtWhole(malformed)} excluded`;
 
   if (refusedEl) {
     const refusedText = fmtWhole(actionableRefused);
@@ -7192,8 +7191,8 @@ function renderProxyDrops(data, periodLabel = '') {
     if (unreadableEl.textContent !== unreadableText) unreadableEl.textContent = unreadableText;
     if (unreadableEl.className !== unreadableCls) unreadableEl.className = unreadableCls;
     const unreadableTitle = unreadable > 0
-      ? `${fmtWhole(unreadable)} TCP connection(s) to the SNI relay arrived without naming a destination${period} — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented here. A few are port scans. A rising count means a proxied name is sending clients here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
-      : `Every TCP connection that reached the SNI relay${period} named a destination and was relayed; no DNS queries are counted here`;
+      ? `${fmtWhole(unreadable)} connection(s) from registered clients${period} arrived without naming a destination — no TLS SNI and no HTTP Host header. Anonymous scanner probes are excluded. A rising count means a client is being sent here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
+      : `No registered client connection reached the SNI relay${period} without a destination. Anonymous scanner probes are excluded.`;
     if (unreadableEl.title !== unreadableTitle) unreadableEl.title = unreadableTitle;
   }
 

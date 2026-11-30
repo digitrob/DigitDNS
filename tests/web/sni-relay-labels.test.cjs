@@ -63,6 +63,7 @@ test('renderProxyDrops tooltips keep the TCP-versus-DNS distinction explicit', (
   const fn = js.slice(start, end > start ? end : start + 6000);
 
   assert.match(fn, /not DNS queries answered; cached DNS answers are not represented here/);
-  assert.match(fn, /TCP connection\(s\) to the SNI relay/);
-  assert.match(fn, /This is relay traffic, not DNS queries/);
+  assert.match(fn, /registered clients/);
+  assert.match(fn, /Anonymous scanner probes are excluded/);
+  assert.match(fn, /self-dial .* excluded/);
 });

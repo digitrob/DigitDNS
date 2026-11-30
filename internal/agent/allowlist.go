@@ -155,6 +155,13 @@ func (c *ClientList) Allows(ip net.IP) bool {
 	return false
 }
 
+// IsAny reports whether this list is the hub-wide "any" default rather than an
+// explicit client allowlist. An allow-all agent cannot tell a real relay client
+// from a scanner, so its no-destination count must not reach the hub card.
+func (c *ClientList) IsAny() bool {
+	return c != nil && c.any
+}
+
 // Len is the number of configured entries, for the status line.
 func (c *ClientList) Len() int {
 	if c == nil {

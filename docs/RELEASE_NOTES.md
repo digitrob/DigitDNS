@@ -1,3 +1,43 @@
+# DigitDNS v5.16.1 — real figures on the SNI card
+
+A patch release that makes the SNI Proxy card's Refused and Unreadable figures mean what an operator expects, adds the missing self-dial guard to relay agents, and tightens the Android live-log filter row.
+
+## What the card counts now
+
+**Active** and **Total** are unchanged: successful relays for domains routed as Proxy, summed across the local proxy and online agents.
+
+**Refused** now counts only a real proxied connection that could not be relayed:
+
+- blocked or private target,
+- quota exceeded,
+- relay table full,
+- target resolution failed,
+- dial failed or fail-closed egress.
+
+Scanner and guard events are excluded: flood/penalty-box drops, bare-IP probes, clients outside the allowlist, malformed probes, relay-host/catalogue mismatches and self-dial guards. A public relay no longer looks broken because the internet is scanning it.
+
+**Unreadable** counts only connections from registered clients that named no destination. Anonymous probes are ignored; an agent configured with `any` reports 0 because it cannot distinguish a client from a scanner.
+
+The old refused/unreadable history is cleared once so the card starts clean; connection and byte history is preserved.
+
+## Relay agents guard themselves
+
+An agent now refuses a hostname that resolves to its own interface address or configured public IP, instead of relaying back into itself. The new `-public-ip` flag covers agents behind NAT. Self-dial hits are tracked separately and do not inflate the card.
+
+## Android live log
+
+- Reload, Newest, Pause and Clear are back to their text labels.
+- **Hide LAN** moved into the filter row, between the All/Proxy/Direct/Block chips and the Live pill.
+- The switch is compact, the whole label is tappable, and the row no longer scrolls horizontally.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.16.1`, version code 608.
+- No database schema migration is required. The aggregate store performs a one-time refusal-counter reset.
+
+---
+
 # DigitDNS v5.16.0 — proxied connections, not phantom relays
 
 This release makes the SNI Proxy card report what it always meant to report: the TCP connections that actually went through the proxy because DNS routed the name as **Proxy**. It also finishes the relay-agent aggregation, fixes the NAT hairpin that produced hundreds of phantom connections, and brings the LAN filters and range-aware cards to web and Android.

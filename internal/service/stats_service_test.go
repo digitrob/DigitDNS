@@ -111,18 +111,19 @@ func TestProxyGuardBreakdownIsForwarded(t *testing.T) {
 	defer s.Close()
 	s.SetProxyGuardDetailSource(func() ProxyGuardStats {
 		return ProxyGuardStats{
-			Refused: 91, Unreadable: 7,
-			Malformed: 80, Blocked: 1, Self: 2, Quota: 3, TableFull: 4, ResolveFailed: 1,
+			Refused: 91, Unreadable: 7, UnreadableKnown: 5,
+			Malformed: 80, Blocked: 1, Self: 2, Quota: 3, TableFull: 4, ResolveFailed: 1, RelayHost: 6, Flood: 10,
 		}
 	})
 
 	st := s.GetLiveStats()
-	if st.RelaysRefused != 91 || st.RelaysUnreadable != 7 {
-		t.Fatalf("drops = (%d, %d), want (91, 7)", st.RelaysRefused, st.RelaysUnreadable)
+	if st.RelaysRefused != 73 || st.RelaysUnreadable != 5 {
+		t.Fatalf("drops = (%d, %d), want (73, 5): self, relay-host and flood excluded, known unreadable only", st.RelaysRefused, st.RelaysUnreadable)
 	}
 	if st.RelaysRefusedMalformed != 80 || st.RelaysRefusedBlocked != 1 ||
 		st.RelaysRefusedSelf != 2 || st.RelaysRefusedQuota != 3 ||
-		st.RelaysRefusedTableFull != 4 || st.RelaysRefusedResolve != 1 {
+		st.RelaysRefusedTableFull != 4 || st.RelaysRefusedResolve != 1 ||
+		st.RelaysRefusedFlood != 10 {
 		t.Fatalf("breakdown not forwarded: %+v", st)
 	}
 }

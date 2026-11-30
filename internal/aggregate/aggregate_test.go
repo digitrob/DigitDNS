@@ -603,3 +603,67 @@ func TestRelaySemanticsMigrationClearsOnlyRelayCounters(t *testing.T) {
 		t.Fatalf("chunk counters not migrated correctly: %+v", got.Chunks[3])
 	}
 }
+
+func TestRelayRefusalMigrationKeepsConnectionsAndBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.db")
+	store, err := openStore(path)
+	if err != nil {
+		t.Fatalf("openStore: %v", err)
+	}
+
+	b := newBucket()
+	b.Queries = 5
+	b.RelayConnections = 42
+	b.RelayRefused = 9
+	b.RelayUnreadable = 7
+	b.ProxyBytesSent = 100
+	b.ProxyBytesRecv = 200
+	b.Chunks[1].RelayConnections = 3
+	b.Chunks[1].RelayRefused = 4
+	b.Chunks[1].RelayUnreadable = 5
+	b.Chunks[1].ProxyBytesSent = 50
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := store.db.Update(func(tx *bolt.Tx) error {
+		meta := tx.Bucket(metaBucket)
+		if err := meta.Put(relaySemanticsKey, []byte(relaySemantics)); err != nil {
+			return err
+		}
+		if err := meta.Delete(relayRefusalSemanticsKey); err != nil {
+			return err
+		}
+		return tx.Bucket(hourlyBucket).Put([]byte("2026-11-30T23"), raw)
+	}); err != nil {
+		t.Fatalf("seed bucket: %v", err)
+	}
+	if err := store.close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	store, err = openStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer store.close()
+	got, err := store.readBucket(hourlyBucket, "2026-11-30T23")
+	if err != nil {
+		t.Fatalf("readBucket: %v", err)
+	}
+	if got == nil {
+		t.Fatal("migrated bucket disappeared")
+	}
+	if got.RelayConnections != 42 || got.ProxyBytesSent != 100 || got.ProxyBytesRecv != 200 {
+		t.Fatalf("connection/byte history changed: %+v", got)
+	}
+	if got.RelayRefused != 0 || got.RelayUnreadable != 0 {
+		t.Fatalf("refusal history survived: refused=%d unreadable=%d", got.RelayRefused, got.RelayUnreadable)
+	}
+	if got.Chunks[1].RelayConnections != 3 || got.Chunks[1].ProxyBytesSent != 50 {
+		t.Fatalf("chunk connection/byte history changed: %+v", got.Chunks[1])
+	}
+	if got.Chunks[1].RelayRefused != 0 || got.Chunks[1].RelayUnreadable != 0 {
+		t.Fatalf("chunk refusal history survived: %+v", got.Chunks[1])
+	}
+}

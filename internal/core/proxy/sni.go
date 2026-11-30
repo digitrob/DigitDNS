@@ -157,6 +157,10 @@ type Server struct {
 	refusedTableFull atomic.Uint64
 	refusedResolve   atomic.Uint64
 	refusedFlood     atomic.Uint64
+	// knownUnreadable counts connections that named no destination but came from
+	// a registered local client. Anonymous probes in allow-all mode are scanner
+	// noise and must not reach the dashboard card.
+	knownUnreadable atomic.Uint64
 	// floodMu guards flood, the per-source malformed-probe penalty box. It is
 	// separate from mu, which guards listener lifecycle.
 	floodMu        sync.Mutex
@@ -738,7 +742,14 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 		// destination it knew, whereas this one never learned a destination at all.
 		// Folding it into refused would leave an operator unable to tell "the guards
 		// are working" from "a name is sending clients somewhere I cannot carry them".
-		if s.unreadable.Add(1)%unreadableLogSample == 1 {
+		n := s.unreadable.Add(1)
+		if client != nil {
+			// A registered client that cannot name a destination is a real
+			// misconfiguration. Anonymous allow-all traffic is scanner noise and
+			// stays out of the card.
+			s.knownUnreadable.Add(1)
+		}
+		if n%unreadableLogSample == 1 {
 			log.Printf("[SNI Proxy] Port %d: %s sent no readable destination (%s, opens with %s); "+
 				"a name resolving here whose traffic is not %s cannot be relayed",
 				listenPort, clientIP, describeProto(isTLS), openingBytes(buf[:n]), describeProto(isTLS))
@@ -1284,19 +1295,39 @@ func (s *Server) GuardStats() (refused, unreadable uint64) {
 	return s.refused.Load(), s.unreadable.Load()
 }
 
+// GetCardGuardStats returns the figures the dashboard card should show. Refused
+// excludes self-dial, flood/penalty-box and relay-host/catalogue drops because
+// those are guard or scanner events, not proxied connections that failed.
+// Unreadable counts registered local clients only.
+func (s *Server) GetCardGuardStats() (refused, unreadable uint64) {
+	d := s.GuardStatsDetail()
+	refused = d.Refused
+	excluded := d.Self + d.Flood + d.RelayHost
+	if excluded < refused {
+		refused -= excluded
+	} else {
+		refused = 0
+	}
+	return refused, d.UnreadableKnown
+}
+
 // GuardStatsDetail is GuardStats plus the refusal reasons. Blocked, Self, Quota,
-// TableFull, ResolveFailed and Flood sum to Refused. Malformed is separate
-// scanner noise and is deliberately not part of Refused.
+// TableFull, ResolveFailed, RelayHost and Flood sum to Refused. Malformed is
+// separate scanner noise and is deliberately not part of Refused.
+// UnreadableKnown is the subset of Unreadable that came from a registered local
+// client.
 type GuardStatsDetail struct {
-	Refused       uint64
-	Unreadable    uint64
-	Malformed     uint64
-	Blocked       uint64
-	Self          uint64
-	Quota         uint64
-	TableFull     uint64
-	ResolveFailed uint64
-	Flood         uint64
+	Refused         uint64
+	Unreadable      uint64
+	UnreadableKnown uint64
+	Malformed       uint64
+	Blocked         uint64
+	Self            uint64
+	Quota           uint64
+	TableFull       uint64
+	ResolveFailed   uint64
+	RelayHost       uint64
+	Flood           uint64
 	// QUICRejected counts QUIC attempts the fast-fail guard answered with a
 	// Version Negotiation packet; QUICIgnored counts UDP datagrams on the same
 	// port that were not Initial-sized long headers; QUICLimited counts replies
@@ -1312,17 +1343,19 @@ func (s *Server) GuardStatsDetail() GuardStatsDetail {
 	s.mu.Unlock()
 	quicRejected, quicIgnored, quicLimited := q.stats()
 	return GuardStatsDetail{
-		Refused:       s.refused.Load(),
-		Unreadable:    s.unreadable.Load(),
-		Malformed:     s.refusedMalformed.Load(),
-		Blocked:       s.refusedBlocked.Load(),
-		Self:          s.refusedSelf.Load(),
-		Quota:         s.refusedQuota.Load(),
-		TableFull:     s.refusedTableFull.Load(),
-		ResolveFailed: s.refusedResolve.Load(),
-		Flood:         s.refusedFlood.Load(),
-		QUICRejected:  quicRejected,
-		QUICIgnored:   quicIgnored,
-		QUICLimited:   quicLimited,
+		Refused:         s.refused.Load(),
+		Unreadable:      s.unreadable.Load(),
+		UnreadableKnown: s.knownUnreadable.Load(),
+		Malformed:       s.refusedMalformed.Load(),
+		Blocked:         s.refusedBlocked.Load(),
+		Self:            s.refusedSelf.Load(),
+		Quota:           s.refusedQuota.Load(),
+		TableFull:       s.refusedTableFull.Load(),
+		ResolveFailed:   s.refusedResolve.Load(),
+		RelayHost:       s.refusedRelayHost.Load(),
+		Flood:           s.refusedFlood.Load(),
+		QUICRejected:    quicRejected,
+		QUICIgnored:     quicIgnored,
+		QUICLimited:     quicLimited,
 	}
 }

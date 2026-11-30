@@ -25,6 +25,12 @@ var (
 	// are cleared once on upgrade rather than mixed with the new definition.
 	relaySemanticsKey = []byte("relay_semantics")
 	relaySemantics    = "proxied-v1"
+	// relayRefusalSemanticsKey marks refused/unreadable history written under
+	// the actionable-counter definition. Earlier buckets counted scanner and
+	// self-dial drops, so those two fields are cleared once without touching
+	// connection or byte history.
+	relayRefusalSemanticsKey = []byte("relay_refusal_semantics")
+	relayRefusalSemantics    = "actionable-v1"
 )
 
 type bucketPair struct {
@@ -68,6 +74,9 @@ func openStore(path string) (*Store, error) {
 			}
 		}
 		if err := migrateRelaySemantics(tx); err != nil {
+			return err
+		}
+		if err := migrateRelayRefusals(tx); err != nil {
 			return err
 		}
 		return nil
@@ -120,6 +129,54 @@ func migrateRelaySemantics(tx *bolt.Tx) error {
 		}
 	}
 	return meta.Put(relaySemanticsKey, []byte(relaySemantics))
+}
+
+func migrateRelayRefusals(tx *bolt.Tx) error {
+	meta := tx.Bucket(metaBucket)
+	if string(meta.Get(relayRefusalSemanticsKey)) == relayRefusalSemantics {
+		return nil
+	}
+	for _, name := range [][]byte{hourlyBucket, dailyBucket} {
+		b := tx.Bucket(name)
+		if b == nil {
+			continue
+		}
+		var keys [][]byte
+		if err := b.ForEach(func(k, _ []byte) error {
+			keys = append(keys, append([]byte(nil), k...))
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, key := range keys {
+			raw := b.Get(key)
+			if raw == nil {
+				continue
+			}
+			var bucket Bucket
+			if err := json.Unmarshal(raw, &bucket); err != nil {
+				return fmt.Errorf("aggregate: decode %s/%s: %w", name, key, err)
+			}
+			zeroRelayRefusals(&bucket)
+			out, err := json.Marshal(&bucket)
+			if err != nil {
+				return fmt.Errorf("aggregate: encode %s/%s: %w", name, key, err)
+			}
+			if err := b.Put(key, out); err != nil {
+				return err
+			}
+		}
+	}
+	return meta.Put(relayRefusalSemanticsKey, []byte(relayRefusalSemantics))
+}
+
+func zeroRelayRefusals(b *Bucket) {
+	b.RelayRefused = 0
+	b.RelayUnreadable = 0
+	for i := range b.Chunks {
+		b.Chunks[i].RelayRefused = 0
+		b.Chunks[i].RelayUnreadable = 0
+	}
 }
 
 func zeroRelayCounters(b *Bucket) {

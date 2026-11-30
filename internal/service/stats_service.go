@@ -263,18 +263,32 @@ func (s *StatsService) SetProxyGuardStatsSource(fn func() (uint64, uint64)) {
 // ProxyGuardStats is the SNI proxy's drop breakdown. The reasons sum to
 // Refused; Malformed is the scanner-noise counter.
 type ProxyGuardStats struct {
-	Refused       uint64
-	Unreadable    uint64
-	Malformed     uint64
-	Blocked       uint64
-	Self          uint64
-	Quota         uint64
-	TableFull     uint64
-	ResolveFailed uint64
-	Flood         uint64
-	QUICRejected  uint64
-	QUICIgnored   uint64
-	QUICLimited   uint64
+	Refused         uint64
+	Unreadable      uint64
+	UnreadableKnown uint64
+	Malformed       uint64
+	Blocked         uint64
+	Self            uint64
+	Quota           uint64
+	TableFull       uint64
+	ResolveFailed   uint64
+	RelayHost       uint64
+	Flood           uint64
+	QUICRejected    uint64
+	QUICIgnored     uint64
+	QUICLimited     uint64
+}
+
+// ActionableRefused is the refusal count the dashboard card shows: a destination
+// was known and the relay declined it for a reason an operator can act on.
+// Self-dial, relay-host/catalogue and flood/penalty-box drops are guard or
+// scanner events and stay out.
+func (p ProxyGuardStats) ActionableRefused() uint64 {
+	excluded := p.Self + p.Flood + p.RelayHost
+	if excluded >= p.Refused {
+		return 0
+	}
+	return p.Refused - excluded
 }
 
 // SetProxyGuardDetailSource wires in the reason breakdown. Call it once during
@@ -597,13 +611,8 @@ func (s *StatsService) telemetryLoop() {
 		var refused, unreadable, quicRejected uint64
 		if proxyGuardDetail != nil {
 			d := proxyGuardDetail()
-			refused = d.Refused
-			if d.Flood < refused {
-				refused -= d.Flood
-			} else {
-				refused = 0
-			}
-			unreadable = d.Unreadable
+			refused = d.ActionableRefused()
+			unreadable = d.UnreadableKnown
 			quicRejected = d.QUICRejected
 		} else if proxyGuardStats != nil {
 			refused, unreadable = proxyGuardStats()
@@ -881,7 +890,10 @@ func (s *StatsService) GetLiveStatsForRange(rangeKey string) LiveStatsResponse {
 	}
 	var proxyDrops ProxyGuardStats
 	if detail := s.getProxyGuardDetail; detail != nil {
-		proxyDrops = detail()
+		d := detail()
+		proxyDrops = d
+		proxyDrops.Refused = d.ActionableRefused()
+		proxyDrops.Unreadable = d.UnreadableKnown
 	} else if proxyGuard != nil {
 		proxyDrops.Refused, proxyDrops.Unreadable = proxyGuard()
 	}

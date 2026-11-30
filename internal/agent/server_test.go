@@ -126,3 +126,51 @@ func TestDialVettedFallsBackToReachableAddress(t *testing.T) {
 	}
 	_ = conn.Close()
 }
+
+func TestActionableRefusedExcludesScannerNoiseForAnyClients(t *testing.T) {
+	s := NewServer(Config{Clients: []string{"any"}})
+	s.refusedDial.Add(2)
+	s.refusedSlots.Add(1)
+	s.refusedHost.Add(9) // "any" cannot tell a real client from a scanner
+	s.refusedClient.Add(4)
+	s.refusedSource.Add(5)
+	s.refusedIP.Add(6)
+	s.refusedSelf.Add(3)
+	s.nohost.Add(7)
+
+	if got := s.ActionableRefused(); got != 3 {
+		t.Fatalf("ActionableRefused = %d, want 3 (dial + slots only)", got)
+	}
+	if got := s.KnownUnreadable(); got != 0 {
+		t.Fatalf("KnownUnreadable = %d, want 0 for an allow-all client list", got)
+	}
+}
+
+func TestActionableRefusedIncludesHostForExplicitClients(t *testing.T) {
+	s := NewServer(Config{Clients: []string{"192.0.2.0/24"}})
+	s.refusedHost.Add(2)
+	s.refusedDial.Add(1)
+	s.nohost.Add(4)
+
+	if got := s.ActionableRefused(); got != 3 {
+		t.Fatalf("ActionableRefused = %d, want 3 (host + dial)", got)
+	}
+	if got := s.KnownUnreadable(); got != 4 {
+		t.Fatalf("KnownUnreadable = %d, want 4 for an explicit client list", got)
+	}
+}
+
+func TestDetectSelfIPsIncludesConfiguredPublicAddresses(t *testing.T) {
+	s := NewServer(Config{
+		PublicIPv4: "203.0.113.9",
+		PublicIPv6: "2001:db8::9",
+	})
+	for _, raw := range []string{"203.0.113.9", "2001:db8::9"} {
+		if !s.isSelf(net.ParseIP(raw)) {
+			t.Fatalf("%s is not recognised as a self address", raw)
+		}
+	}
+	if s.isSelf(net.ParseIP("198.51.100.7")) {
+		t.Fatal("an unrelated public address was treated as self")
+	}
+}

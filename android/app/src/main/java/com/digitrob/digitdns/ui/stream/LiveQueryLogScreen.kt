@@ -2,10 +2,9 @@ package com.digitrob.digitdns.ui.stream
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -72,6 +72,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import com.digitrob.digitdns.ui.components.CountryFlag
 import com.digitrob.digitdns.ui.components.DnsDetailsDialog as SharedDnsDetailsDialog
 import com.digitrob.digitdns.ui.components.formatLatencyMs
@@ -238,25 +239,23 @@ private fun QueryCountHeader(count: Int) {
 private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewModel) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             TextButton(
                 onClick = viewModel::reload,
-                modifier = Modifier.width(88.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Reload", maxLines = 1)
+                Text("Reload", style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
             TextButton(
                 onClick = viewModel::toggleSort,
-                modifier = Modifier.width(88.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Icon(
                     if (state.sort == LogSort.Newest) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
@@ -264,12 +263,16 @@ private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewMo
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(if (state.sort == LogSort.Newest) "Newest" else "Oldest", maxLines = 1)
+                Text(
+                    if (state.sort == LogSort.Newest) "Newest" else "Oldest",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
             }
             TextButton(
                 onClick = { viewModel.setPaused(!state.paused) },
-                modifier = Modifier.width(88.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Icon(
                     if (state.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
@@ -277,33 +280,20 @@ private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewMo
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(if (state.paused) "Resume" else "Pause", maxLines = 1)
+                Text(
+                    if (state.paused) "Resume" else "Pause",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
             }
             TextButton(
                 onClick = viewModel::clear,
-                modifier = Modifier.width(76.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Clear", maxLines = 1)
-            }
-            Row(
-                modifier = Modifier
-                    .width(150.dp)
-                    .semantics { contentDescription = "Hide LAN queries" },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Switch(
-                    checked = state.hideLanReverse,
-                    onCheckedChange = viewModel::setHideLanReverse,
-                )
-                Text(
-                    "Hide LAN Queries",
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
+                Text("Clear", style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
 
@@ -318,7 +308,13 @@ private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewMo
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            ActionFilterChips(state.actionFilter, state.status, viewModel::onActionFilterChange)
+            ActionFilterChips(
+                selected = state.actionFilter,
+                status = state.status,
+                hideLanReverse = state.hideLanReverse,
+                onHideLanReverseChange = viewModel::setHideLanReverse,
+                onSelect = viewModel::onActionFilterChange,
+            )
         }
     }
 }
@@ -333,6 +329,8 @@ private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewMo
 private fun ActionFilterChips(
     selected: ActionFilter,
     status: StreamStatus,
+    hideLanReverse: Boolean,
+    onHideLanReverseChange: (Boolean) -> Unit,
     onSelect: (ActionFilter) -> Unit,
 ) {
     Row(
@@ -340,8 +338,8 @@ private fun ActionFilterChips(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ActionFilter.entries.forEach { filter ->
@@ -363,21 +361,49 @@ private fun ActionFilterChips(
                             shape = shape,
                         )
                         .clickable { onSelect(filter) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = filter.name,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (active) tone else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
             }
         }
+        Spacer(Modifier.width(4.dp))
+        Row(
+            modifier = Modifier
+                .toggleable(
+                    value = hideLanReverse,
+                    role = Role.Switch,
+                    onValueChange = onHideLanReverseChange,
+                )
+                .semantics { contentDescription = "Hide LAN queries" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(width = 36.dp, height = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Switch(
+                    checked = hideLanReverse,
+                    onCheckedChange = null,
+                    modifier = Modifier.scale(0.65f),
+                )
+            }
+            Text(
+                "Hide LAN",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
         // The connection state belongs at the trailing edge of the filter row.
         // It used to sit at the end of the scrolling button row above, which put
         // it off-screen on a phone exactly when an operator needed it.
-        Spacer(Modifier.width(8.dp))
         StreamStatusChip(status)
     }
 }

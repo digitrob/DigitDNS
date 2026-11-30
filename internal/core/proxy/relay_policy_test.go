@@ -137,3 +137,22 @@ func TestDualRoleClientCanUseLocalProxiedHost(t *testing.T) {
 		t.Fatalf("refusedRelayHost = %d, want 0: a dual-role client keeps local proxied hosts", got)
 	}
 }
+
+func TestCardGuardStatsExcludeSelfAndFlood(t *testing.T) {
+	s := NewServer(database.SNIProxySettings{}, "127.0.0.1", "", nil)
+	s.refused.Add(20)
+	s.refusedBlocked.Add(3)
+	s.refusedResolve.Add(5)
+	s.refusedSelf.Add(5)
+	s.refusedFlood.Add(7)
+	s.unreadable.Add(10)
+	s.knownUnreadable.Add(2)
+
+	refused, unreadable := s.GetCardGuardStats()
+	if refused != 8 {
+		t.Fatalf("card refused = %d, want 8 (blocked 3 + resolve 5; self and flood excluded)", refused)
+	}
+	if unreadable != 2 {
+		t.Fatalf("card unreadable = %d, want 2 (known clients only)", unreadable)
+	}
+}

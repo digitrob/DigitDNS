@@ -44,6 +44,10 @@ const (
 // reasons can be told apart in the log and in the counters.
 var ErrNoDestination = errors.New("agent: no readable destination")
 
+// ErrSelfTarget is returned when a hub-approved hostname resolves to one of
+// this agent's own addresses. Relaying it would loop back into the agent.
+var ErrSelfTarget = errors.New("agent: target resolves to this agent")
+
 // Config is everything the agent needs to run. In the shipped binary this is
 // built from the control-plane sync; on disk it is the cached copy, so a hub
 // outage does not stop playback.
@@ -59,6 +63,10 @@ type Config struct {
 	// heartbeat so the hub can answer proxied AAAA with it. Empty means the
 	// agent has no usable IPv6; the hub then keeps that agent's AAAA sunk.
 	PublicIPv6 string `json:"public_ipv6"`
+	// PublicIPv4 is the agent's public address when it is not on the interface
+	// (NAT). It feeds the self-dial guard so a hostname resolving back to this
+	// agent is refused instead of relayed to itself.
+	PublicIPv4 string `json:"public_ipv4"`
 	// Hosts and Clients are the allowlists. Both are computed upstream from the
 	// operator's domain routes; the agent applies them and nothing else.
 	Hosts   []string `json:"hosts"`
@@ -97,11 +105,25 @@ type Server struct {
 	total   atomic.Uint64
 	refused atomic.Uint64
 	nohost  atomic.Uint64
+	// Refusal reasons. The card shows only the actionable ones: dial failures,
+	// slot exhaustion, and (for an explicit client list) a host the hub did not
+	// approve. Client-not-allowed, penalty-box, bare-IP and self-dial drops are
+	// scanner or guard noise and stay in the diagnostics.
+	refusedHost   atomic.Uint64
+	refusedDial   atomic.Uint64
+	refusedSlots  atomic.Uint64
+	refusedClient atomic.Uint64
+	refusedSource atomic.Uint64
+	refusedSelf   atomic.Uint64
 	// refusedIP counts requests whose destination was an IP literal. They can
 	// never be relayed, and scanners produce a lot of them; keeping them apart
 	// from the host allowlist makes the summary honest.
 	refusedIP atomic.Uint64
-	refusals  *refusalLog
+	// selfIPs are this agent's own addresses. A hub-approved hostname that
+	// resolves here must be refused, or the agent relays to itself and inflates
+	// active/total with a loop.
+	selfIPs  []net.IP
+	refusals *refusalLog
 	// slots bounds concurrent relays.
 	slots chan struct{}
 	// dnsMu guards the target-host cache. It is deliberately small and bounded:
@@ -147,6 +169,7 @@ func NewServer(cfg Config) *Server {
 		dnsCache: make(map[string]dnsCacheEntry),
 		resolver: netresolve.NewSystem(),
 		guard:    make(map[string]*sourcePenalty),
+		selfIPs:  detectSelfIPs(cfg),
 	}
 }
 
@@ -163,6 +186,31 @@ func (s *Server) ClientList() *ClientList { return s.clients }
 func (s *Server) Stats() (active, total, refused, nohost int64) {
 	return s.active.Load(), int64(s.total.Load()), int64(s.refused.Load()), int64(s.nohost.Load())
 }
+
+// ActionableRefused is the refusal count the hub card shows. Dial failures and
+// slot exhaustion are always actionable; a host outside the catalogue is only
+// actionable when the client list is explicit. Scanner-only reasons (client not
+// allowed, penalty box, bare IP, self-dial) are excluded.
+func (s *Server) ActionableRefused() int64 {
+	n := s.refusedDial.Load() + s.refusedSlots.Load()
+	if !s.clients.IsAny() {
+		n += s.refusedHost.Load()
+	}
+	return int64(n)
+}
+
+// KnownUnreadable counts no-destination connections only when the client list is
+// explicit. With "any", a scanner and a real client are indistinguishable.
+func (s *Server) KnownUnreadable() int64 {
+	if s.clients.IsAny() {
+		return 0
+	}
+	return int64(s.nohost.Load())
+}
+
+// RefusedSelf reports self-dial guard hits; it is diagnostic and not part of the
+// hub card's Refused figure.
+func (s *Server) RefusedSelf() int64 { return int64(s.refusedSelf.Load()) }
 
 // RefusedIP returns the number of requests whose destination was a bare IP.
 func (s *Server) RefusedIP() int64 { return int64(s.refusedIP.Load()) }
@@ -437,6 +485,7 @@ func (s *Server) handle(clientConn net.Conn) {
 
 	if s.sourceBlocked(remoteIP, time.Now()) {
 		s.refused.Add(1)
+		s.refusedSource.Add(1)
 		return
 	}
 
@@ -444,6 +493,7 @@ func (s *Server) handle(clientConn net.Conn) {
 	// stranger who found the address costs one ParseIP and a close.
 	if !s.clientList().Allows(ip) {
 		s.refused.Add(1)
+		s.refusedClient.Add(1)
 		s.logRefusal("client|"+remoteIP, "[agent] refused %s: client not in the allowlist", remoteIP)
 		return
 	}
@@ -454,6 +504,7 @@ func (s *Server) handle(clientConn net.Conn) {
 		defer func() { <-s.slots }()
 	default:
 		s.refused.Add(1)
+		s.refusedSlots.Add(1)
 		return
 	}
 
@@ -490,6 +541,7 @@ func (s *Server) handle(clientConn net.Conn) {
 	// connections.
 	if !s.hostList().Allows(host) {
 		s.refused.Add(1)
+		s.refusedHost.Add(1)
 		s.logRefusal("host|"+remoteIP+"|"+host, "[agent] refused %s from %s: not an approved host", host, remoteIP)
 		return
 	}
@@ -497,6 +549,11 @@ func (s *Server) handle(clientConn net.Conn) {
 	targetConn, err := s.dial(host, isTLS)
 	if err != nil {
 		s.refused.Add(1)
+		if errors.Is(err, ErrSelfTarget) {
+			s.refusedSelf.Add(1)
+		} else {
+			s.refusedDial.Add(1)
+		}
 		s.logRefusal("dial|"+remoteIP+"|"+host, "[agent] refused %s from %s: %v", host, remoteIP, err)
 		return
 	}
@@ -552,6 +609,51 @@ func (s *Server) handle(clientConn net.Conn) {
 		host, remoteIP, time.Since(started).Round(time.Millisecond), connIn.Load(), connOut.Load())
 }
 
+// detectSelfIPs collects the addresses this agent must never dial: configured
+// public addresses plus every interface address. On a public VPS the interface
+// address is the public address; the config fields cover NAT.
+func detectSelfIPs(cfg Config) []net.IP {
+	seen := make(map[string]struct{})
+	var out []net.IP
+	add := func(ip net.IP) {
+		if ip == nil {
+			return
+		}
+		key := ip.String()
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, ip)
+	}
+	if ip := net.ParseIP(strings.TrimSpace(cfg.PublicIPv4)); ip != nil {
+		add(ip)
+	}
+	if ip := net.ParseIP(strings.TrimSpace(cfg.PublicIPv6)); ip != nil {
+		add(ip)
+	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, addr := range addrs {
+			switch n := addr.(type) {
+			case *net.IPNet:
+				add(n.IP)
+			case *net.IPAddr:
+				add(n.IP)
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) isSelf(ip net.IP) bool {
+	for _, self := range s.selfIPs {
+		if self.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // dial connects to host on the configured port, refusing private destinations
 // unless the operator turned the guard off. The name is resolved here rather
 // than handed to the dialer, so a name that points at a private address (DNS
@@ -575,6 +677,11 @@ func (s *Server) dial(host string, isTLS bool) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, ip := range addrs {
+		if s.isSelf(ip) {
+			return nil, fmt.Errorf("%w: %s", ErrSelfTarget, host)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return dialVetted(ctx, addrs, port)
@@ -597,6 +704,9 @@ func (s *Server) resolveHost(host string) ([]net.IP, error) {
 		ip := net.IP(addr.Unmap().AsSlice())
 		if isPrivate(ip) {
 			return nil, fmt.Errorf("%s resolves to a private address", host)
+		}
+		if s.isSelf(ip) {
+			return nil, fmt.Errorf("%w: %s", ErrSelfTarget, host)
 		}
 		out = append(out, ip)
 	}

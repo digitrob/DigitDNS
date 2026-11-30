@@ -922,18 +922,20 @@ func main() {
 	statsService.SetProxyGuardDetailSource(func() service.ProxyGuardStats {
 		d := sniServer.GuardStatsDetail()
 		return service.ProxyGuardStats{
-			Refused:       d.Refused,
-			Unreadable:    d.Unreadable,
-			Malformed:     d.Malformed,
-			Blocked:       d.Blocked,
-			Self:          d.Self,
-			Quota:         d.Quota,
-			TableFull:     d.TableFull,
-			ResolveFailed: d.ResolveFailed,
-			Flood:         d.Flood,
-			QUICRejected:  d.QUICRejected,
-			QUICIgnored:   d.QUICIgnored,
-			QUICLimited:   d.QUICLimited,
+			Refused:         d.Refused,
+			Unreadable:      d.Unreadable,
+			UnreadableKnown: d.UnreadableKnown,
+			Malformed:       d.Malformed,
+			Blocked:         d.Blocked,
+			Self:            d.Self,
+			Quota:           d.Quota,
+			TableFull:       d.TableFull,
+			ResolveFailed:   d.ResolveFailed,
+			RelayHost:       d.RelayHost,
+			Flood:           d.Flood,
+			QUICRejected:    d.QUICRejected,
+			QUICIgnored:     d.QUICIgnored,
+			QUICLimited:     d.QUICLimited,
 		}
 	})
 

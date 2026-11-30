@@ -40,6 +40,7 @@ func main() {
 		listen       = flag.String("listen", "", "comma-separated listen addresses, e.g. :80,:443 (default from config, else :80,:443)")
 		country      = flag.String("country", "", "country this agent exits as, e.g. DE")
 		publicIPv6   = flag.String("public-ipv6", "", "globally routable IPv6 this agent publishes for proxied AAAA (auto-detected when empty)")
+		publicIPv4   = flag.String("public-ip", "", "public IPv4 this agent uses for its self-dial guard (interface addresses are always checked)")
 		hosts        = flag.String("hosts", "", "comma-separated host allowlist (overrides config)")
 		clients      = flag.String("clients", "", "comma-separated client IP/CIDR allowlist (overrides config)")
 		httpsPort    = flag.Int("port", 0, "TLS port dialled on the far side (default 443)")
@@ -80,6 +81,14 @@ func main() {
 	}
 	if *publicIPv6 != "" {
 		cfg.PublicIPv6 = strings.TrimSpace(*publicIPv6)
+	}
+	if *publicIPv4 != "" {
+		cfg.PublicIPv4 = strings.TrimSpace(*publicIPv4)
+	}
+	if cfg.PublicIPv4 != "" {
+		if ip := net.ParseIP(cfg.PublicIPv4); ip == nil || ip.To4() == nil {
+			log.Fatalf("[agent] -public-ip %q is not an IPv4 address", cfg.PublicIPv4)
+		}
 	}
 	if cfg.PublicIPv6 != "" {
 		ip, ok := netutil.ParsePublicIPv6(cfg.PublicIPv6)
@@ -451,19 +460,12 @@ func main() {
 				if cfg.IPv6Enabled {
 					publicIPv6 = cfg.PublicIPv6
 				}
-				active, total, refused, unreadable := srv.Stats()
-				// Bare-IP scanners inflate the agent's refusal counter by
-				// hundreds of thousands; they are not relay decisions and the
-				// hub card's Refused figure must stay actionable.
-				refused -= srv.RefusedIP()
-				if refused < 0 {
-					refused = 0
-				}
+				active, total, _, _ := srv.Stats()
 				relayStats := agent.RelayStats{
 					Active:     active,
 					Total:      uint64(total),
-					Refused:    uint64(refused),
-					Unreadable: uint64(unreadable),
+					Refused:    uint64(srv.ActionableRefused()),
+					Unreadable: uint64(srv.KnownUnreadable()),
 				}
 				worst := 0
 				for i, h := range hubs {
