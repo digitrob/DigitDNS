@@ -326,6 +326,7 @@ data class ServerSettings(
     @SerialName("api_bind") val apiBind: String = "",
     @SerialName("api_bind_list") val apiBindList: List<String> = emptyList(),
     @SerialName("session_idle_minutes") val sessionIdleMinutes: Int = 0,
+    @SerialName("hide_lan_reverse_logs") val hideLanReverseLogs: Boolean = false,
     @SerialName("admin_path") val adminPath: String = "",
 )
 
@@ -343,6 +344,7 @@ data class SettingsSaveRequest(
     // Null means "leave unchanged". An empty string is the explicit clear.
     @SerialName("public_ipv6") val publicIpv6: String? = null,
     @SerialName("proxy_ipv6_enabled") val proxyIpv6Enabled: Boolean? = null,
+    @SerialName("hide_lan_reverse_logs") val hideLanReverseLogs: Boolean? = null,
 )
 
 @Serializable

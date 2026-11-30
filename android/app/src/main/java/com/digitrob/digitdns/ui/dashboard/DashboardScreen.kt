@@ -580,12 +580,12 @@ private fun LazyGridScope.liveCard(
     actions: DashboardActions,
 ) {
     when (card) {
-        DashboardCard.QUERY_RATE -> item { QueryRateCard(state.stats) }
-        DashboardCard.RAM_CACHE -> item { RamCacheCard(state.stats) }
-        DashboardCard.SNI_PROXY -> item { SniProxyCard(state.stats) }
+        DashboardCard.QUERY_RATE -> item { QueryRateCard(state.stats, state.history) }
+        DashboardCard.RAM_CACHE -> item { RamCacheCard(state.stats, state.history) }
+        DashboardCard.SNI_PROXY -> item { SniProxyCard(state.stats, state.history) }
         DashboardCard.CPU_USAGE -> item { CpuUsageCard(state.stats) }
         DashboardCard.RAM_USAGE -> item { RamUsageCard(state.stats) }
-        DashboardCard.LIVE_TRAFFIC -> item { LiveTrafficCard(state.stats) }
+        DashboardCard.LIVE_TRAFFIC -> item { LiveTrafficCard(state.stats, state.history) }
         DashboardCard.TELEMETRY_CHART -> item(span = { GridItemSpan(maxLineSpan) }) {
             TelemetryChartCard(state.qpsHistory, state.stats)
         }
@@ -690,8 +690,10 @@ private fun LazyGridScope.historyCard(
 // The dashboard cards below mirror the panel's own tiles one-for-one
 
 @Composable
-private fun QueryRateCard(stats: LiveStats?) {
+private fun QueryRateCard(stats: LiveStats?, history: HistoryUiState) {
     val colors = DigitDnsTheme.colors
+    val range = history.range.wire
+    val summary = history.summary
     MetricCard {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             CardLabel(DashboardCard.QUERY_RATE, R.string.dashboard_query_rate)
@@ -704,73 +706,81 @@ private fun QueryRateCard(stats: LiveStats?) {
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val total = stats?.totalQueries ?: 0
             val limit = stats?.rateLimitQps ?: 0
-            val dropped = stats?.rateLimited ?: 0
-            // No colons: at 10sp this line has to stay on one line inside a 122dp
-            // inner width on a 320dp phone, and the two separators are the only
-            // characters that can give way without losing information.
-            val first = if (limit > 0) {
-                stringResource(R.string.dashboard_total_limit, formatCount(total), formatCount(limit))
-            } else {
-                stringResource(R.string.dashboard_total, formatCount(total))
+            val total = summary?.queries
+            val first = when {
+                total == null -> "Total —"
+                limit > 0 -> stringResource(
+                    R.string.dashboard_total_limit_range,
+                    range,
+                    formatCount(total),
+                    formatCount(limit),
+                )
+                else -> stringResource(R.string.dashboard_total_range, range, formatCount(total))
             }
             Text(
                 text = first,
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val dropped = summary?.rateLimited
             Text(
-                text = stringResource(R.string.dashboard_dropped, formatCount(dropped)),
+                text = if (dropped == null) {
+                    "Dropped —"
+                } else {
+                    stringResource(R.string.dashboard_dropped_range, range, formatCount(dropped))
+                },
                 style = MetricMeta,
-                color = if (dropped > 0) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if ((dropped ?: 0) > 0) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
 @Composable
-private fun RamCacheCard(stats: LiveStats?) {
+private fun RamCacheCard(stats: LiveStats?, history: HistoryUiState) {
     val colors = DigitDnsTheme.colors
+    val range = history.range.wire
+    val summary = history.summary
     MetricCard {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             CardLabel(DashboardCard.RAM_CACHE, R.string.dashboard_ram_cache)
             MetricValue(
-                text = stats?.let { String.format(Locale.US, "%.1f", it.cacheHitRate) } ?: "—",
+                text = summary?.let { String.format(Locale.US, "%.1f", it.cacheHitPct) } ?: "—",
                 color = colors.success,
             )
-            // The unit sits on its own line now: it is the same four-line shape as
-            // Query Rate, so the two cards sharing a row stay level.
+            // The headline and the hit count follow the selected history range;
+            // the item count stays live because "items now" has no historical
+            // meaning. The old live misses line is gone rather than mixing two
+            // periods in one footer.
             Text(
-                text = stringResource(R.string.dashboard_hits_unit),
+                text = stringResource(R.string.dashboard_hits_range, range),
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val items = formatCount(stats?.cacheItems ?: 0)
-            val hits = formatCount(stats?.cacheHits ?: 0)
-            val misses = formatCount(stats?.cacheMisses ?: 0)
+            val hits = formatCount(summary?.cached ?: 0)
             Text(
                 text = stringResource(R.string.dashboard_cache_items, items, hits),
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = stringResource(R.string.dashboard_cache_missed, misses),
-                style = MetricMeta,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
 
 @Composable
-private fun SniProxyCard(stats: LiveStats?) {
+private fun SniProxyCard(stats: LiveStats?, history: HistoryUiState) {
     val colors = DigitDnsTheme.colors
+    val range = history.range.wire
+    val summary = history.summary
     MetricCard {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             CardLabel(DashboardCard.SNI_PROXY, R.string.dashboard_sni_proxy)
+            // v5.10 semantics: the headline is the live gauge; Total and the drop
+            // counters follow the selected history range.
             MetricValue(
-                text = formatCount(stats?.activeRelays ?: 0),
+                text = formatCount(stats?.proxiedActive ?: stats?.activeRelays ?: 0),
                 color = colors.purple,
             )
             Text(
@@ -778,22 +788,23 @@ private fun SniProxyCard(stats: LiveStats?) {
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            // Flood refusals are the penalty box counting every retry from a
-            // malformed-probe source. One scanner can dominate the raw refused
-            // counter, so the footer reports only actionable refusals. Unreadable
-            // connections are a separate diagnostic: on a public port they are
-            // mostly scanners that opened TLS without a usable SNI, and folding
-            // them into "drops" made a healthy relay look broken.
-            val flood = stats?.relaysRefusedFlood ?: 0
-            val actionableRefused = ((stats?.relaysRefused ?: 0) - flood).coerceAtLeast(0)
-            val unreadable = stats?.relaysUnreadable ?: 0
-            // Same colour as every other card's secondary line. The amber warning tint
-            // made this one tile's footer read differently for the same kind of text.
+            val total = summary?.relayConnections
+            val refused = summary?.relayRefused ?: 0
+            val unreadable = summary?.relayUnreadable ?: 0
             Text(
-                text = if (actionableRefused > 0) {
-                    stringResource(R.string.dashboard_relay_total, formatCount(stats?.totalRelays ?: 0), formatCount(actionableRefused))
-                } else {
-                    stringResource(R.string.dashboard_relay_total_clean, formatCount(stats?.totalRelays ?: 0))
+                text = when {
+                    total == null -> "Total —"
+                    refused > 0 -> stringResource(
+                        R.string.dashboard_relay_total_range,
+                        range,
+                        formatCount(total),
+                        formatCount(refused),
+                    )
+                    else -> stringResource(
+                        R.string.dashboard_relay_total_clean_range,
+                        range,
+                        formatCount(total),
+                    )
                 },
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -809,7 +820,7 @@ private fun SniProxyCard(stats: LiveStats?) {
             // told at once to retry over TCP, instead of waiting out a QUIC
             // handshake the TCP-only relay can never complete. Hidden at zero so
             // an install with no QUIC traffic keeps the card unchanged.
-            val quicRejected = stats?.relaysQuicRejected ?: 0
+            val quicRejected = summary?.relayQuicRejected ?: 0
             if (quicRejected > 0) {
                 Text(
                     text = stringResource(R.string.dashboard_relay_quic, formatCount(quicRejected)),
@@ -871,18 +882,21 @@ private fun RamUsageCard(stats: LiveStats?) {
 }
 
 @Composable
-private fun LiveTrafficCard(stats: LiveStats?) {
+private fun LiveTrafficCard(stats: LiveStats?, history: HistoryUiState) {
+    val range = history.range.wire
+    val summary = history.summary
     MetricCard {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             CardLabel(DashboardCard.LIVE_TRAFFIC, R.string.dashboard_live_traffic)
+            val total = summary?.let { it.proxyBytesSent + it.proxyBytesRecv }
             MetricValue(
-                text = stats?.let { formatBytes(it.totalBytesTransferred) } ?: "—",
+                text = total?.let { formatBytes(it) } ?: "—",
                 color = MaterialTheme.colorScheme.onSurface,
             )
             val inRate = stats?.let { formatRate(it.speedInKbps) } ?: "—"
             val outRate = stats?.let { formatRate(it.speedOutKbps) } ?: "—"
             Text(
-                text = stringResource(R.string.dashboard_traffic_total, inRate, outRate),
+                text = stringResource(R.string.dashboard_traffic_rates_range, range, inRate, outRate),
                 style = MetricMeta,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

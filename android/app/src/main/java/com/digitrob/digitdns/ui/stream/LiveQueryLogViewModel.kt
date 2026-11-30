@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.notifications.QueryEvent
+import com.digitrob.digitdns.data.AppPreferences
 import com.digitrob.digitdns.data.RulesRepository
 import com.digitrob.digitdns.data.stream.LiveQueryStream
 import com.digitrob.digitdns.data.stream.StreamStatus
@@ -35,6 +36,7 @@ data class LiveQueryLogUiState(
     val pausedBuffer: List<QueryEvent>? = null,
     val actionFilter: ActionFilter = ActionFilter.All,
     val search: String = "",
+    val hideLanReverse: Boolean = true,
     val sort: LogSort = LogSort.Newest,
     val paused: Boolean = false,
     val status: StreamStatus = StreamStatus.IDLE,
@@ -64,6 +66,7 @@ data class LiveQueryLogUiState(
         get() {
             val needle = search.trim().lowercase(Locale.ROOT)
             val filtered = source.asSequence()
+                .filter { !hideLanReverse || !isPrivateReverseDomain(it.domain) }
                 .filter { matchesAction(it) }
                 .filter { needle.isEmpty() || it.domain.lowercase(Locale.ROOT).contains(needle) }
                 .toList()
@@ -92,6 +95,7 @@ data class LiveQueryLogUiState(
 class LiveQueryLogViewModel @Inject constructor(
     private val liveStream: LiveQueryStream,
     private val rulesRepository: RulesRepository,
+    private val preferences: AppPreferences,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LiveQueryLogUiState())
@@ -106,6 +110,11 @@ class LiveQueryLogViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { rulesRepository.load() }
                 .onSuccess { lists -> _state.update { it.copy(patterns = lists.managedPatterns) } }
+        }
+        viewModelScope.launch {
+            preferences.liveLogHideLanReverse.collect { enabled ->
+                _state.update { it.copy(hideLanReverse = enabled) }
+            }
         }
     }
 
@@ -156,6 +165,11 @@ class LiveQueryLogViewModel @Inject constructor(
 
     fun onSearchChange(value: String) = _state.update { it.copy(search = value) }
     fun onActionFilterChange(filter: ActionFilter) = _state.update { it.copy(actionFilter = filter) }
+
+    fun setHideLanReverse(enabled: Boolean) {
+        _state.update { it.copy(hideLanReverse = enabled) }
+        viewModelScope.launch { preferences.setLiveLogHideLanReverse(enabled) }
+    }
 
     fun toggleSort() = _state.update {
         it.copy(sort = if (it.sort == LogSort.Newest) LogSort.Oldest else LogSort.Newest)

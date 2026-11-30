@@ -69,6 +69,9 @@ type ServerSettingsSnapshot struct {
 	// the snapshot because the settings page displays it and because the REST gate
 	// reads it; see ServerSettings.APIBindList for the precedence rule.
 	APIBindList []string
+	// HideLANReverseLogs filters private reverse-DNS noise from the system-log
+	// view and export.
+	HideLANReverseLogs bool
 }
 
 // MutableSettings is the subset of ServerSettings that changes at runtime, handed
@@ -92,6 +95,7 @@ type MutableSettings struct {
 	// SessionIdleMinutes is the dashboard idle window in minutes (Phase D);
 	// the accessor GetSessionIdleMinutes applies the clamping rules.
 	SessionIdleMinutes int
+	HideLANReverseLogs bool
 }
 
 // GetSessionIdleMinutes returns the configured dashboard idle window in
@@ -241,6 +245,7 @@ func (s *ServerSettings) Snapshot() ServerSettingsSnapshot {
 		APIBindList:        append([]string(nil), s.APIBindList...),
 		AdminPath:          s.AdminPath,
 		SessionIdleMinutes: s.SessionIdleMinutes,
+		HideLANReverseLogs: s.HideLANReverseLogs,
 	}
 }
 
@@ -277,6 +282,7 @@ func (s *ServerSettings) UpdateAndPersist(mutate func(*MutableSettings), persist
 		AdminPasswordWeak:  s.AdminPasswordWeak,
 		AdminPath:          s.AdminPath,
 		SessionIdleMinutes: s.SessionIdleMinutes,
+		HideLANReverseLogs: s.HideLANReverseLogs,
 	}
 
 	after := before
@@ -308,6 +314,7 @@ func (s *ServerSettings) applyLocked(m MutableSettings) {
 	s.AdminPasswordWeak = m.AdminPasswordWeak
 	s.AdminPath = m.AdminPath
 	s.SessionIdleMinutes = m.SessionIdleMinutes
+	s.HideLANReverseLogs = m.HideLANReverseLogs
 }
 
 // PersistWebPort stores a new dashboard port without changing the port this
@@ -361,6 +368,7 @@ func (s *ServerSettings) PersistWebPort(port int, persist func(*ServerSettings) 
 		APIBindList:        append([]string(nil), s.APIBindList...),
 		AdminPath:          s.AdminPath,
 		SessionIdleMinutes: s.SessionIdleMinutes,
+		HideLANReverseLogs: s.HideLANReverseLogs,
 		TrustedProxyCIDRs:  s.TrustedProxyCIDRs,
 	})
 }

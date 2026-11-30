@@ -76,6 +76,11 @@ class SettingsRepository @Inject constructor(
         ),
     )
 
+    /** Save only the system-log LAN reverse-DNS filter; omitted fields stay untouched. */
+    suspend fun saveSystemLogFilter(hideLanReverseLogs: Boolean): ServerConfig = ServerConfig.from(
+        api.save(SettingsSaveRequest(hideLanReverseLogs = hideLanReverseLogs)),
+    )
+
     /** Rotate the API key. [code] is required when 2FA is on. Returns the new key. */
     suspend fun regenerateApiKey(currentPassword: String, code: String?): String =
         api.regenerateApiKey(RegenerateApiKeyRequest(currentPassword, code)).apiKey

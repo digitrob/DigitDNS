@@ -153,6 +153,7 @@ class AppPreferences @Inject constructor(
         val subscriberActive = booleanPreferencesKey("subscriber_active")
         val biometricEnabled = booleanPreferencesKey("biometric_enabled")
         val lastSingleUpstream = stringPreferencesKey("last_single_upstream")
+        val liveLogHideLanReverse = booleanPreferencesKey("live_log_hide_lan_reverse")
     }
 
     val appMode: Flow<AppMode> = context.appPrefsDataStore.data.map { prefs ->
@@ -191,6 +192,17 @@ class AppPreferences @Inject constructor(
     suspend fun setLastSingleUpstream(address: String) {
         context.appPrefsDataStore.edit { prefs ->
             prefs[Keys.lastSingleUpstream] = address
+        }
+    }
+
+    /** Hide private reverse-DNS rows from the live query log. */
+    val liveLogHideLanReverse: Flow<Boolean> = context.appPrefsDataStore.data.map { prefs ->
+        prefs[Keys.liveLogHideLanReverse] ?: true
+    }
+
+    suspend fun setLiveLogHideLanReverse(enabled: Boolean) {
+        context.appPrefsDataStore.edit { prefs ->
+            prefs[Keys.liveLogHideLanReverse] = enabled
         }
     }
 

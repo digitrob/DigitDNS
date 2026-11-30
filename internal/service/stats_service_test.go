@@ -127,6 +127,30 @@ func TestProxyGuardBreakdownIsForwarded(t *testing.T) {
 	}
 }
 
+func TestProxiedRelayStatsAreSeparateFromAllRelays(t *testing.T) {
+	s := NewStatsService(nil, func() (int64, uint64, uint64, uint64) {
+		return 10, 1000, 4096, 8192
+	}, nil)
+	defer s.Close()
+	s.SetProxiedStatsSource(func() (int64, uint64) { return 4, 250 })
+	st := s.GetLiveStats()
+	if st.ActiveRelays != 10 || st.TotalRelays != 1000 {
+		t.Fatalf("all relays = %d/%d, want 10/1000", st.ActiveRelays, st.TotalRelays)
+	}
+	if st.ProxiedActive != 4 || st.ProxiedTotal != 250 {
+		t.Fatalf("proxied relays = %d/%d, want 4/250", st.ProxiedActive, st.ProxiedTotal)
+	}
+}
+
+func TestCounterDeltaClampsAReset(t *testing.T) {
+	if got := counterDelta(10, 3); got != 7 {
+		t.Errorf("counterDelta(10, 3) = %d, want 7", got)
+	}
+	if got := counterDelta(3, 10); got != 0 {
+		t.Errorf("counterDelta(3, 10) = %d, want 0 after a counter reset", got)
+	}
+}
+
 // The proxy counters must not be confused with the relay counters. GetStats and
 // GuardStats are separate sources on the proxy and separate fields here, because
 // a refused connection is not a relay — reporting it as one would inflate the

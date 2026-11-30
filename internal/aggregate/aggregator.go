@@ -223,6 +223,56 @@ func (a *Aggregator) RecordDetail(item database.QueryLogItem) {
 	})
 }
 
+// RelayDelta is the change in the SNI proxy's process counters since the last
+// sample. The telemetry loop computes it once a second; the aggregate store only
+// needs the delta, so a restart or a counter reset can never add the absolute
+// value twice.
+type RelayDelta struct {
+	Connections  uint64
+	Refused      uint64
+	Unreadable   uint64
+	QUICRejected uint64
+	BytesSent    uint64
+	BytesRecv    uint64
+	RateLimited  uint64
+}
+
+func (d RelayDelta) zero() bool {
+	return d.Connections == 0 && d.Refused == 0 && d.Unreadable == 0 &&
+		d.QUICRejected == 0 && d.BytesSent == 0 && d.BytesRecv == 0 &&
+		d.RateLimited == 0
+}
+
+// RecordRelayStats folds one sampled relay delta into the current hour. It is
+// deliberately separate from RecordTotal/RecordDetail: relay and byte counters
+// come from the proxy, not from a DNS query, and one successful relay can carry
+// many queries' worth of traffic.
+func (a *Aggregator) RecordRelayStats(d RelayDelta, at time.Time) {
+	if d.zero() {
+		return
+	}
+	if at.IsZero() {
+		at = a.now()
+	}
+	a.withBucket(at, a.totalShard.Add(1), func(b *Bucket, chunk *Chunk) {
+		b.RelayConnections += d.Connections
+		b.RelayRefused += d.Refused
+		b.RelayUnreadable += d.Unreadable
+		b.RelayQUICRejected += d.QUICRejected
+		b.ProxyBytesSent += d.BytesSent
+		b.ProxyBytesRecv += d.BytesRecv
+		b.RateLimited += d.RateLimited
+
+		chunk.RelayConnections += d.Connections
+		chunk.RelayRefused += d.Refused
+		chunk.RelayUnreadable += d.Unreadable
+		chunk.RelayQUICRejected += d.QUICRejected
+		chunk.ProxyBytesSent += d.BytesSent
+		chunk.ProxyBytesRecv += d.BytesRecv
+		chunk.RateLimited += d.RateLimited
+	})
+}
+
 // shardKeyFromHash maps a 64-bit key to a shard index. RecordDetail hashes
 // client IP + domain; RecordTotal uses a round-robin counter. Both paths end in
 // withBucket, which applies the modulo.

@@ -19,6 +19,12 @@ var (
 	dailyBucket   = []byte("daily")
 	schemaKey     = []byte("schema")
 	clientSaltKey = []byte("client_salt")
+	// relaySemanticsKey marks buckets whose relay counters mean "proxied
+	// connections". Buckets written before this marker counted every SNI relay,
+	// including relay-client traffic and self-dial loops, so their relay fields
+	// are cleared once on upgrade rather than mixed with the new definition.
+	relaySemanticsKey = []byte("relay_semantics")
+	relaySemantics    = "proxied-v1"
 )
 
 type bucketPair struct {
@@ -61,6 +67,9 @@ func openStore(path string) (*Store, error) {
 				return err
 			}
 		}
+		if err := migrateRelaySemantics(tx); err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		_ = db.Close()
@@ -70,6 +79,66 @@ func openStore(path string) (*Store, error) {
 }
 
 func (s *Store) Path() string { return s.path }
+
+// migrateRelaySemantics clears relay-derived counters written before the SNI
+// card was narrowed to proxied connections. DNS counters in the same buckets are
+// preserved, so only the relay card and proxy-byte history reset once.
+func migrateRelaySemantics(tx *bolt.Tx) error {
+	meta := tx.Bucket(metaBucket)
+	if string(meta.Get(relaySemanticsKey)) == relaySemantics {
+		return nil
+	}
+	for _, name := range [][]byte{hourlyBucket, dailyBucket} {
+		b := tx.Bucket(name)
+		if b == nil {
+			continue
+		}
+		var keys [][]byte
+		if err := b.ForEach(func(k, _ []byte) error {
+			keys = append(keys, append([]byte(nil), k...))
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, key := range keys {
+			raw := b.Get(key)
+			if raw == nil {
+				continue
+			}
+			var bucket Bucket
+			if err := json.Unmarshal(raw, &bucket); err != nil {
+				return fmt.Errorf("aggregate: decode %s/%s: %w", name, key, err)
+			}
+			zeroRelayCounters(&bucket)
+			out, err := json.Marshal(&bucket)
+			if err != nil {
+				return fmt.Errorf("aggregate: encode %s/%s: %w", name, key, err)
+			}
+			if err := b.Put(key, out); err != nil {
+				return err
+			}
+		}
+	}
+	return meta.Put(relaySemanticsKey, []byte(relaySemantics))
+}
+
+func zeroRelayCounters(b *Bucket) {
+	b.RelayConnections = 0
+	b.RelayRefused = 0
+	b.RelayUnreadable = 0
+	b.RelayQUICRejected = 0
+	b.ProxyBytesSent = 0
+	b.ProxyBytesRecv = 0
+	for i := range b.Chunks {
+		c := &b.Chunks[i]
+		c.RelayConnections = 0
+		c.RelayRefused = 0
+		c.RelayUnreadable = 0
+		c.RelayQUICRejected = 0
+		c.ProxyBytesSent = 0
+		c.ProxyBytesRecv = 0
+	}
+}
 
 // clientSalt returns the per-store HMAC key used when client anonymization is
 // enabled. It is created once and kept in the stats database, so hashed client

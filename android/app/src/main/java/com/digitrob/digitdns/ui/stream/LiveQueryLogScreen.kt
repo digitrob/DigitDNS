@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.PlainTooltip
@@ -232,6 +233,7 @@ private fun QueryCountHeader(count: Int) {
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewModel) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -285,6 +287,23 @@ private fun LogToolbar(state: LiveQueryLogUiState, viewModel: LiveQueryLogViewMo
                 Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Clear", maxLines = 1)
+            }
+            Row(
+                modifier = Modifier
+                    .width(150.dp)
+                    .semantics { contentDescription = "Hide LAN queries" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Switch(
+                    checked = state.hideLanReverse,
+                    onCheckedChange = viewModel::setHideLanReverse,
+                )
+                Text(
+                    "Hide LAN Queries",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
             }
         }
 

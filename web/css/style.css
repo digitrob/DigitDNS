@@ -5108,12 +5108,23 @@ textarea.panel-field {
 .agent-icon-btn.is-refreshing svg,
 .stream-refresh-btn.is-refreshing svg { animation: dash-spin 0.8s linear infinite; }
 
+/* A clicked Refresh button must look busy, not inert. The system-log button uses
+   the same class the card and live-log refresh controls use. */
+.panel-btn.is-refreshing {
+  border-color: rgb(var(--c-cyan-400) / 0.55);
+  background: rgb(var(--c-cyan-400) / 0.12);
+  color: rgb(var(--c-cyan-300));
+  box-shadow: 0 0 0 1px rgb(var(--c-cyan-400) / 0.16), 0 0 14px rgb(var(--c-cyan-400) / 0.12);
+}
+.panel-btn.is-refreshing svg { animation: dash-spin 0.8s linear infinite; }
+
 /* Pause/Resume changes the label length. Keep the button's box fixed so the
    search bar and filters beside it do not resize when the verb changes. */
 #stream-pause-btn { width: 96px; justify-content: center; }
 @media (prefers-reduced-motion: reduce) {
   .agent-icon-btn.is-refreshing svg,
-  .stream-refresh-btn.is-refreshing svg { animation: none; }
+  .stream-refresh-btn.is-refreshing svg,
+  .panel-btn.is-refreshing svg { animation: none; }
 }
 @keyframes dash-spin { to { transform: rotate(360deg); } }
 
@@ -6805,6 +6816,34 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 .metric-value-traffic svg {
   width: 0.75rem;
   height: 0.75rem;
+}
+/* Query Rate and SNI Proxy keep a headline and a right-aligned meta column.
+   Once the card is narrower than a comfortable two-column split, the meta
+   column is squeezed until its numbers overflow the card. Stack it under the
+   headline instead; the live headline and the selected-range totals both stay
+   fully readable. */
+@container (max-width: 260px) {
+  .metric-card-row-split {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  /* The headline group is `shrink-0`; on a very narrow card its value and unit
+     cannot share a line. Let the unit wrap under the number instead of forcing
+     the whole card wider than its grid cell. */
+  .metric-card-row-split > div:first-child {
+    flex-wrap: wrap;
+  }
+  .metric-card-meta {
+    width: 100%;
+    text-align: left;
+    font-size: 9px;
+    line-height: 1.1;
+  }
+  .metric-card-meta > div {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* Respect the OS high-contrast preference without changing the selected theme.

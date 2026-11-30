@@ -37,6 +37,14 @@ type Summary struct {
 	Cached  uint64 `json:"cached"`
 	Failed  uint64 `json:"failed"`
 
+	RelayConnections  uint64 `json:"relay_connections"`
+	RelayRefused      uint64 `json:"relay_refused"`
+	RelayUnreadable   uint64 `json:"relay_unreadable"`
+	RelayQUICRejected uint64 `json:"relay_quic_rejected"`
+	ProxyBytesSent    uint64 `json:"proxy_bytes_sent"`
+	ProxyBytesRecv    uint64 `json:"proxy_bytes_recv"`
+	RateLimited       uint64 `json:"rate_limited"`
+
 	BlockedPct  float64 `json:"blocked_pct"`
 	ProxiedPct  float64 `json:"proxied_pct"`
 	CacheHitPct float64 `json:"cache_hit_pct"`
@@ -61,6 +69,14 @@ type SeriesPoint struct {
 	Cached    uint64    `json:"cached"`
 	Failed    uint64    `json:"failed"`
 	LatencyMs float64   `json:"latency_ms"`
+
+	RelayConnections  uint64 `json:"relay_connections"`
+	RelayRefused      uint64 `json:"relay_refused"`
+	RelayUnreadable   uint64 `json:"relay_unreadable"`
+	RelayQUICRejected uint64 `json:"relay_quic_rejected"`
+	ProxyBytesSent    uint64 `json:"proxy_bytes_sent"`
+	ProxyBytesRecv    uint64 `json:"proxy_bytes_recv"`
+	RateLimited       uint64 `json:"rate_limited"`
 }
 
 type Series struct {
@@ -236,6 +252,13 @@ func (a *Aggregator) Summary(window string) (Summary, error) {
 		out.Proxied += b.Proxied
 		out.Cached += b.Cached
 		out.Failed += b.Failed
+		out.RelayConnections += b.RelayConnections
+		out.RelayRefused += b.RelayRefused
+		out.RelayUnreadable += b.RelayUnreadable
+		out.RelayQUICRejected += b.RelayQUICRejected
+		out.ProxyBytesSent += b.ProxyBytesSent
+		out.ProxyBytesRecv += b.ProxyBytesRecv
+		out.RateLimited += b.RateLimited
 		out.LatencyAvgMs += b.LatencySumMs
 		out.LatencyUncachedAvgMs += b.UncachedLatencySumMs
 		latencyUncachedCount += b.UncachedLatencyCount
@@ -337,6 +360,13 @@ func (a *Aggregator) Series(window, interval string) (Series, error) {
 			p.Proxied = tb.bucket.Proxied
 			p.Cached = tb.bucket.Cached
 			p.Failed = tb.bucket.Failed
+			p.RelayConnections = tb.bucket.RelayConnections
+			p.RelayRefused = tb.bucket.RelayRefused
+			p.RelayUnreadable = tb.bucket.RelayUnreadable
+			p.RelayQUICRejected = tb.bucket.RelayQUICRejected
+			p.ProxyBytesSent = tb.bucket.ProxyBytesSent
+			p.ProxyBytesRecv = tb.bucket.ProxyBytesRecv
+			p.RateLimited = tb.bucket.RateLimited
 			if tb.bucket.LatencyCount > 0 {
 				p.LatencyMs = tb.bucket.LatencySumMs / float64(tb.bucket.LatencyCount)
 			}
@@ -537,24 +567,38 @@ func (a *Aggregator) oneHourSeries(spec windowSpec) (Series, error) {
 	// hourly total. Keep one point rather than showing an hour of zeros.
 	if recorded == 0 && b.Queries > 0 {
 		out.Points = append(out.Points, SeriesPoint{
-			Start:   hourStart,
-			Queries: b.Queries,
-			Blocked: b.Blocked,
-			Proxied: b.Proxied,
-			Cached:  b.Cached,
-			Failed:  b.Failed,
+			Start:             hourStart,
+			Queries:           b.Queries,
+			Blocked:           b.Blocked,
+			Proxied:           b.Proxied,
+			Cached:            b.Cached,
+			Failed:            b.Failed,
+			RelayConnections:  b.RelayConnections,
+			RelayRefused:      b.RelayRefused,
+			RelayUnreadable:   b.RelayUnreadable,
+			RelayQUICRejected: b.RelayQUICRejected,
+			ProxyBytesSent:    b.ProxyBytesSent,
+			ProxyBytesRecv:    b.ProxyBytesRecv,
+			RateLimited:       b.RateLimited,
 		})
 		return out, nil
 	}
 	for i := 0; i <= elapsed; i++ {
 		chunk := b.Chunks[i]
 		point := SeriesPoint{
-			Start:   hourStart.Add(time.Duration(i*chunkMinutes) * time.Minute),
-			Queries: chunk.Queries,
-			Blocked: chunk.Blocked,
-			Proxied: chunk.Proxied,
-			Cached:  chunk.Cached,
-			Failed:  chunk.Failed,
+			Start:             hourStart.Add(time.Duration(i*chunkMinutes) * time.Minute),
+			Queries:           chunk.Queries,
+			Blocked:           chunk.Blocked,
+			Proxied:           chunk.Proxied,
+			Cached:            chunk.Cached,
+			Failed:            chunk.Failed,
+			RelayConnections:  chunk.RelayConnections,
+			RelayRefused:      chunk.RelayRefused,
+			RelayUnreadable:   chunk.RelayUnreadable,
+			RelayQUICRejected: chunk.RelayQUICRejected,
+			ProxyBytesSent:    chunk.ProxyBytesSent,
+			ProxyBytesRecv:    chunk.ProxyBytesRecv,
+			RateLimited:       chunk.RateLimited,
 		}
 		if chunk.LatencyCount > 0 {
 			point.LatencyMs = chunk.LatencySumMs / float64(chunk.LatencyCount)

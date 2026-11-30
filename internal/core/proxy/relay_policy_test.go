@@ -70,6 +70,50 @@ func TestNonRelayClientKeepsLocalPath(t *testing.T) {
 	}
 }
 
+func TestLocalProxiedPolicySeparatesCardTraffic(t *testing.T) {
+	s := NewServer(database.SNIProxySettings{}, "127.0.0.1", "", nil)
+	s.SetRelayPolicy(nil, func(host string) bool {
+		return host == "game.example"
+	})
+	if !s.IsLocalProxied("game.example") {
+		t.Fatal("a local Proxy-routed host must count as proxied")
+	}
+	if s.IsLocalProxied("direct.example") {
+		t.Fatal("a direct host must not count as proxied")
+	}
+}
+
+func TestRelayCounterSubsetsAreIndependent(t *testing.T) {
+	s := NewServer(database.SNIProxySettings{}, "127.0.0.1", "", nil)
+
+	// A hub relay client that is not locally proxied must count only in the
+	// relay-client subset.
+	release := s.beginRelay(true, false)
+	if active, total := s.GetRelayClientStats(); active != 1 || total != 1 {
+		t.Fatalf("relay-client stats = %d/%d, want 1/1", active, total)
+	}
+	if active, total := s.GetProxiedStats(); active != 0 || total != 0 {
+		t.Fatalf("proxied stats = %d/%d, want 0/0", active, total)
+	}
+	if active, total, _, _ := s.GetStats(); active != 1 || total != 1 {
+		t.Fatalf("all-relay stats = %d/%d, want 1/1", active, total)
+	}
+	release()
+	if active, total := s.GetRelayClientStats(); active != 0 || total != 1 {
+		t.Fatalf("after release relay-client stats = %d/%d, want 0/1", active, total)
+	}
+
+	// A local proxied connection must not leak into the relay-client subset.
+	release = s.beginRelay(false, true)
+	if active, total := s.GetProxiedStats(); active != 1 || total != 1 {
+		t.Fatalf("proxied stats = %d/%d, want 1/1", active, total)
+	}
+	if active, total := s.GetRelayClientStats(); active != 0 || total != 1 {
+		t.Fatalf("relay-client stats = %d/%d, want 0/1", active, total)
+	}
+	release()
+}
+
 func TestDualRoleClientCanUseLocalProxiedHost(t *testing.T) {
 	// A client that is both a hub relay client and a local client keeps access
 	// to this instance's own proxied hosts. The hub host list stays authoritative

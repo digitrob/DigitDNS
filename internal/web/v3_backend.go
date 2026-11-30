@@ -10,6 +10,7 @@ import (
 
 	"digitdns/internal/api"
 	"digitdns/internal/auth"
+	"digitdns/internal/logbuffer"
 	"digitdns/internal/netutil"
 	"digitdns/internal/service"
 )
@@ -829,6 +830,9 @@ func (b *v3Backend) SystemLog(limit int) (map[string]any, error) {
 	lines := []string{}
 	if b.ws.systemLog != nil {
 		lines = b.ws.systemLog.Lines(limit)
+	}
+	if b.ws.settings != nil && b.ws.settings.Snapshot().HideLANReverseLogs {
+		lines = logbuffer.FilterPrivateReverse(lines)
 	}
 	return map[string]any{"lines": lines}, nil
 }

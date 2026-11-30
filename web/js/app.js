@@ -150,6 +150,10 @@ let streamDropped = 0;
 // business knowing how an operator likes their table. localStorage keeps it
 // across reloads without adding another settings card and its dirty note.
 let streamDense = false;
+// Private reverse-DNS lookups are view noise on a busy LAN. This is a client-side
+// filter, persisted like Dense: it hides rows from this browser without deleting
+// anything from the server's ring.
+let streamHideLAN = true;
 
 // streamEpoch invalidates work queued before a Clear. A frame coalesced from arrivals
 // that have since been cleared must not repaint them, and bumping this counter is how
@@ -6797,16 +6801,13 @@ async function updateStats() {
     const paintingDashboard = activeDashTab === 'dashboard';
 
     setTxt('stat-qps', num(data.qps, 1));
-    setTxt('stat-total-queries', count(data.total_queries));
     // Hide the "No queries yet" empty state when the dashboard receives queries.
     const emptyState = document.querySelector('.panel-card[data-dash-card="qps"] .empty-state');
     if (emptyState) {
       emptyState.hidden = data.total_queries > 0 || data.qps > 0;
     }
-    setTxt('stat-cache-ratio', typeof data.cache_hit_ratio === 'number' ? num(data.cache_hit_ratio, 1) + '%' : '—');
     setTxt('stat-cache-entries', count(data.cache_entries));
     setTxt('stat-proxy-active', count(data.active_proxy_conns));
-    setTxt('stat-proxy-total', count(data.total_proxy_conns));
     setTxt('stat-cpu-percent', typeof data.cpu_usage_percent === 'number' ? num(data.cpu_usage_percent, 1) + '%' : '—');
     setTxt('stat-cpu-cores', count(data.num_cpu));
     setTxt('stat-memory', typeof data.ram_usage_mb === 'number' ? num(data.ram_usage_mb, 1) : '—');
@@ -6828,13 +6829,11 @@ async function updateStats() {
     const trafficTitle = `In ${speedIn.title} · Out ${speedOut.title}`;
     const trafficRow = statEl('stat-traffic-row');
     if (trafficRow && trafficRow.title !== trafficTitle) trafficRow.title = trafficTitle;
-    setTxt('stat-traffic-total', formatBytes(data.total_bytes_transferred));
-    renderRateLimit(data.rate_limit_qps, data.rate_limited);
+    renderRateLimit(data.rate_limit_qps, null);
     renderLatency(data.latency_uncached, data.latency);
     renderUpstreamMetrics(data.upstream_metrics);
     renderCacheHealth(data);
     syncLatencyDiagnostics();
-    renderProxyDrops(data);
 
     // Render upstreams list
     if (paintingDashboard) {
@@ -6970,14 +6969,12 @@ function formatTrafficSpeed(kbps) {
 // way an operator can tell it fired is if the panel says so. Both numbers are
 // shown together: "42 dropped" means nothing without the limit it was measured
 // against, and a limit with no drops is the reassuring case worth displaying.
-function renderRateLimit(qps, dropped) {
+function renderRateLimit(qps, dropped, periodLabel = '') {
   const qpsEl = statEl('stat-ratelimit-qps');
   const dropEl = statEl('stat-ratelimit-dropped');
   if (!qpsEl && !dropEl) return;
 
-  const n = dropped || 0;
-
-  if (qpsEl) {
+  if (qpsEl && typeof qps === 'number') {
     const off = !qps || qps <= 0;
     const qpsText = off ? 'off' : `${qps}/s`;
     const qpsCls = off ? 'text-slate-500' : 'text-slate-400';
@@ -6989,14 +6986,16 @@ function renderRateLimit(qps, dropped) {
     if (qpsEl.title !== qpsTitle) qpsEl.title = qpsTitle;
   }
 
-  if (dropEl) {
+  if (dropEl && typeof dropped === 'number' && isFinite(dropped)) {
+    const n = dropped;
     const droppedText = fmtWhole(n);
     if (dropEl.textContent !== droppedText) dropEl.textContent = droppedText;
     const droppedCls = n > 0 ? 'text-amber-400 font-bold' : 'text-slate-400';
     if (dropEl.className !== droppedCls) dropEl.className = droppedCls;
+    const period = periodLabel ? ` in the selected ${periodLabel} range` : ' since start';
     const droppedTitle = n > 0
-      ? `${droppedText} queries dropped or refused for exceeding ${qps} qps per source since start`
-      : 'Nothing dropped for exceeding the per-source rate limit so far';
+      ? `${droppedText} queries dropped or refused for exceeding the per-source rate limit${period}`
+      : `Nothing dropped for exceeding the per-source rate limit${period}`;
     if (dropEl.title !== droppedTitle) dropEl.title = droppedTitle;
   }
 }
@@ -7146,32 +7145,38 @@ function renderCacheHealth(data) {
 //
 // So unreadable is shown even at zero-refused, and it is the one that gets the
 // warning colour.
-function renderProxyDrops(data) {
+function renderProxyDrops(data, periodLabel = '') {
   const refusedEl = statEl('stat-proxy-refused');
   const unreadableEl = statEl('stat-proxy-unreadable');
   const quicEl = statEl('stat-proxy-quic');
   const quicWrap = document.getElementById('stat-proxy-quic-wrap');
   if (!refusedEl && !unreadableEl && !quicEl) return;
 
-  const refused = data.relays_refused || 0;
-  const malformed = data.relays_refused_malformed || 0;
-  const blocked = data.relays_refused_blocked || 0;
-  const selfDial = data.relays_refused_self || 0;
-  const quota = data.relays_refused_quota || 0;
-  const tableFull = data.relays_refused_table_full || 0;
-  const resolveFailed = data.relays_refused_resolve || 0;
-  const flood = data.relays_refused_flood || 0;
-  const unreadable = data.relays_unreadable || 0;
-  const quicRejected = data.relays_quic_rejected || 0;
-  const quicLimited = data.relays_quic_limited || 0;
+  // The live poll carries relays_* counters and a reason breakdown. A history
+  // summary carries the already-actionable relay_* totals and no breakdown.
+  const summaryShape = typeof data.relay_refused === 'number';
+  const refused = summaryShape ? data.relay_refused : (data.relays_refused || 0);
+  const malformed = summaryShape ? 0 : (data.relays_refused_malformed || 0);
+  const blocked = summaryShape ? 0 : (data.relays_refused_blocked || 0);
+  const selfDial = summaryShape ? 0 : (data.relays_refused_self || 0);
+  const quota = summaryShape ? 0 : (data.relays_refused_quota || 0);
+  const tableFull = summaryShape ? 0 : (data.relays_refused_table_full || 0);
+  const resolveFailed = summaryShape ? 0 : (data.relays_refused_resolve || 0);
+  const flood = summaryShape ? 0 : (data.relays_refused_flood || 0);
+  const unreadable = summaryShape ? data.relay_unreadable : (data.relays_unreadable || 0);
+  const quicRejected = summaryShape ? data.relay_quic_rejected : (data.relays_quic_rejected || 0);
+  const quicLimited = summaryShape ? 0 : (data.relays_quic_limited || 0);
+  const period = periodLabel ? ` in the selected ${periodLabel} range` : ' since start';
 
   // Flood attempts are the penalty box counting every retry from a source
   // already blocked for malformed probes. One scanner can produce tens of
   // thousands of them, which says nothing about relay health, so the headline
   // reports only actionable refusals. The tooltip keeps the full breakdown.
-  const actionableRefused = Math.max(refused - flood, 0);
+  const actionableRefused = summaryShape ? refused : Math.max(refused - flood, 0);
 
-  const breakdown = `These are SNI/TCP relay connections, not DNS queries answered; cached DNS answers are not represented here. Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, self ${fmtWhole(selfDial)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · flood attempts ${fmtWhole(flood)} (excluded) · malformed probes ${fmtWhole(malformed)} (excluded)`;
+  const breakdown = summaryShape
+    ? `These are successful SNI/TCP relay connections${period}, not DNS queries answered. Refused and unreadable connections are excluded from the relay total.`
+    : `These are SNI/TCP relay connections, not DNS queries answered; cached DNS answers are not represented here. Actionable refusals ${fmtWhole(actionableRefused)} (blocked ${fmtWhole(blocked)}, self ${fmtWhole(selfDial)}, quota ${fmtWhole(quota)}, table full ${fmtWhole(tableFull)}, resolve failed ${fmtWhole(resolveFailed)}) · flood attempts ${fmtWhole(flood)} (excluded) · malformed probes ${fmtWhole(malformed)} (excluded)`;
 
   if (refusedEl) {
     const refusedText = fmtWhole(actionableRefused);
@@ -7187,8 +7192,8 @@ function renderProxyDrops(data) {
     if (unreadableEl.textContent !== unreadableText) unreadableEl.textContent = unreadableText;
     if (unreadableEl.className !== unreadableCls) unreadableEl.className = unreadableCls;
     const unreadableTitle = unreadable > 0
-      ? `${fmtWhole(unreadable)} TCP connection(s) to the SNI relay arrived without naming a destination — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented here. A few are port scans. A rising count means a proxied name is sending clients here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
-      : 'Every TCP connection that reached the SNI relay named a destination and was relayed; no DNS queries are counted here';
+      ? `${fmtWhole(unreadable)} TCP connection(s) to the SNI relay arrived without naming a destination${period} — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented here. A few are port scans. A rising count means a proxied name is sending clients here for traffic this relay cannot carry; check the server log for the sampled "unreadable destination" lines, which name the port and the first bytes.`
+      : `Every TCP connection that reached the SNI relay${period} named a destination and was relayed; no DNS queries are counted here`;
     if (unreadableEl.title !== unreadableTitle) unreadableEl.title = unreadableTitle;
   }
 
@@ -7203,8 +7208,8 @@ function renderProxyDrops(data) {
     const quicText = fmtWhole(quicRejected);
     if (quicEl.textContent !== quicText) quicEl.textContent = quicText;
     const quicTitle = quicRejected > 0 || quicLimited > 0
-      ? `${fmtWhole(quicRejected)} QUIC attempt(s) were answered at once with a Version Negotiation packet, so the client retried over TCP through this relay. Each would otherwise wait out its own QUIC handshake timeout.${quicLimited > 0 ? ` ${fmtWhole(quicLimited)} replies were suppressed by the per-source rate limit.` : ''}`
-      : 'No QUIC attempts reached the relay';
+      ? `${fmtWhole(quicRejected)} QUIC attempt(s)${period} were answered at once with a Version Negotiation packet, so the client retried over TCP through this relay. Each would otherwise wait out its own QUIC handshake timeout.${quicLimited > 0 ? ` ${fmtWhole(quicLimited)} replies were suppressed by the per-source rate limit.` : ''}`
+      : `No QUIC attempts reached the relay${period}`;
     if (quicEl.title !== quicTitle) quicEl.title = quicTitle;
   }
 }
@@ -8512,6 +8517,7 @@ function streamFilterState() {
   return {
     action: filterEl ? filterEl.value : 'ALL',
     search: searchEl ? searchEl.value.toLowerCase().trim() : '',
+    hideLanReverse: streamHideLAN,
   };
 }
 
@@ -8540,10 +8546,52 @@ function isProxyAction(action) {
     action === 'PROXY_HTTPS_SINK';
 }
 
+function isPrivateIPv4(parts) {
+  const [a, b] = parts;
+  return a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    a === 0;
+}
+
+function isPrivateIPv6(bytes) {
+  if (bytes.every((b) => b === 0)) return true;
+  if (bytes.slice(0, 15).every((b) => b === 0) && bytes[15] === 1) return true;
+  if ((bytes[0] & 0xfe) === 0xfc) return true; // ULA fc00::/7
+  return bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80; // link-local fe80::/10
+}
+
+function isPrivateReverseDomain(domain) {
+  const name = String(domain || '').toLowerCase().replace(/\.$/, '');
+  if (name.endsWith('.in-addr.arpa')) {
+    const labels = name.slice(0, -'.in-addr.arpa'.length).split('.');
+    if (labels.length < 4) return false;
+    const octets = labels.slice(-4).map(Number);
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    return isPrivateIPv4(octets.reverse());
+  }
+  if (name.endsWith('.ip6.arpa')) {
+    const labels = name.slice(0, -'.ip6.arpa'.length).split('.');
+    if (labels.length < 32) return false;
+    const nibbles = labels.slice(-32).reverse();
+    if (nibbles.some((n) => !/^[0-9a-f]$/.test(n))) return false;
+    const bytes = [];
+    for (let i = 0; i < 16; i += 1) {
+      bytes.push(parseInt(nibbles[i * 2] + nibbles[i * 2 + 1], 16));
+    }
+    return isPrivateIPv6(bytes);
+  }
+  return false;
+}
+
 // queryMatchesStream decides whether one query belongs in the current view. CACHED is handled
 // apart from the others because it is not an action — it is a flag that can accompany any of
 // them, so comparing it against q.action would match nothing.
 function queryMatchesStream(q, f) {
+  if (f.hideLanReverse && isPrivateReverseDomain(q.domain)) return false;
   if (f.action !== 'ALL') {
     if (f.action === 'CACHED') {
       if (!q.cached) return false;
@@ -10422,7 +10470,77 @@ function historyPercent(value) {
   return (typeof value === 'number' && isFinite(value)) ? `${value.toFixed(1)}%` : '—';
 }
 
+// The top metric cards used to show process-lifetime totals. They now follow
+// the same range as the history cards: the selected chip paints the range total,
+// while QPS, active relays and cache items stay live. Keeping the range values in
+// their own renderer means the 1 Hz stats poll cannot overwrite them with a
+// lifetime number between history refreshes.
+function clearRangeMetrics() {
+  const range = historyRange;
+  const set = (id, text) => {
+    const el = statEl(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  };
+  set('stat-total-queries', '—');
+  set('stat-total-queries-label', `Total (${range})`);
+  set('stat-cache-ratio', '—');
+  set('stat-cache-ratio-label', `hits (${range})`);
+  set('stat-proxy-total', '—');
+  set('stat-proxy-total-label', `Total (${range})`);
+  set('stat-proxy-refused', '—');
+  set('stat-proxy-unreadable', '—');
+  set('stat-proxy-quic', '—');
+  document.getElementById('stat-proxy-quic-wrap')?.classList.add('hidden');
+  set('stat-traffic-total', '—');
+  set('stat-traffic-total-label', `Total (${range})`);
+  set('stat-ratelimit-dropped', '—');
+  set('stat-ratelimit-dropped-label', `Dropped (${range})`);
+}
+
+function renderRangeMetrics(summary) {
+  const range = historyRange;
+  const set = (id, text) => {
+    const el = statEl(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  };
+  const setTitle = (id, title) => {
+    const el = statEl(id);
+    if (el && el.title !== title) el.title = title;
+  };
+
+  const queries = summary.queries || 0;
+  const cachedPct = historyPercent(summary.cache_hit_pct);
+  const hasRelay = typeof summary.relay_connections === 'number';
+  const hasTraffic = typeof summary.proxy_bytes_sent === 'number' &&
+    typeof summary.proxy_bytes_recv === 'number';
+  const hasRateLimited = typeof summary.rate_limited === 'number';
+  const relayConnections = summary.relay_connections || 0;
+  const trafficBytes = (summary.proxy_bytes_sent || 0) + (summary.proxy_bytes_recv || 0);
+  const rateLimited = summary.rate_limited || 0;
+
+  set('stat-total-queries', fmtWhole(queries));
+  set('stat-total-queries-label', `Total (${range})`);
+  setTitle('stat-total-queries', `DNS queries answered in the selected ${range} range`);
+
+  set('stat-cache-ratio', cachedPct);
+  set('stat-cache-ratio-label', `hits (${range})`);
+  setTitle('stat-cache-ratio', `Cache hit rate in the selected ${range} range`);
+
+  set('stat-proxy-total', hasRelay ? fmtWhole(relayConnections) : '—');
+  set('stat-proxy-total-label', `Total (${range})`);
+  setTitle('stat-proxy-total', `Successful SNI/TCP relay connections in the selected ${range} range; refused and unreadable connections are excluded`);
+
+  set('stat-traffic-total', hasTraffic ? formatBytes(trafficBytes) : '—');
+  set('stat-traffic-total-label', `Total (${range})`);
+  setTitle('stat-traffic-total', `Bytes relayed in the selected ${range} range`);
+
+  set('stat-ratelimit-dropped-label', `Dropped (${range})`);
+  renderRateLimit(null, hasRateLimited ? rateLimited : null, range);
+  if (hasRelay) renderProxyDrops(summary, range);
+}
+
 function renderHistorySummary(summary) {
+  renderRangeMetrics(summary);
   const set = (id, text) => {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
@@ -10581,6 +10699,7 @@ function setHistoryRange(range) {
   });
   const badge = document.getElementById('history-chart-range');
   if (badge) badge.textContent = range;
+  clearRangeMetrics();
   loadHistory(true);
 }
 
@@ -15338,10 +15457,62 @@ function initShellControls() {
 
 let systemLogText = '';
 let systemLogTimer = null;
+let systemLogHideLAN = false;
+let systemLogFilterSaving = false;
+
+async function loadSystemLogFilter() {
+  try {
+    const res = await fetch(api('/api/settings'), {
+      headers: { 'Authorization': `Bearer ${authToken}` },
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const server = data && data.server ? data.server : {};
+    systemLogHideLAN = server.hide_lan_reverse_logs === true;
+    const input = document.getElementById('system-log-hide-lan');
+    if (input) input.checked = systemLogHideLAN;
+  } catch (e) { /* the log itself still loads with the server default */ }
+}
+
+async function saveSystemLogFilter(enabled) {
+  if (systemLogFilterSaving) return;
+  systemLogFilterSaving = true;
+  const input = document.getElementById('system-log-hide-lan');
+  if (input) input.disabled = true;
+  try {
+    const res = await fetch(api('/api/settings'), {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ hide_lan_reverse_logs: enabled }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the system log filter'));
+    const data = await res.json().catch(() => null);
+    systemLogHideLAN = !!(data && data.hide_lan_reverse_logs);
+    if (input) input.checked = systemLogHideLAN;
+    await loadSystemLog();
+  } catch (e) {
+    if (input) input.checked = systemLogHideLAN;
+    showToast(e.message || 'Could not save the system log filter', 'error');
+  } finally {
+    systemLogFilterSaving = false;
+    if (input) input.disabled = false;
+  }
+}
 
 async function loadSystemLog(quiet = false) {
   const view = document.getElementById('system-log-view');
-  if (!quiet && view) view.textContent = 'Loading…';
+  const btn = document.getElementById('system-log-refresh-btn');
+  if (!quiet) {
+    if (view) view.textContent = 'Loading…';
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('is-refreshing');
+      btn.setAttribute('aria-busy', 'true');
+    }
+  }
   try {
     const res = await fetch(api('/api/system-log?limit=2000'), {
       headers: { 'Authorization': `Bearer ${authToken}` },
@@ -15356,11 +15527,18 @@ async function loadSystemLog(quiet = false) {
       systemLogText = '';
       if (view) view.textContent = e.message || 'Could not load the system log.';
     }
+  } finally {
+    if (!quiet && btn) {
+      btn.disabled = false;
+      btn.classList.remove('is-refreshing');
+      btn.setAttribute('aria-busy', 'false');
+    }
   }
 }
 
 function startSystemLogPolling() {
   stopSystemLogPolling();
+  loadSystemLogFilter();
   systemLogTimer = setInterval(() => {
     if (activeDashTab !== 'systemlog' || document.visibilityState === 'hidden' || !authToken) return;
     loadSystemLog(true);
@@ -15405,9 +15583,13 @@ async function exportSystemLog() {
 }
 
 function initSystemLogPage() {
-  document.getElementById('system-log-refresh-btn')?.addEventListener('click', loadSystemLog);
+  document.getElementById('system-log-refresh-btn')?.addEventListener('click', () => loadSystemLog());
   document.getElementById('system-log-copy-btn')?.addEventListener('click', copySystemLog);
   document.getElementById('system-log-export-btn')?.addEventListener('click', exportSystemLog);
+  document.getElementById('system-log-hide-lan')?.addEventListener('change', (e) => {
+    saveSystemLogFilter(!!e.target.checked);
+  });
+  loadSystemLogFilter();
 }
 
 // Why-blocked lookup: the API returns the ordered decision, this renders it as
@@ -18512,6 +18694,16 @@ function initEventListeners() {
   try { savedDense = localStorage.getItem('digitdns_stream_dense') === '1'; } catch (e) {}
   setStreamDense(savedDense);
   document.getElementById('stream-density-btn')?.addEventListener('click', () => setStreamDense(!streamDense));
+  let savedHideLAN = true;
+  try { savedHideLAN = localStorage.getItem('digitdns_stream_hide_lan') !== '0'; } catch (e) {}
+  streamHideLAN = savedHideLAN;
+  const hideLANInput = document.getElementById('stream-hide-lan');
+  if (hideLANInput) hideLANInput.checked = savedHideLAN;
+  hideLANInput?.addEventListener('change', (e) => {
+    streamHideLAN = !!e.target.checked;
+    try { localStorage.setItem('digitdns_stream_hide_lan', streamHideLAN ? '1' : '0'); } catch (err) {}
+    renderQueryStream();
+  });
   const streamViewport = document.querySelector('#tab-stream .stream-viewport');
   streamViewport?.addEventListener('scroll', () => {
     const atTop = streamViewport.scrollTop <= 8;

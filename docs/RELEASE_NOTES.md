@@ -1,3 +1,49 @@
+# DigitDNS v5.16.0 — proxied connections, not phantom relays
+
+This release makes the SNI Proxy card report what it always meant to report: the TCP connections that actually went through the proxy because DNS routed the name as **Proxy**. It also finishes the relay-agent aggregation, fixes the NAT hairpin that produced hundreds of phantom connections, and brings the LAN filters and range-aware cards to web and Android.
+
+## The SNI card now counts proxied connections
+
+The large figure is the live number of successful SNI/TCP relays whose hostname this instance routes as `Proxy` — including `PROXY_HTTPS_SINK` and `PROXY_IPV6_SINK`. It sums the local proxy and every online relay agent.
+
+Deliberately excluded:
+
+- relay-client traffic this server carries for another hub,
+- self-dial attempts,
+- direct and blocked hosts.
+
+`Total`, `Refused`, `Unreadable` and `QUIC` follow the selected timeframe. The card keeps its name, size and layout, and its tooltip now states the definition.
+
+## Phantom connections had a real cause
+
+A proxied name could resolve to the server's own NAT address. The target guard only knew interface addresses, so the relay dialled its own public IP, the new connection was relayed again, and the counters climbed into the hundreds while the container held hundreds of `CLOSE_WAIT` sockets.
+
+The guard now receives the configured public IPv4 and IPv6 addresses and refuses those targets as self-dials. A one-time migration clears relay-derived history written under the old all-relay definition while preserving DNS history, so 24-hour and 7-day totals start clean.
+
+## Relay agents report their counters
+
+Agent heartbeats now carry active, total, refused and unreadable relay counters. A full instance acting as a relay reports only its hub-relay subset, so its own local proxied traffic is not counted twice. Standalone agents subtract bare-IP scanner refusals, which kept the card's `Refused` actionable instead of showing six-figure probe noise.
+
+## Logs and dashboard cards
+
+- **Hide LAN Queries** sits after Clear in the Live Log on web and Android, is on by default, and filters private and reverse-DNS noise client-side.
+- The System Log gains the same LAN filter as a switch, applied server-side.
+- System Log **Refresh** highlights, spins and sets `aria-busy` while it runs.
+- Query Rate, RAM Cache and Live Traffic cards follow the selected timeframe on web and Android.
+- The SNI card no longer scrolls or clips at narrow widths.
+
+## Android
+
+The app carries the proxied SNI counters, the on-by-default **Hide LAN Queries** switch, the System Log switch and refresh busy state, and the range-aware cards. A manual refresh now supersedes a background refresh instead of being ignored.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.16.0`, version code 607.
+- No database schema migration is required. The aggregate store performs a one-time reset of relay-derived counters.
+
+---
+
 # DigitDNS v5.15.2 — interval saves that stay independent
 
 A patch release for the dashboard and Android. The Adaptive upstream interval can be changed without setting up DNSCrypt first, the mTLS card's CA field and guidance now share a top edge, the AdBlocking switch no longer flashes through OFF on load, and Android names the API exposure instead of printing the stored setting.

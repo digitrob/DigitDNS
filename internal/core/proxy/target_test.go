@@ -136,14 +136,16 @@ func testGuard(answers map[string][]string, self []string) *targetGuard {
 
 func TestTargetGuardResolve(t *testing.T) {
 	g := testGuard(map[string][]string{
-		"good.example":     {"93.184.216.34"},
-		"rebind.example":   {"127.0.0.1"},
-		"mixed.example":    {"93.184.216.34", "10.0.0.5"},
-		"self.example":     {"45.33.32.156"},
-		"metadata.example": {"169.254.169.254"},
-		"v6.example":       {"2606:4700:4700::1111"},
-		"mapped.example":   {"::ffff:127.0.0.1"},
+		"good.example":        {"93.184.216.34"},
+		"rebind.example":      {"127.0.0.1"},
+		"mixed.example":       {"93.184.216.34", "10.0.0.5"},
+		"self.example":        {"45.33.32.156"},
+		"metadata.example":    {"169.254.169.254"},
+		"v6.example":          {"2606:4700:4700::1111"},
+		"mapped.example":      {"::ffff:127.0.0.1"},
+		"public-self.example": {"93.85.230.146"},
 	}, []string{"45.33.32.156"})
+	g.setExtraSelf([]netip.Addr{netip.MustParseAddr("93.85.230.146")})
 
 	name, addrs, err := g.resolve(context.Background(), "GOOD.example.")
 	if err != nil {
@@ -166,6 +168,7 @@ func TestTargetGuardResolve(t *testing.T) {
 		{"metadata.example", ErrTargetBlocked, "the cloud metadata endpoint"},
 		{"mapped.example", ErrTargetBlocked, "an IPv4-mapped loopback address"},
 		{"self.example", ErrTargetSelf, "an address configured on this host"},
+		{"public-self.example", ErrTargetSelf, "the daemon's NATed public address"},
 		{"45.33.32.156", ErrTargetSelf, "this host by literal address"},
 		{"127.0.0.1", ErrTargetBlocked, "a loopback literal"},
 		{"[::1]", ErrTargetBlocked, "a bracketed loopback literal"},

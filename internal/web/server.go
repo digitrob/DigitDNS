@@ -988,6 +988,8 @@ type serverSettingsView struct {
 	// SessionIdleMinutes is the live dashboard idle window (Phase D): the
 	// settings card shows what is in force and POSTs a replacement.
 	SessionIdleMinutes int `json:"session_idle_minutes"`
+	// HideLANReverseLogs suppresses private reverse-DNS noise from the system log.
+	HideLANReverseLogs bool `json:"hide_lan_reverse_logs"`
 	// AdminPath is the hidden namespace the operator is logged into. It is a
 	// locator, not a credential, and this is the authenticated operator's own
 	// view of their server — the settings page has to display it for the
@@ -1015,6 +1017,7 @@ func (ws *WebServer) settingsView() serverSettingsView {
 		APIBind:            s.APIBind,
 		APIBindList:        s.APIBindList,
 		SessionIdleMinutes: s.SessionIdleMinutes,
+		HideLANReverseLogs: s.HideLANReverseLogs,
 		AdminPath:          s.AdminPath,
 	}
 }
@@ -2976,8 +2979,10 @@ func (ws *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 		"cache_misses":       st.CacheMisses,
 		"cache_hit_ratio":    st.CacheHitRate,
 		"cache_hit_rate":     st.CacheHitRate,
-		"active_proxy_conns": st.ActiveRelays,
-		"total_proxy_conns":  st.TotalRelays,
+		"active_proxy_conns": st.ProxiedActive,
+		"total_proxy_conns":  st.ProxiedTotal,
+		"proxied_active":     st.ProxiedActive,
+		"proxied_total":      st.ProxiedTotal,
 		"active_relays":      st.ActiveRelays,
 		"total_relays":       st.TotalRelays,
 		"bytes_sent":         st.BytesSent,
@@ -3549,6 +3554,7 @@ func (ws *WebServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 			APIBind            string    `json:"api_bind"`
 			APIBindList        *[]string `json:"api_bind_list"`
 			SessionIdleMinutes *int      `json:"session_idle_minutes"`
+			HideLANReverseLogs *bool     `json:"hide_lan_reverse_logs"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			// Swallowing this used to make a malformed body look like a successful
@@ -3682,6 +3688,9 @@ func (ws *WebServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 				// idle window the live manager never actually ran.
 				if req.SessionIdleMinutes != nil {
 					m.SessionIdleMinutes = idleMinutes
+				}
+				if req.HideLANReverseLogs != nil {
+					m.HideLANReverseLogs = *req.HideLANReverseLogs
 				}
 			},
 			func(s *database.ServerSettings) error {

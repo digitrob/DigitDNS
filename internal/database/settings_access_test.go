@@ -95,6 +95,7 @@ func fullSettings() *ServerSettings {
 		APIBindList:        []string{"203.0.113.0/24", "198.51.100.7"},
 		AdminPath:          "a1b2c3d4e5f67890",
 		SessionIdleMinutes: 30,
+		HideLANReverseLogs: true,
 		TrustedProxyCIDRs:  []string{"10.0.0.0/8"},
 	}
 }
@@ -139,6 +140,7 @@ func TestSnapshotReportsTheCurrentValues(t *testing.T) {
 		APIBindList:        []string{"203.0.113.0/24", "198.51.100.7"},
 		AdminPath:          "a1b2c3d4e5f67890",
 		SessionIdleMinutes: 30,
+		HideLANReverseLogs: true,
 	}
 	if got := s.Snapshot(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Snapshot() = %+v, want %+v", got, want)

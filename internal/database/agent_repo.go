@@ -52,6 +52,17 @@ type Agent struct {
 	BytesIn           uint64    `json:"bytes_in"`
 	BytesOut          uint64    `json:"bytes_out"`
 
+	// Relay counters reported by the agent's own SNI proxy. Active is a gauge;
+	// Total/Refused/Unreadable are process-lifetime counters used to feed the
+	// hub's aggregate deltas.
+	ActiveRelays     int64  `json:"active_relays"`
+	TotalRelays      uint64 `json:"total_relays"`
+	RelaysRefused    uint64 `json:"relays_refused"`
+	RelaysUnreadable uint64 `json:"relays_unreadable"`
+	// RelayStatsSeen separates the first relay-bearing heartbeat from an
+	// upgraded agent whose counters were previously absent.
+	RelayStatsSeen bool `json:"relay_stats_seen,omitempty"`
+
 	// secretHash is the SHA-256 of the key. Stored separately from the JSON so a
 	// list response can never carry it. The encrypted clear copy under key/<id>
 	// exists only for the authenticated copy action.
@@ -543,8 +554,25 @@ func (db *DB) AuthenticateAgent(id, secret string) (Agent, error) {
 	return agent, nil
 }
 
+// AgentRelayStats is the relay snapshot an agent reports in its heartbeat.
+type AgentRelayStats struct {
+	Active     int64
+	Total      uint64
+	Refused    uint64
+	Unreadable uint64
+}
+
 // TouchAgent records a heartbeat: version, last-seen and traffic totals.
 func (db *DB) TouchAgent(id, version, publicIP, publicIPv6 string, relayPort int, bytesIn, bytesOut uint64, catalogueRevision string, mirrored ...bool) (Agent, error) {
+	return db.touchAgent(id, version, publicIP, publicIPv6, relayPort, bytesIn, bytesOut, catalogueRevision, AgentRelayStats{}, false, mirrored...)
+}
+
+// TouchAgentRelays records a heartbeat plus the agent's relay counters.
+func (db *DB) TouchAgentRelays(id, version, publicIP, publicIPv6 string, relayPort int, bytesIn, bytesOut uint64, catalogueRevision string, relays AgentRelayStats, mirrored ...bool) (Agent, error) {
+	return db.touchAgent(id, version, publicIP, publicIPv6, relayPort, bytesIn, bytesOut, catalogueRevision, relays, true, mirrored...)
+}
+
+func (db *DB) touchAgent(id, version, publicIP, publicIPv6 string, relayPort int, bytesIn, bytesOut uint64, catalogueRevision string, relays AgentRelayStats, statsSeen bool, mirrored ...bool) (Agent, error) {
 	wasMirrored := len(mirrored) > 0 && mirrored[0]
 	var updated Agent
 	// Batch coalesces heartbeats arriving together into one transaction and one
@@ -580,6 +608,13 @@ func (db *DB) TouchAgent(id, version, publicIP, publicIPv6 string, relayPort int
 		agent.LastSeen = time.Now().UTC()
 		agent.BytesIn = bytesIn
 		agent.BytesOut = bytesOut
+		if statsSeen {
+			agent.ActiveRelays = relays.Active
+			agent.TotalRelays = relays.Total
+			agent.RelaysRefused = relays.Refused
+			agent.RelaysUnreadable = relays.Unreadable
+			agent.RelayStatsSeen = true
+		}
 		agent.HeartbeatMirrored = wasMirrored
 		if revision := strings.TrimSpace(catalogueRevision); revision != "" && revision != agent.CatalogueRevision {
 			agent.CatalogueRevision = revision

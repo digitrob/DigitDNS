@@ -180,11 +180,24 @@ func (h *Hub) FetchConditional(ctx context.Context, key, etag string, wait time.
 	return out, resp.Header.Get("ETag"), false, nil
 }
 
+// RelayStats is the agent's local SNI-proxy snapshot sent with a heartbeat.
+type RelayStats struct {
+	Active     int64
+	Total      uint64
+	Refused    uint64
+	Unreadable uint64
+}
+
 // Heartbeat reports liveness, traffic totals and the agent's public IPv6, and
 // returns the hub's effective IPv6 policy. An empty publicIPv6 tells the hub
 // nothing new; it must not erase an operator's manual value.
 func (h *Hub) Heartbeat(key, version string, relayPort int, in, out uint64, publicIPv6, catalogueRevision string) (HeartbeatState, error) {
-	return h.heartbeat(key, version, "", publicIPv6, relayPort, in, out, catalogueRevision, false)
+	return h.heartbeat(key, version, "", publicIPv6, relayPort, in, out, catalogueRevision, RelayStats{}, false)
+}
+
+// HeartbeatStats is Heartbeat plus the agent's relay counters.
+func (h *Hub) HeartbeatStats(key, version string, relayPort int, in, out uint64, stats RelayStats, publicIPv6, catalogueRevision string) (HeartbeatState, error) {
+	return h.heartbeat(key, version, "", publicIPv6, relayPort, in, out, catalogueRevision, stats, false)
 }
 
 // HeartbeatMirrored forwards an agent's health from a linked hub. The source
@@ -192,15 +205,24 @@ func (h *Hub) Heartbeat(key, version string, relayPort int, in, out uint64, publ
 // the body. The marker stops the receiver from forwarding it onward, keeping an
 // offline agent from ping-ponging between linked hubs.
 func (h *Hub) HeartbeatMirrored(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string) (HeartbeatState, error) {
-	return h.heartbeat(key, version, publicIP, publicIPv6, relayPort, in, out, catalogueRevision, true)
+	return h.heartbeat(key, version, publicIP, publicIPv6, relayPort, in, out, catalogueRevision, RelayStats{}, true)
 }
 
-func (h *Hub) heartbeat(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string, mirrored bool) (HeartbeatState, error) {
+// HeartbeatMirroredStats forwards an agent's health and relay counters.
+func (h *Hub) HeartbeatMirroredStats(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, stats RelayStats, catalogueRevision string) (HeartbeatState, error) {
+	return h.heartbeat(key, version, publicIP, publicIPv6, relayPort, in, out, catalogueRevision, stats, true)
+}
+
+func (h *Hub) heartbeat(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string, stats RelayStats, mirrored bool) (HeartbeatState, error) {
 	body := map[string]any{
 		"version":            version,
 		"relay_port":         relayPort,
 		"bytes_in":           in,
 		"bytes_out":          out,
+		"active_relays":      stats.Active,
+		"total_relays":       stats.Total,
+		"relays_refused":     stats.Refused,
+		"relays_unreadable":  stats.Unreadable,
 		"public_ipv6":        publicIPv6,
 		"catalogue_revision": catalogueRevision,
 	}

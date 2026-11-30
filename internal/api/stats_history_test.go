@@ -39,6 +39,15 @@ func TestV3HistoricalStatsEndpoints(t *testing.T) {
 		Protocol: "UDP", Domain: "ads.example.", Action: "BLOCK",
 		QType: 1, Rcode: 0, LatencyMs: 2,
 	})
+	agg.RecordRelayStats(aggregate.RelayDelta{
+		Connections:  3,
+		Refused:      1,
+		Unreadable:   2,
+		QUICRejected: 4,
+		BytesSent:    100,
+		BytesRecv:    200,
+		RateLimited:  5,
+	}, now)
 
 	mux := http.NewServeMux()
 	apiInst.RegisterRoutes(mux)
@@ -57,6 +66,12 @@ func TestV3HistoricalStatsEndpoints(t *testing.T) {
 	if summary.Buckets != 24 || summary.ActiveClients != 1 {
 		t.Errorf("summary bucket/client counts = %d/%d", summary.Buckets, summary.ActiveClients)
 	}
+	if summary.RelayConnections != 3 || summary.RelayRefused != 1 ||
+		summary.RelayUnreadable != 2 || summary.RelayQUICRejected != 4 ||
+		summary.ProxyBytesSent != 100 || summary.ProxyBytesRecv != 200 ||
+		summary.RateLimited != 5 {
+		t.Errorf("summary relay fields = %#v", summary)
+	}
 
 	w = v3Request(mux, http.MethodGet, "/api/v3/stats/series?range=24h&interval=hour", testKey, nil)
 	if w.Code != http.StatusOK {
@@ -68,6 +83,9 @@ func TestV3HistoricalStatsEndpoints(t *testing.T) {
 	}
 	if series.Interval != "hour" || len(series.Points) != 24 {
 		t.Errorf("series = %#v", series)
+	}
+	if last := series.Points[len(series.Points)-1]; last.RelayConnections != 3 || last.RateLimited != 5 {
+		t.Errorf("series relay fields = %#v", last)
 	}
 
 	w = v3Request(mux, http.MethodGet, "/api/v3/stats/top?range=24h&dimension=domain&limit=5", testKey, nil)
@@ -97,6 +115,9 @@ func TestV3HistoricalStatsEndpoints(t *testing.T) {
 	}
 	if history.Range != "24h" || history.Summary.Queries != 2 || history.Series.Interval != "hour" {
 		t.Errorf("history = %#v", history)
+	}
+	if history.Summary.RelayConnections != 3 || history.Summary.RateLimited != 5 {
+		t.Errorf("history relay fields = %#v", history.Summary)
 	}
 	if len(history.Tops) != len(historyExportDimensions) {
 		t.Errorf("history tops = %d, want %d", len(history.Tops), len(historyExportDimensions))

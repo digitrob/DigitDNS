@@ -1,6 +1,7 @@
 package aggregate
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"digitdns/internal/database"
 
 	"github.com/miekg/dns"
+	bolt "go.etcd.io/bbolt"
 )
 
 func testItem(at time.Time) database.QueryLogItem {
@@ -539,5 +541,65 @@ func TestSummaryFallsBackForLegacyBucketsWithoutHLL(t *testing.T) {
 	}
 	if summary.ActiveClients != 1 || !summary.ActiveClientsApprox {
 		t.Errorf("legacy active clients = %d/%v, want 1/true", summary.ActiveClients, summary.ActiveClientsApprox)
+	}
+}
+
+func TestRelaySemanticsMigrationClearsOnlyRelayCounters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.db")
+	store, err := openStore(path)
+	if err != nil {
+		t.Fatalf("openStore: %v", err)
+	}
+
+	b := newBucket()
+	b.Queries = 42
+	b.Proxied = 7
+	b.RelayConnections = 999
+	b.RelayRefused = 5
+	b.RelayUnreadable = 3
+	b.RelayQUICRejected = 2
+	b.ProxyBytesSent = 1234
+	b.ProxyBytesRecv = 5678
+	b.Chunks[3].Queries = 11
+	b.Chunks[3].RelayConnections = 88
+	b.Chunks[3].ProxyBytesSent = 99
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := store.db.Update(func(tx *bolt.Tx) error {
+		if err := tx.Bucket(metaBucket).Delete(relaySemanticsKey); err != nil {
+			return err
+		}
+		return tx.Bucket(hourlyBucket).Put([]byte("2026-11-30T22"), raw)
+	}); err != nil {
+		t.Fatalf("seed legacy bucket: %v", err)
+	}
+	if err := store.close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Reopening runs the one-time migration.
+	store, err = openStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer store.close()
+	got, err := store.readBucket(hourlyBucket, "2026-11-30T22")
+	if err != nil {
+		t.Fatalf("readBucket: %v", err)
+	}
+	if got == nil {
+		t.Fatal("migrated bucket disappeared")
+	}
+	if got.Queries != 42 || got.Proxied != 7 {
+		t.Fatalf("DNS counters changed: queries=%d proxied=%d", got.Queries, got.Proxied)
+	}
+	if got.RelayConnections != 0 || got.RelayRefused != 0 || got.RelayUnreadable != 0 ||
+		got.RelayQUICRejected != 0 || got.ProxyBytesSent != 0 || got.ProxyBytesRecv != 0 {
+		t.Fatalf("relay counters survived migration: %+v", got)
+	}
+	if got.Chunks[3].Queries != 11 || got.Chunks[3].RelayConnections != 0 || got.Chunks[3].ProxyBytesSent != 0 {
+		t.Fatalf("chunk counters not migrated correctly: %+v", got.Chunks[3])
 	}
 }

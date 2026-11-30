@@ -64,6 +64,42 @@ func hasKeyDeep(v any, key string) bool {
 // cache that saw a dashboard response — where stored XSS could lift it and crack
 // it offline. Assert on the key and on the stored value, so a rename of the JSON
 // tag cannot quietly reopen the hole.
+func TestSettingsSystemLogFilterRoundTrip(t *testing.T) {
+	ws, h, tok, cleanup := authedServer(t)
+	defer cleanup()
+
+	w := postJSON(t, h, "/api/settings", `{"hide_lan_reverse_logs":true}`, tok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save filter = %d: %s", w.Code, w.Body.String())
+	}
+	var saved struct {
+		HideLANReverseLogs bool `json:"hide_lan_reverse_logs"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.HideLANReverseLogs || !ws.settings.Snapshot().HideLANReverseLogs {
+		t.Fatalf("filter did not persist: response=%v snapshot=%v",
+			saved.HideLANReverseLogs, ws.settings.Snapshot().HideLANReverseLogs)
+	}
+
+	w = authedGet(t, h, "/api/settings", tok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("read filter = %d: %s", w.Code, w.Body.String())
+	}
+	var envelope struct {
+		Server struct {
+			HideLANReverseLogs bool `json:"hide_lan_reverse_logs"`
+		} `json:"server"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if !envelope.Server.HideLANReverseLogs {
+		t.Fatal("GET /api/settings did not return the saved filter")
+	}
+}
+
 func TestSettingsResponsesDoNotLeakThePasswordVerifier(t *testing.T) {
 	ws, h, tok, cleanup := authedServer(t)
 	defer cleanup()

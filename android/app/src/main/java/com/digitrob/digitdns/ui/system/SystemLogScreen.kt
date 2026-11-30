@@ -24,9 +24,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -84,6 +87,7 @@ fun SystemLogScreen(viewModel: SystemLogViewModel = hiltViewModel()) {
             state = state,
             onRefresh = { viewModel.refresh(manual = true) },
             onSave = { saveLauncher.launch("digitdns-system.log") },
+            onHideLanReverse = viewModel::setHideLanReverse,
         )
         Spacer(Modifier.height(8.dp))
         state.error?.let { message ->
@@ -164,6 +168,7 @@ private fun SystemLogHeader(
     state: SystemLogUiState,
     onRefresh: () -> Unit,
     onSave: () -> Unit,
+    onHideLanReverse: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -181,8 +186,33 @@ private fun SystemLogHeader(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = state.hideLanReverse,
+                    onCheckedChange = onHideLanReverse,
+                    enabled = !state.isSavingFilter,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Hide LAN reverse-DNS noise",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        TextButton(onClick = onRefresh, enabled = !state.isManualRefreshing) {
+        TextButton(
+            onClick = onRefresh,
+            enabled = !state.isManualRefreshing,
+            colors = ButtonDefaults.textButtonColors(
+                containerColor = Color.Transparent,
+                disabledContainerColor = if (state.isManualRefreshing) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    Color.Transparent
+                },
+                disabledContentColor = MaterialTheme.colorScheme.primary,
+            ),
+        ) {
             if (state.isManualRefreshing) {
                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
             } else {

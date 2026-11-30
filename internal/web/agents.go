@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"digitdns/internal/aggregate"
 	"digitdns/internal/database"
 	"digitdns/internal/httpx"
 	"digitdns/internal/netutil"
@@ -437,6 +438,27 @@ func (ws *WebServer) handleAgentEnrol(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// agentRelayDelta differences the process-lifetime counters an agent reports.
+// The first heartbeat seeds the baseline instead of dumping its lifetime total
+// into the current range; a restart (a lower counter) clamps to zero.
+func agentRelayDelta(old database.Agent, total, refused, unreadable uint64) aggregate.RelayDelta {
+	if old.LastSeen.IsZero() || !old.RelayStatsSeen {
+		return aggregate.RelayDelta{}
+	}
+	return aggregate.RelayDelta{
+		Connections: counterDelta64(total, old.TotalRelays),
+		Refused:     counterDelta64(refused, old.RelaysRefused),
+		Unreadable:  counterDelta64(unreadable, old.RelaysUnreadable),
+	}
+}
+
+func counterDelta64(current, last uint64) uint64 {
+	if current < last {
+		return 0
+	}
+	return current - last
+}
+
 // handleAgentHeartbeat records liveness and traffic totals.
 func (ws *WebServer) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -454,6 +476,10 @@ func (ws *WebServer) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request
 		RelayPort         int    `json:"relay_port"`
 		BytesIn           uint64 `json:"bytes_in"`
 		BytesOut          uint64 `json:"bytes_out"`
+		ActiveRelays      int64  `json:"active_relays"`
+		TotalRelays       uint64 `json:"total_relays"`
+		RelaysRefused     uint64 `json:"relays_refused"`
+		RelaysUnreadable  uint64 `json:"relays_unreadable"`
 		PublicIP          string `json:"public_ip"`
 		PublicIPv6        string `json:"public_ipv6"`
 		CatalogueRevision string `json:"catalogue_revision"`
@@ -477,10 +503,26 @@ func (ws *WebServer) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request
 	if publicIPv6 == "" {
 		publicIPv6 = clientIP(r)
 	}
-	updated, err := ws.db.TouchAgent(agent.ID, req.Version, publicIP, publicIPv6, req.RelayPort, req.BytesIn, req.BytesOut, req.CatalogueRevision, req.Mirrored)
+	delta := agentRelayDelta(agent, req.TotalRelays, req.RelaysRefused, req.RelaysUnreadable)
+	updated, err := ws.db.TouchAgentRelays(
+		agent.ID, req.Version, publicIP, publicIPv6, req.RelayPort,
+		req.BytesIn, req.BytesOut, req.CatalogueRevision,
+		database.AgentRelayStats{
+			Active:     req.ActiveRelays,
+			Total:      req.TotalRelays,
+			Refused:    req.RelaysRefused,
+			Unreadable: req.RelaysUnreadable,
+		},
+		req.Mirrored,
+	)
 	if err != nil {
 		httpx.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if !agent.LastSeen.IsZero() && ws.stats != nil {
+		if agg := ws.stats.Aggregate(); agg != nil {
+			agg.RecordRelayStats(delta, time.Now())
+		}
 	}
 	// Update just this agent in the live router. TouchAgent returns the record it
 	// wrote, so the handler no longer needs a second read; the next DNS answer

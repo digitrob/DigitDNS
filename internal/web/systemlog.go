@@ -37,6 +37,9 @@ func (ws *WebServer) handleSystemLog(w http.ResponseWriter, r *http.Request) {
 	if ws.systemLog != nil {
 		lines = ws.systemLog.Lines(limit)
 	}
+	if ws.settings != nil && ws.settings.Snapshot().HideLANReverseLogs {
+		lines = logbuffer.FilterPrivateReverse(lines)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"lines": lines})
 }
@@ -48,7 +51,11 @@ func (ws *WebServer) handleSystemLogExport(w http.ResponseWriter, r *http.Reques
 	}
 	body := ""
 	if ws.systemLog != nil {
-		body = ws.systemLog.String()
+		lines := ws.systemLog.Lines(0)
+		if ws.settings != nil && ws.settings.Snapshot().HideLANReverseLogs {
+			lines = logbuffer.FilterPrivateReverse(lines)
+		}
+		body = strings.Join(lines, "\n")
 	}
 	name := fmt.Sprintf("digitdns-system-%s.log", time.Now().UTC().Format("20060102-150405"))
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

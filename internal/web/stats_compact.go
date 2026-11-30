@@ -20,6 +20,8 @@ var compactStatsV2Keys = map[string]struct{}{
 	"cache_hit_ratio":           {},
 	"active_proxy_conns":        {},
 	"total_proxy_conns":         {},
+	"proxied_active":            {},
+	"proxied_total":             {},
 	"speed_in_kbps":             {},
 	"speed_out_kbps":            {},
 	"total_bytes_transferred":   {},

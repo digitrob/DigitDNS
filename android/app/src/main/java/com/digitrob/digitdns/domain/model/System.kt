@@ -61,6 +61,7 @@ data class ServerConfig(
     val country: String = "",
     val publicIpv6: String = "",
     val proxyIpv6Enabled: Boolean = false,
+    val hideLanReverseLogs: Boolean = false,
 ) {
     companion object {
         fun from(dto: ServerSettings) = ServerConfig(
@@ -77,6 +78,7 @@ data class ServerConfig(
             country = dto.country,
             publicIpv6 = dto.publicIpv6,
             proxyIpv6Enabled = dto.proxyIpv6Enabled,
+            hideLanReverseLogs = dto.hideLanReverseLogs,
         )
     }
 }

@@ -451,10 +451,24 @@ func main() {
 				if cfg.IPv6Enabled {
 					publicIPv6 = cfg.PublicIPv6
 				}
+				active, total, refused, unreadable := srv.Stats()
+				// Bare-IP scanners inflate the agent's refusal counter by
+				// hundreds of thousands; they are not relay decisions and the
+				// hub card's Refused figure must stay actionable.
+				refused -= srv.RefusedIP()
+				if refused < 0 {
+					refused = 0
+				}
+				relayStats := agent.RelayStats{
+					Active:     active,
+					Total:      uint64(total),
+					Refused:    uint64(refused),
+					Unreadable: uint64(unreadable),
+				}
 				worst := 0
 				for i, h := range hubs {
 					revision := state.Hubs[hubURLs[i]].CatalogueETag
-					hb, err := h.Heartbeat(agentKey, version.Display(), advertisedPort(cfg.Listen), in, out, publicIPv6, revision)
+					hb, err := h.HeartbeatStats(agentKey, version.Display(), advertisedPort(cfg.Listen), in, out, relayStats, publicIPv6, revision)
 					if err != nil {
 						// Logged, never fatal: one hub being down cannot be allowed
 						// to stop a relay that is working for the others.

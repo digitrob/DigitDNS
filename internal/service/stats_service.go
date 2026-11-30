@@ -42,6 +42,18 @@ type StatsService struct {
 	speedOutKBps        float64
 	lastBytesSent       uint64
 	lastBytesRecv       uint64
+	// Relay counters are process-lifetime totals. telemetryLoop differences them
+	// once a second and feeds the delta to the 90-day aggregate, so historical
+	// cards can answer for the selected range without replaying every relay.
+	lastRelayConnections  uint64
+	lastProxiedRelays     uint64
+	lastRelayRefused      uint64
+	lastRelayUnreadable   uint64
+	lastRelayQUICRejected uint64
+	lastRelayBytesSent    uint64
+	lastRelayBytesRecv    uint64
+	lastRateLimited       uint64
+	relaySampleReady      bool
 	// recentLogs is a lock-free ring of immutable snapshots. A slot is published
 	// with atomic.Pointer.Store only after the writer has claimed its sequence
 	// number, so readers can never see a partly written item and two writers can
@@ -70,10 +82,12 @@ type StatsService struct {
 	// sseClients stores one record per stream. The channel is bounded and the
 	// counter is atomic because PushQueryLog and ClearRecentLogs can both overflow
 	// a slow subscriber while holding only the map's read lock.
-	sseClients    map[*sseClient]struct{}
-	sseMu         sync.RWMutex
-	getProxyStats func() (int64, uint64, uint64, uint64)
-	getCacheStats func() (int, uint64, uint64)
+	sseClients      map[*sseClient]struct{}
+	sseMu           sync.RWMutex
+	getProxyStats   func() (int64, uint64, uint64, uint64)
+	getProxiedStats func() (int64, uint64)
+	getAgentStats   func() (int64, uint64, uint64, uint64)
+	getCacheStats   func() (int, uint64, uint64)
 
 	// getGuardStats reports (queries dropped by the rate limiter, limit in qps).
 	// It is a setter rather than a constructor argument because the DNS handler is
@@ -217,6 +231,24 @@ func (s *StatsService) SetGuardStatsSource(fn func() (uint64, int)) {
 func (s *StatsService) SetPrefetchStatsSource(fn func() (uint64, uint64, uint64, uint64)) {
 	s.guardMu.Lock()
 	s.getPrefetchStats = fn
+	s.guardMu.Unlock()
+}
+
+// SetProxiedStatsSource wires in the local SNI proxy's proxied-connection subset.
+// The dashboard card uses this instead of every relay, so relay-client traffic
+// for another hub and self-dial attempts do not inflate it.
+func (s *StatsService) SetProxiedStatsSource(fn func() (int64, uint64)) {
+	s.guardMu.Lock()
+	s.getProxiedStats = fn
+	s.guardMu.Unlock()
+}
+
+// SetAgentRelayStatsSource wires in the relay agents' live counters. It is
+// additive to the local SNI proxy: the dashboard card represents the whole
+// deployment, not just the hub's own listener.
+func (s *StatsService) SetAgentRelayStatsSource(fn func() (int64, uint64, uint64, uint64)) {
+	s.guardMu.Lock()
+	s.getAgentStats = fn
 	s.guardMu.Unlock()
 }
 
@@ -537,9 +569,44 @@ func (s *StatsService) telemetryLoop() {
 		delta := current - lastTotal
 		lastTotal = current
 
-		var bytesSent, bytesRecv uint64
+		var totalRelays, bytesSent, bytesRecv uint64
 		if s.getProxyStats != nil {
-			_, _, bytesSent, bytesRecv = s.getProxyStats()
+			_, totalRelays, bytesSent, bytesRecv = s.getProxyStats()
+		}
+		proxiedTotal := totalRelays
+		s.guardMu.RLock()
+		proxiedSource := s.getProxiedStats
+		s.guardMu.RUnlock()
+		if proxiedSource != nil {
+			_, proxiedTotal = proxiedSource()
+		}
+
+		// The relay guard counters and the DNS rate limiter are process-lifetime
+		// totals too. Read them here, once a second, so the aggregate store gets a
+		// delta instead of every dashboard poll writing the same absolute value.
+		s.guardMu.RLock()
+		guardStats := s.getGuardStats
+		proxyGuardStats := s.getProxyGuardStats
+		proxyGuardDetail := s.getProxyGuardDetail
+		s.guardMu.RUnlock()
+
+		var rateLimited uint64
+		if guardStats != nil {
+			rateLimited, _ = guardStats()
+		}
+		var refused, unreadable, quicRejected uint64
+		if proxyGuardDetail != nil {
+			d := proxyGuardDetail()
+			refused = d.Refused
+			if d.Flood < refused {
+				refused -= d.Flood
+			} else {
+				refused = 0
+			}
+			unreadable = d.Unreadable
+			quicRejected = d.QUICRejected
+		} else if proxyGuardStats != nil {
+			refused, unreadable = proxyGuardStats()
 		}
 
 		// runtime.NumCPU is fixed for the life of the process, but it is read here
@@ -596,8 +663,47 @@ func (s *StatsService) telemetryLoop() {
 
 		s.telemetryMu.Unlock()
 
+		// The first tick only establishes the baseline. A daemon that has just
+		// started has zero counters, but a restart or a hot reload must not treat
+		// the absolute process totals as one second of traffic.
+		var relayDelta aggregate.RelayDelta
+		if s.relaySampleReady {
+			relayDelta = aggregate.RelayDelta{
+				Connections:  counterDelta(proxiedTotal, s.lastProxiedRelays),
+				Refused:      counterDelta(refused, s.lastRelayRefused),
+				Unreadable:   counterDelta(unreadable, s.lastRelayUnreadable),
+				QUICRejected: counterDelta(quicRejected, s.lastRelayQUICRejected),
+				BytesSent:    counterDelta(bytesSent, s.lastRelayBytesSent),
+				BytesRecv:    counterDelta(bytesRecv, s.lastRelayBytesRecv),
+				RateLimited:  counterDelta(rateLimited, s.lastRateLimited),
+			}
+		} else {
+			s.relaySampleReady = true
+		}
+		s.lastRelayConnections = totalRelays
+		s.lastProxiedRelays = proxiedTotal
+		s.lastRelayRefused = refused
+		s.lastRelayUnreadable = unreadable
+		s.lastRelayQUICRejected = quicRejected
+		s.lastRelayBytesSent = bytesSent
+		s.lastRelayBytesRecv = bytesRecv
+		s.lastRateLimited = rateLimited
+		if a := s.aggregator.Load(); a != nil {
+			a.RecordRelayStats(relayDelta, time.Now())
+		}
+
 		counter++
 	}
+}
+
+// counterDelta returns current-last, or zero when the source counter went
+// backwards. A process restart resets every relay counter; the aggregate must
+// not subtract that from history or record a huge wrapped value.
+func counterDelta(current, last uint64) uint64 {
+	if current < last {
+		return 0
+	}
+	return current - last
 }
 
 // Close stops the telemetry loop. Every counter the service already holds stays
@@ -627,18 +733,20 @@ func numCPUFactor(n int) float64 {
 }
 
 type LiveStatsResponse struct {
-	TotalQueries uint64  `json:"total_queries"`
-	QPS          float64 `json:"qps"`
-	ActiveRelays int64   `json:"active_relays"`
-	TotalRelays  uint64  `json:"total_relays"`
-	BytesSent    uint64  `json:"bytes_sent"`
-	BytesRecv    uint64  `json:"bytes_recv"`
-	CacheItems   int     `json:"cache_items"`
-	CacheHits    uint64  `json:"cache_hits"`
-	CacheMisses  uint64  `json:"cache_misses"`
-	CacheHitRate float64 `json:"cache_hit_rate"`
-	CPUUsage     float64 `json:"cpu_usage"`
-	RAMUsageMB   float64 `json:"ram_usage_mb"`
+	TotalQueries  uint64  `json:"total_queries"`
+	QPS           float64 `json:"qps"`
+	ActiveRelays  int64   `json:"active_relays"`
+	TotalRelays   uint64  `json:"total_relays"`
+	ProxiedActive int64   `json:"proxied_active"`
+	ProxiedTotal  uint64  `json:"proxied_total"`
+	BytesSent     uint64  `json:"bytes_sent"`
+	BytesRecv     uint64  `json:"bytes_recv"`
+	CacheItems    int     `json:"cache_items"`
+	CacheHits     uint64  `json:"cache_hits"`
+	CacheMisses   uint64  `json:"cache_misses"`
+	CacheHitRate  float64 `json:"cache_hit_rate"`
+	CPUUsage      float64 `json:"cpu_usage"`
+	RAMUsageMB    float64 `json:"ram_usage_mb"`
 	// Extended telemetry consumed by the dashboard
 	AllocMemoryMB   float64 `json:"alloc_memory_mb"`
 	SysMemoryMB     float64 `json:"sys_memory_mb"`
@@ -737,6 +845,13 @@ func (s *StatsService) GetLiveStatsForRange(rangeKey string) LiveStatsResponse {
 	if s.getProxyStats != nil {
 		activeRelays, totalRelays, bytesSent, bytesRecv = s.getProxyStats()
 	}
+	proxiedActive, proxiedTotal := activeRelays, totalRelays
+	s.guardMu.RLock()
+	proxiedSource := s.getProxiedStats
+	s.guardMu.RUnlock()
+	if proxiedSource != nil {
+		proxiedActive, proxiedTotal = proxiedSource()
+	}
 
 	var cacheItems int
 	var cacheHits, cacheMisses uint64
@@ -753,6 +868,7 @@ func (s *StatsService) GetLiveStatsForRange(rangeKey string) LiveStatsResponse {
 	guard := s.getGuardStats
 	prefetch := s.getPrefetchStats
 	proxyGuard := s.getProxyGuardStats
+	agentStats := s.getAgentStats
 	s.guardMu.RUnlock()
 	var rateLimited uint64
 	var rateLimitQPS int
@@ -768,6 +884,15 @@ func (s *StatsService) GetLiveStatsForRange(rangeKey string) LiveStatsResponse {
 		proxyDrops = detail()
 	} else if proxyGuard != nil {
 		proxyDrops.Refused, proxyDrops.Unreadable = proxyGuard()
+	}
+	if agentStats != nil {
+		agentActive, agentTotal, agentRefused, agentUnreadable := agentStats()
+		activeRelays += agentActive
+		totalRelays += agentTotal
+		proxiedActive += agentActive
+		proxiedTotal += agentTotal
+		proxyDrops.Refused += agentRefused
+		proxyDrops.Unreadable += agentUnreadable
 	}
 
 	// qpsRate is written by telemetryLoop under telemetryMu, so it has to be
@@ -793,6 +918,8 @@ func (s *StatsService) GetLiveStatsForRange(rangeKey string) LiveStatsResponse {
 		QPS:             qps,
 		ActiveRelays:    activeRelays,
 		TotalRelays:     totalRelays,
+		ProxiedActive:   proxiedActive,
+		ProxiedTotal:    proxiedTotal,
 		BytesSent:       bytesSent,
 		BytesRecv:       bytesRecv,
 		CacheItems:      cacheItems,

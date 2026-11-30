@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.16.0] — proxied-connection counters, LAN log filters and range-aware cards
+
+A feature release for the dashboard, relay agents and Android.
+
+### Added
+- **The SNI Proxy card now reports proxied connections.** It counts successful SNI/TCP relays whose hostname is routed as `Proxy` by this instance — including Proxy HTTPS/IPv6 sink rules — instead of every relay the process handled. The live figure sums the local proxy and online relay agents; relay-client traffic for another hub and self-dial attempts are excluded. `Total`, `Refused`, `Unreadable` and `QUIC` follow the selected timeframe, and the card tooltip states the definition.
+- **Relay agents report their relay counters.** Agent heartbeats carry active, total, refused and unreadable counters. A full instance acting as a relay reports only its hub-relay subset, so the hub's card does not absorb that instance's own local proxied traffic. Standalone agents exclude bare-IP scanner refusals from the reported `Refused`.
+- **Hide LAN Queries in the Live Log** on web and Android. The switch sits after Clear, is on by default, and filters private and reverse-DNS noise client-side.
+- **Server-side LAN filter for the System Log**, exposed as a switch on web and Android.
+- **Range-aware dashboard cards** for Query Rate, RAM Cache and Live Traffic on web and Android.
+- **API:** `proxied_active` and `proxied_total` in live telemetry, plus relay counters in the agent heartbeat and stored agent records.
+
+### Changed
+- The card title stays **SNI Proxy**; the narrow layout no longer scrolls or clips.
+- System Log **Refresh** highlights, spins and sets `aria-busy` while running; an Android manual refresh supersedes a background refresh instead of being ignored.
+- The Live Log LAN switch starts in the on position, so the page no longer paints it off and flips it on after load.
+
+### Fixed
+- **Self-dial hairpins no longer inflate the card.** The SNI target guard now knows the configured public IPv4 and IPv6 addresses, not only interface addresses. A proxied name that resolves to the server's NAT address is refused instead of relayed, ending recursive relay loops that produced hundreds of phantom connections.
+- **Old relay history is corrected once.** A migration clears relay-derived history written under the previous all-relay definition while preserving DNS history, so 24-hour and 7-day totals stop showing pre-fix inflation.
+- **Relay agents no longer report zero.** Full-instance relay heartbeats include their counters, and a standalone agent's bare-IP flood no longer dominates the card's `Refused`.
+
+### Android
+- The SNI card reads the proxied counters, the Live Log gains the on-by-default **Hide LAN Queries** switch, the System Log gets the LAN switch and refresh busy state, and the dashboard cards follow the selected range.
+- `android-v5.16.0`, version code 607.
+
+### Notes
+- No database schema migration is required. The aggregate store performs a one-time reset of relay-derived counters so the new definition starts clean.
+
+---
+
 ## 🏷️ [v5.15.2] — interval saves, aligned mTLS card and clearer API exposure
 
 A patch release for dashboard correctness and one Android label.

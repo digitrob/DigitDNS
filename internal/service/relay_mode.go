@@ -470,7 +470,18 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 		if m.publicIPv6 != nil {
 			ipv6 = m.publicIPv6()
 		}
-		_, err := hub.Heartbeat(key, version.Display(), m.relayPort, in, out, ipv6, settings.CatalogueETag)
+		var stats agent.RelayStats
+		if m.proxy != nil {
+			active, total := m.proxy.GetRelayClientStats()
+			refused, unreadable := m.proxy.GuardStats()
+			stats = agent.RelayStats{
+				Active:     active,
+				Total:      total,
+				Refused:    refused,
+				Unreadable: unreadable,
+			}
+		}
+		_, err := hub.HeartbeatStats(key, version.Display(), m.relayPort, in, out, stats, ipv6, settings.CatalogueETag)
 		if err == nil {
 			// A hub link is an explicit operator trust relationship. Forward the
 			// health of locally registered agents that the remote hub also knows
@@ -532,7 +543,12 @@ func (m *RelayModeManager) mirrorAgentHeartbeats(ctx context.Context, remote *ag
 		if port == 0 {
 			port = 443
 		}
-		_, err = remote.HeartbeatMirrored(key, a.Version, a.PublicIP, a.PublicIPv6, port, a.BytesIn, a.BytesOut, "")
+		_, err = remote.HeartbeatMirroredStats(key, a.Version, a.PublicIP, a.PublicIPv6, port, a.BytesIn, a.BytesOut, agent.RelayStats{
+			Active:     a.ActiveRelays,
+			Total:      a.TotalRelays,
+			Refused:    a.RelaysRefused,
+			Unreadable: a.RelaysUnreadable,
+		}, "")
 		m.noteMirrorResult(remote.BaseURL+"|"+a.ID, err)
 	}
 }

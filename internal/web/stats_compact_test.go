@@ -66,7 +66,8 @@ func TestStatsCompactContracts(t *testing.T) {
 
 	wantCompact := []string{
 		"active_proxy_conns", "cache_entries", "cache_hit_ratio",
-		"latency", "latency_uncached", "latency_range", "qps", "rate_limit_qps",
+		"latency", "latency_uncached", "latency_range", "qps", "proxied_active",
+		"proxied_total", "rate_limit_qps",
 		"rate_limited", "refresh_dropped", "refresh_failed",
 		"refresh_started", "relays_refused", "relays_refused_blocked",
 		"relays_refused_flood", "relays_refused_malformed",
@@ -83,6 +84,26 @@ func TestStatsCompactContracts(t *testing.T) {
 	}
 	if compactLen >= legacyLen || legacyLen >= fullLen {
 		t.Fatalf("payload sizes not ordered: full=%d legacy=%d compact2=%d", fullLen, legacyLen, compactLen)
+	}
+}
+
+// The web card reads the legacy active_proxy_conns/total_proxy_conns aliases,
+// while Android reads proxied_active/proxied_total. Both names must stay bound
+// to the same proxied-connection counters, or the two clients describe
+// different numbers for the same card.
+func TestStatsRelayAliasesAgree(t *testing.T) {
+	_, h, tok, cleanup := authedServer(t)
+	defer cleanup()
+
+	body := decodeBody(t, authedGet(t, h, "/api/stats", tok))
+	for _, pair := range [][2]string{
+		{"active_proxy_conns", "proxied_active"},
+		{"total_proxy_conns", "proxied_total"},
+	} {
+		if body[pair[0]] != body[pair[1]] {
+			t.Errorf("%s = %v, %s = %v; both must map to the same relay counter",
+				pair[0], body[pair[0]], pair[1], body[pair[1]])
+		}
 	}
 }
 

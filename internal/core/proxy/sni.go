@@ -128,8 +128,18 @@ type Server struct {
 	acmeAnswered atomic.Uint64
 	activeRelays atomic.Int64
 	totalRelays  atomic.Uint64
-	bytesSent    atomic.Uint64
-	bytesRecv    atomic.Uint64
+	// Proxied connections are the subset whose hostname the local policy routes
+	// as Proxy. Relay-client traffic for another hub and self-dial loops are not
+	// part of the dashboard card.
+	proxiedActive atomic.Int64
+	proxiedTotal  atomic.Uint64
+	// Relay-client counters cover only connections authorised by a hub catalogue.
+	// A full instance acting as an agent reports these to its hub, so the hub's
+	// card does not absorb this instance's own local proxied traffic.
+	relayClientActive atomic.Int64
+	relayClientTotal  atomic.Uint64
+	bytesSent         atomic.Uint64
+	bytesRecv         atomic.Uint64
 	// refused, unreadable and malformed are disjoint drop categories. refused
 	// covers a destination this proxy read and declined (quota spent, relay table
 	// full, target blocked or pointing back at this host). unreadable covers
@@ -179,6 +189,7 @@ type Server struct {
 	relayMu          sync.RWMutex
 	relayPolicy      RelayPolicy
 	localHostAllowed func(string) bool
+	localProxied     func(string) bool
 	relayBytesIn     atomic.Uint64
 	relayBytesOut    atomic.Uint64
 	refusedRelayHost atomic.Uint64
@@ -223,6 +234,20 @@ type EgressDialer interface {
 
 // SetRelayTarget installs the egress resolver. Call during wiring, before the
 // listeners accept connections.
+// SetPublicAddrs teaches the target guard about the daemon's configured public
+// addresses. A NATed host's public IP is not on any interface, so without this
+// a proxied name that resolves to that address hairpins back into this relay.
+func (s *Server) SetPublicAddrs(addrs ...string) {
+	parsed := make([]netip.Addr, 0, len(addrs))
+	for _, raw := range addrs {
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err == nil && addr.IsValid() {
+			parsed = append(parsed, addr)
+		}
+	}
+	s.guard.setExtraSelf(parsed)
+}
+
 func (s *Server) SetRelayTarget(lookup RelayTargetLookup, dialer EgressDialer) {
 	s.relayTarget = lookup
 	s.egressDialer = dialer
@@ -232,6 +257,29 @@ func (s *Server) SetRelayTarget(lookup RelayTargetLookup, dialer EgressDialer) {
 // wiring; nil keeps the historical always-on behaviour in test harnesses.
 func (s *Server) SetEngineEnabled(fn func() bool) {
 	s.engineEnabled = fn
+}
+
+// SetLocalProxyPredicate installs the instance's own routing policy check. It is
+// independent of relay mode so the proxied-connection counters keep working
+// when this server relays for no hub at all.
+func (s *Server) SetLocalProxyPredicate(fn func(string) bool) {
+	s.relayMu.Lock()
+	s.localProxied = fn
+	s.relayMu.Unlock()
+}
+
+// IsLocalProxied reports whether hostname is routed as Proxy by this instance's
+// own policy. Relay-client-only hosts are deliberately excluded: they belong to
+// another hub's card, not this one's.
+func (s *Server) IsLocalProxied(hostname string) bool {
+	s.relayMu.RLock()
+	local := s.localProxied
+	fallback := s.localHostAllowed
+	s.relayMu.RUnlock()
+	if local != nil {
+		return local(hostname)
+	}
+	return fallback != nil && fallback(hostname)
 }
 
 // SetRelayPolicy installs the hub catalogue for this full instance. policy may
@@ -749,9 +797,8 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 	defer targetConn.Close()
 	tuneTCP(targetConn)
 
-	s.activeRelays.Add(1)
-	s.totalRelays.Add(1)
-	defer s.activeRelays.Add(-1)
+	release := s.beginRelay(relayClient, s.IsLocalProxied(hostname))
+	defer release()
 
 	idle := s.idleTimeout()
 	_ = targetConn.SetWriteDeadline(time.Now().Add(idle))
@@ -1173,6 +1220,43 @@ func (s *Server) GetStats() (int64, uint64, uint64, uint64) {
 		s.totalRelays.Load(),
 		s.bytesSent.Load(),
 		s.bytesRecv.Load()
+}
+
+// GetProxiedStats reports the subset of relays whose hostname is routed as
+// Proxy by the local policy.
+func (s *Server) GetProxiedStats() (int64, uint64) {
+	return s.proxiedActive.Load(), s.proxiedTotal.Load()
+}
+
+// GetRelayClientStats reports connections authorised by a hub catalogue. A full
+// instance acting as a relay agent sends these to the hub, which owns the card.
+func (s *Server) GetRelayClientStats() (int64, uint64) {
+	return s.relayClientActive.Load(), s.relayClientTotal.Load()
+}
+
+// beginRelay accounts a relay that is about to start and returns the release
+// function. A connection can be both a hub relay client and a local client, so
+// the subsets are independent of the all-relays total.
+func (s *Server) beginRelay(relayClient, localProxied bool) func() {
+	s.activeRelays.Add(1)
+	s.totalRelays.Add(1)
+	if localProxied {
+		s.proxiedActive.Add(1)
+		s.proxiedTotal.Add(1)
+	}
+	if relayClient {
+		s.relayClientActive.Add(1)
+		s.relayClientTotal.Add(1)
+	}
+	return func() {
+		s.activeRelays.Add(-1)
+		if localProxied {
+			s.proxiedActive.Add(-1)
+		}
+		if relayClient {
+			s.relayClientActive.Add(-1)
+		}
+	}
 }
 
 // GuardStats reports the two actionable ways a connection reaches this proxy and

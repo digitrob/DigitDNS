@@ -51,7 +51,7 @@ class SettingsApiTest {
                 {"server":{"public_ip":"203.0.113.7","bind_host":"0.0.0.0","web_port":37586,
                 "admin_username":"admin","admin_password_weak":true,"api_key":"abcd",
                 "api_bind":"10.0.0.0/8","api_bind_list":["10.0.0.0/8"],"session_idle_minutes":60,
-                "admin_path":"/x"},"tls":{"domain":"dns.example","panel_https":true}}
+                "hide_lan_reverse_logs":true,"admin_path":"/x"},"tls":{"domain":"dns.example","panel_https":true}}
                 """.trimIndent(),
             ),
         )
@@ -61,6 +61,7 @@ class SettingsApiTest {
         assertEquals("203.0.113.7", bundle.server?.publicIp)
         assertEquals("abcd", bundle.server?.apiKey)
         assertEquals(listOf("10.0.0.0/8"), bundle.server?.apiBindList)
+        assertEquals(true, bundle.server?.hideLanReverseLogs)
         assertEquals("dns.example", bundle.tls?.domain)
     }
 
@@ -75,6 +76,17 @@ class SettingsApiTest {
         assertEquals("/settings", recorded.path)
         assertEquals("""{"public_ip":"203.0.113.7","api_bind":"10.0.0.0/8"}""", recorded.body.readUtf8())
         assertEquals("/y", saved.adminPath)
+    }
+
+    @Test
+    fun saveSystemLogFilterSendsOnlyTheFilter() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"hide_lan_reverse_logs":true}"""))
+
+        val saved = repo.saveSystemLogFilter(true)
+
+        val body = server.takeRequest().body.readUtf8()
+        assertEquals("""{"hide_lan_reverse_logs":true}""", body)
+        assertEquals(true, saved.hideLanReverseLogs)
     }
 
     @Test

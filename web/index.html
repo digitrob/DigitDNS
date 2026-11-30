@@ -1220,7 +1220,7 @@
               <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400">Query Rate</span>
               <div class="p-1 sm:p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400"><i data-feather="zap" class="w-3.5 h-3.5"></i></div>
             </div>
-            <div class="flex items-baseline justify-between gap-1">
+            <div class="metric-card-row metric-card-row-split flex items-baseline justify-between gap-1">
               <div class="flex items-baseline gap-1 shrink-0">
                 <span id="stat-qps" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-white">0.0</span>
                 <span class="text-[10px] sm:text-[11px] text-slate-400">QPS</span>
@@ -1228,11 +1228,12 @@
               <!-- Total and the rate-limit state sit to the right of the headline, right-
                    aligned, so both are always fully visible rather than truncated away at
                    the narrow six-column widths. The tight gap buys the meta column the
-                   width it needs without dropping a line. -->
-              <div class="text-[10px] sm:text-[11px] text-slate-500 font-mono leading-tight text-right min-w-0">
-                <div>Total: <span id="stat-total-queries" class="text-slate-300 font-bold">0</span></div>
+                   width it needs without dropping a line. At very narrow card widths the
+                   container query in style.css stacks this meta block under the headline. -->
+              <div class="metric-card-meta text-[10px] sm:text-[11px] text-slate-500 font-mono leading-tight text-right min-w-0">
+                <div><span id="stat-total-queries-label">Total</span>: <span id="stat-total-queries" class="text-slate-300 font-bold">—</span></div>
                 <div>Limit: <span id="stat-ratelimit-qps" class="text-slate-400" title="Per-source query rate limit">—</span></div>
-                <div>Dropped: <span id="stat-ratelimit-dropped" class="text-slate-400" title="Queries dropped for exceeding the per-source rate limit">0</span></div>
+                <div><span id="stat-ratelimit-dropped-label">Dropped</span>: <span id="stat-ratelimit-dropped" class="text-slate-400" title="Queries dropped for exceeding the per-source rate limit">—</span></div>
               </div>
             </div>
           </div>
@@ -1244,36 +1245,38 @@
               <div class="p-1 sm:p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400"><i data-feather="database" class="w-3.5 h-3.5"></i></div>
             </div>
             <div class="flex items-baseline gap-1">
-              <span id="stat-cache-ratio" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-emerald-400">0.0%</span>
-              <span class="text-[10px] sm:text-[11px] text-slate-400">hits</span>
+              <span id="stat-cache-ratio" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-emerald-400">—</span>
+              <span id="stat-cache-ratio-label" class="text-[10px] sm:text-[11px] text-slate-400">hits</span>
             </div>
             <div class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 font-mono truncate">Items: <span id="stat-cache-entries" class="text-slate-300 font-bold">0</span></div>
           </div>
 
-          <!-- Card 3: live TCP relays. The numbers below count SNI/TCP relay
-               connections, not DNS queries: a cached DNS answer never opens a
-               relay and is deliberately absent from all of them. -->
+          <!-- Card 3: SNI relays. The headline is the live active gauge, exactly as
+               v5.10 showed it; Total and the drop counters follow the selected history
+               range. They count successful SNI/TCP relay connections, not DNS queries:
+               a cached DNS answer never opens a relay and is absent from all of them. -->
           <div data-dash-card="sni" class="glass-panel panel-card p-3.5 sm:p-4 relative overflow-hidden">
             <div class="flex items-center justify-between mb-1 sm:mb-2">
               <span class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400"
-                title="SNI/TCP relay traffic only — these are not DNS queries, and cached DNS answers are not represented here.">SNI Proxy · TCP relays</span>
+                title="Proxied Connections — successful SNI/TCP relays for domains routed as Proxy by this deployment.">SNI Proxy</span>
               <div class="p-1 sm:p-1.5 rounded-lg bg-purple-500/10 text-purple-400"><i data-feather="share-2" class="w-3.5 h-3.5"></i></div>
             </div>
-            <div class="flex items-baseline justify-between gap-1">
+            <div class="metric-card-row metric-card-row-split flex items-baseline justify-between gap-1">
               <div class="flex items-baseline gap-1 shrink-0">
                 <span id="stat-proxy-active" class="metric-value text-xl sm:text-2xl font-extrabold font-mono text-purple-300"
-                  title="Live SNI/TCP relays — open TCP connections through the proxy, not DNS queries answered.">0</span>
+                  title="Live successful SNI/TCP relays — open relay connections right now, not a range total.">0</span>
                 <span class="text-[10px] sm:text-[11px] text-slate-400"
-                  title="Live SNI/TCP relays — open TCP connections, not DNS queries. Cached DNS answers do not appear here.">active TCP relays</span>
+                  title="Live successful SNI/TCP relays — open relay connections, not DNS queries. Cached DNS answers do not appear here.">relays</span>
               </div>
               <!-- Total and the drop counters sit to the right of the headline, right-
                    aligned, so refused and unreadable are always fully visible instead of
-                   being truncated away at the narrow six-column widths. -->
-              <div class="text-[10px] sm:text-[11px] text-slate-500 font-mono leading-tight text-right min-w-0">
-                <div title="TCP connections accepted by the relay since start — not DNS queries answered; cached DNS answers are not counted here.">TCP connections: <span id="stat-proxy-total" class="text-slate-300 font-bold">0</span></div>
-                <div>Refused: <span id="stat-proxy-refused" class="text-slate-400" title="Actionable refusals of TCP relay connections only: a blocked target, a self-dial, a spent quota, a resolve failure, or a full relay table. Flood attempts from a source already in the malformed-probe penalty box are excluded. Not DNS queries.">0</span></div>
-                <div>Unreadable: <span id="stat-proxy-unreadable" class="text-slate-400" title="TCP connections that arrived without naming a destination — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented.">0</span></div>
-                <div id="stat-proxy-quic-wrap" class="hidden">QUIC: <span id="stat-proxy-quic" class="text-slate-400" title="QUIC attempts answered at once with a Version Negotiation packet, so the client retried over TCP through this relay. Not DNS queries.">0</span></div>
+                   being truncated away at the narrow six-column widths. At very narrow
+                   card widths the container query in style.css stacks this meta block. -->
+              <div class="metric-card-meta text-[10px] sm:text-[11px] text-slate-500 font-mono leading-tight text-right min-w-0">
+                <div title="Successful SNI/TCP relay connections for the selected history range — refused and unreadable connections are excluded; not DNS queries answered."><span id="stat-proxy-total-label">Total</span>: <span id="stat-proxy-total" class="text-slate-300 font-bold">—</span></div>
+                <div>Refused: <span id="stat-proxy-refused" class="text-slate-400" title="Actionable refusals of TCP relay connections only: a blocked target, a self-dial, a spent quota, a resolve failure, or a full relay table. Flood attempts from a source already in the malformed-probe penalty box are excluded. Not DNS queries.">—</span></div>
+                <div>Unreadable: <span id="stat-proxy-unreadable" class="text-slate-400" title="TCP connections that arrived without naming a destination — no TLS SNI and no HTTP Host header. This is relay traffic, not DNS queries; cached DNS answers are not represented.">—</span></div>
+                <div id="stat-proxy-quic-wrap" class="hidden">QUIC: <span id="stat-proxy-quic" class="text-slate-400" title="QUIC attempts answered at once with a Version Negotiation packet, so the client retried over TCP through this relay. Not DNS queries.">—</span></div>
               </div>
             </div>
           </div>
@@ -1343,7 +1346,7 @@
                   <i data-feather="arrow-up" class="w-3.5 h-3.5 text-cyan-400 shrink-0 self-center"></i><span id="stat-speed-out">0.0</span><span id="stat-speed-out-unit" class="text-[10px] font-bold text-slate-400">KB/s</span>
                 </span>
               </div>
-              <div class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-mono whitespace-nowrap">Total: <span id="stat-traffic-total" class="text-slate-300 font-bold">0 MB</span></div>
+              <div class="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 font-mono whitespace-nowrap"><span id="stat-traffic-total-label">Total</span>: <span id="stat-traffic-total" class="text-slate-300 font-bold">—</span></div>
             </div>
           </div>
 
@@ -2540,7 +2543,7 @@
               </label>
             </div>
 
-            <div class="flex items-center gap-2 w-full sm:w-auto sm:ms-auto sm:shrink-0 justify-end">
+            <div class="flex items-center gap-2 flex-wrap w-full sm:w-auto sm:ms-auto sm:shrink-0 justify-end">
               <span id="stream-status" class="stream-status-pill" data-state="connecting" role="status" aria-live="polite" title="Live log connection status">
                 <span class="stream-status-dot"></span><span id="stream-status-text">Connecting…</span>
               </span>
@@ -2560,6 +2563,14 @@
               <button id="stream-clear-btn" class="panel-btn panel-btn-neutral">
                 <i data-feather="trash-2" class="w-3.5 h-3.5"></i> <span>Clear</span>
               </button>
+              <label class="inline-flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none shrink-0"
+                title="Hide private reverse-DNS lookups from the live log">
+                <span class="switch">
+                  <input id="stream-hide-lan" type="checkbox" checked aria-label="Hide LAN reverse-DNS queries">
+                  <span class="slider"></span>
+                </span>
+                <span>Hide LAN Queries</span>
+              </label>
             </div>
           </div>
 
@@ -2787,6 +2798,13 @@
               <p class="text-[11px] text-slate-400 mt-0.5">The daemon's own log tail. It is bounded in memory; the authoritative copy stays in journald or Docker logs.</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
+              <label class="inline-flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer select-none">
+                <span class="switch">
+                  <input id="system-log-hide-lan" type="checkbox" aria-label="Hide LAN reverse-DNS noise">
+                  <span class="slider"></span>
+                </span>
+                <span>Hide LAN reverse-DNS noise</span>
+              </label>
               <button id="system-log-refresh-btn" type="button" class="panel-btn panel-btn-sm panel-btn-neutral">
                 <i data-feather="refresh-cw" class="w-3.5 h-3.5"></i> Refresh
               </button>

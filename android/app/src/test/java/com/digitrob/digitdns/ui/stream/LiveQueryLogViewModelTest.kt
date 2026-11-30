@@ -1,6 +1,7 @@
 package com.digitrob.digitdns.ui.stream
 
 import com.digitrob.digitdns.core.notifications.QueryEvent
+import com.digitrob.digitdns.data.AppPreferences
 import com.digitrob.digitdns.data.RulesRepository
 import com.digitrob.digitdns.data.stream.LiveQueryStream
 import com.digitrob.digitdns.data.stream.StreamStatus
@@ -30,6 +31,7 @@ class LiveQueryLogViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private lateinit var stream: LiveQueryStream
     private lateinit var rules: RulesRepository
+    private lateinit var preferences: AppPreferences
     private lateinit var queries: MutableStateFlow<List<QueryEvent>>
     private val row = QueryEvent(id = 42, domain = "ads.example", action = "DIRECT")
 
@@ -38,7 +40,9 @@ class LiveQueryLogViewModelTest {
         Dispatchers.setMain(dispatcher)
         stream = mockk(relaxed = true)
         rules = mockk(relaxed = true)
+        preferences = mockk(relaxed = true)
         queries = MutableStateFlow(listOf(row))
+        io.mockk.every { preferences.liveLogHideLanReverse } returns MutableStateFlow(false)
         coEvery { rules.load() } returns RuleLists()
         io.mockk.every { stream.queries } returns queries
         io.mockk.every { stream.status } returns MutableStateFlow(StreamStatus.IDLE)
@@ -47,7 +51,7 @@ class LiveQueryLogViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel(): LiveQueryLogViewModel = LiveQueryLogViewModel(stream, rules)
+    private fun viewModel(): LiveQueryLogViewModel = LiveQueryLogViewModel(stream, rules, preferences)
 
     @Test
     fun aSuccessfulSaveMarksTheHistoricalRow() = runTest(dispatcher) {

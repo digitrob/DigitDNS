@@ -1,9 +1,10 @@
 package com.digitrob.digitdns.core.network
 
+import com.digitrob.digitdns.domain.model.HistoryRange
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import com.digitrob.digitdns.domain.model.HistoryRange
 import org.junit.Test
 
 /**
@@ -14,10 +15,43 @@ import org.junit.Test
  */
 class StatsModelTest {
 
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
     @Test
     fun `total bytes transferred sums sent and received`() {
         val stats = LiveStats(bytesSent = 1_500, bytesRecv = 500)
         assertEquals(2_000L, stats.totalBytesTransferred)
+    }
+
+    @Test
+    fun `relay counters parse from the v3 stats payload`() {
+        val stats = json.decodeFromString<LiveStats>("""{"active_relays":3,"total_relays":1200}""")
+        assertEquals(3L, stats.activeRelays)
+        assertEquals(1_200L, stats.totalRelays)
+    }
+
+    @Test
+    fun `history summary parses relay and proxy totals`() {
+        val summary = json.decodeFromString<StatsSummary>(
+            """
+            {
+              "relay_connections": 3,
+              "relay_refused": 1,
+              "relay_unreadable": 2,
+              "relay_quic_rejected": 4,
+              "proxy_bytes_sent": 100,
+              "proxy_bytes_recv": 200,
+              "rate_limited": 5
+            }
+            """,
+        )
+        assertEquals(3L, summary.relayConnections)
+        assertEquals(1L, summary.relayRefused)
+        assertEquals(2L, summary.relayUnreadable)
+        assertEquals(4L, summary.relayQuicRejected)
+        assertEquals(100L, summary.proxyBytesSent)
+        assertEquals(200L, summary.proxyBytesRecv)
+        assertEquals(5L, summary.rateLimited)
     }
 
     @Test

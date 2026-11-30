@@ -201,6 +201,11 @@ const selfAddrTTL = 30 * time.Second
 type targetGuard struct {
 	mu        sync.Mutex
 	selfAddrs map[netip.Addr]struct{}
+	// extraSelf carries the daemon's configured public addresses. Interface
+	// addresses alone do not include a NATed public IP, so a proxied name that
+	// resolves to the server's own public address used to hairpin back into this
+	// relay and create another relay for every hop.
+	extraSelf map[netip.Addr]struct{}
 	refreshed time.Time
 
 	// cache holds recently vetted addresses for a hostname. A relay connection
@@ -236,6 +241,7 @@ func newTargetGuard(servers []string) *targetGuard {
 	resolver := netresolve.NewOrDefault(servers)
 	return &targetGuard{
 		cache:      make(map[string]targetCacheEntry),
+		extraSelf:  make(map[netip.Addr]struct{}),
 		resolver:   resolver,
 		lookupIP:   resolver.LookupNetIP,
 		localAddrs: localAddrSet,
@@ -254,8 +260,23 @@ func (g *targetGuard) isSelf(addr netip.Addr) bool {
 		g.selfAddrs = g.localAddrs()
 		g.refreshed = g.now()
 	}
-	_, ok := g.selfAddrs[addr]
+	if _, ok := g.selfAddrs[addr]; ok {
+		return true
+	}
+	_, ok := g.extraSelf[addr]
 	return ok
+}
+
+// setExtraSelf records the daemon's configured public addresses. They are not
+// interface addresses on a NATed host, but dialling them still reaches this
+// daemon through the router's hairpin path.
+func (g *targetGuard) setExtraSelf(addrs []netip.Addr) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.extraSelf = make(map[netip.Addr]struct{}, len(addrs))
+	for _, addr := range addrs {
+		g.extraSelf[addr.Unmap()] = struct{}{}
+	}
 }
 
 // localAddrSet collects every address configured on this machine's interfaces.

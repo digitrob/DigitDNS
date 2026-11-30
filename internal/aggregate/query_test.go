@@ -8,6 +8,52 @@ import (
 	"github.com/miekg/dns"
 )
 
+func TestRelayStatsAggregateIntoSummaryAndSeries(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 30, 0, 0, time.UTC)
+	a, _ := openTestAggregator(t, &now, Config{
+		FlushInterval: time.Hour,
+		TopDomains:    10,
+		TopClients:    10,
+		CacheTTL:      -1,
+	})
+
+	a.RecordRelayStats(RelayDelta{
+		Connections:  3,
+		Refused:      1,
+		Unreadable:   2,
+		QUICRejected: 4,
+		BytesSent:    100,
+		BytesRecv:    200,
+		RateLimited:  5,
+	}, now)
+
+	summary, err := a.Summary(Range24h)
+	if err != nil {
+		t.Fatalf("Summary: %v", err)
+	}
+	if summary.RelayConnections != 3 || summary.RelayRefused != 1 ||
+		summary.RelayUnreadable != 2 || summary.RelayQUICRejected != 4 ||
+		summary.ProxyBytesSent != 100 || summary.ProxyBytesRecv != 200 ||
+		summary.RateLimited != 5 {
+		t.Fatalf("summary relay fields = %#v", summary)
+	}
+
+	series, err := a.Series(Range1h, Interval5m)
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	if len(series.Points) == 0 {
+		t.Fatal("Series returned no points")
+	}
+	last := series.Points[len(series.Points)-1]
+	if last.RelayConnections != 3 || last.RelayRefused != 1 ||
+		last.RelayUnreadable != 2 || last.RelayQUICRejected != 4 ||
+		last.ProxyBytesSent != 100 || last.ProxyBytesRecv != 200 ||
+		last.RateLimited != 5 {
+		t.Fatalf("series relay point = %#v", last)
+	}
+}
+
 func TestSummarySeriesAndTopMergeCurrentHour(t *testing.T) {
 	now := time.Date(2026, 11, 4, 11, 30, 0, 0, time.UTC)
 	a, _ := openTestAggregator(t, &now, Config{

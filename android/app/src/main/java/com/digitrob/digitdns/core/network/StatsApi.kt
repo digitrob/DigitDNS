@@ -28,6 +28,8 @@ data class LiveStats(
     val qps: Double = 0.0,
     @SerialName("active_relays") val activeRelays: Long = 0,
     @SerialName("total_relays") val totalRelays: Long = 0,
+    @SerialName("proxied_active") val proxiedActive: Long = 0,
+    @SerialName("proxied_total") val proxiedTotal: Long = 0,
     @SerialName("bytes_sent") val bytesSent: Long = 0,
     @SerialName("bytes_recv") val bytesRecv: Long = 0,
     @SerialName("cache_items") val cacheItems: Int = 0,

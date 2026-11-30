@@ -356,7 +356,20 @@ class DashboardViewModel @Inject constructor(
     /** Switch the history window and fetch it, cancelling any in-flight range. */
     fun setHistoryRange(range: HistoryRange) {
         if (_state.value.history.range == range) return
-        _state.update { it.copy(history = it.history.copy(range = range)) }
+        // The metric tiles read this summary too. Clearing it with the range
+        // change prevents a repaint that shows the old range's totals under the
+        // new chip while the new aggregate is in flight.
+        _state.update {
+            it.copy(
+                history = it.history.copy(
+                    range = range,
+                    summary = null,
+                    series = null,
+                    tops = emptyMap(),
+                    updatedAtEpochMs = null,
+                ),
+            )
+        }
         loadHistory()
     }
 

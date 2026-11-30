@@ -568,8 +568,29 @@ func main() {
 	log.Printf("[Main] Access mode: allow_all=%v", allowAll)
 
 	sniServer := proxy.NewServer(*sniSettings, serverSettings.BindHost, tlsSettings.Domain, clientService)
+	sniServer.SetPublicAddrs(serverSettings.PublicIP, serverSettings.PublicIPv6)
 
 	statsService := service.NewStatsService(db, sniServer.GetStats, c.GetStats)
+	statsService.SetProxiedStatsSource(sniServer.GetProxiedStats)
+	statsService.SetAgentRelayStatsSource(func() (int64, uint64, uint64, uint64) {
+		agents, err := db.ListAgents()
+		if err != nil {
+			return 0, 0, 0, 0
+		}
+		now := time.Now()
+		var active int64
+		var total, refused, unreadable uint64
+		for _, a := range agents {
+			if !a.Enabled || a.LastSeen.IsZero() || now.Sub(a.LastSeen) > service.AgentOnlineFor {
+				continue
+			}
+			active += a.ActiveRelays
+			total += a.TotalRelays
+			refused += a.RelaysRefused
+			unreadable += a.RelaysUnreadable
+		}
+		return active, total, refused, unreadable
+	})
 	filterService := service.NewFilterService(db, m)
 	queryLogService := service.NewQueryLogService(db, filepath.Join(filepath.Dir(dPath), "querylog.db"))
 	queryLogService.Start()
@@ -646,6 +667,14 @@ func main() {
 	egressRegistry.Start(context.Background())
 	defer egressRegistry.Stop()
 	relayRouter.SetEgressRegistry(egressRegistry)
+	// Local proxying is a property of this instance's routing rules, not of
+	// relay mode. The predicate is installed before any listener accepts so the
+	// dashboard's proxied-connection counters work with zero hubs configured.
+	localProxied := func(host string) bool {
+		action, _, _ := m.MatchDetailLower(host)
+		return action == matcher.ActionProxy
+	}
+	sniServer.SetLocalProxyPredicate(localProxied)
 	// Full-instance relay mode: this server can act as an agent for another
 	// DigitDNS hub while keeping its own local proxying on the same listeners.
 	relayModeManager := service.NewRelayModeManager(
@@ -657,10 +686,7 @@ func main() {
 			}
 			return snap.PublicIPv6
 		},
-		func(host string) bool {
-			action, _, _ := m.MatchDetailLower(host)
-			return action == matcher.ActionProxy
-		},
+		localProxied,
 	)
 	if err := relayModeManager.Start(context.Background()); err != nil {
 		log.Printf("[Main] Warning: relay mode did not start: %v", err)

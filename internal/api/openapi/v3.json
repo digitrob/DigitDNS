@@ -768,6 +768,41 @@
             "type": "integer",
             "format": "int64"
           },
+          "relay_connections": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Successful SNI/TCP relay connections in the range."
+          },
+          "relay_refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actionable SNI relay refusals in the range; flood attempts are excluded."
+          },
+          "relay_unreadable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "SNI relay connections in the range whose opening bytes named no destination."
+          },
+          "relay_quic_rejected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "QUIC attempts answered with a Version Negotiation packet in the range."
+          },
+          "proxy_bytes_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes relayed from clients to targets in the range."
+          },
+          "proxy_bytes_recv": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes relayed from targets to clients in the range."
+          },
+          "rate_limited": {
+            "type": "integer",
+            "format": "int64",
+            "description": "DNS queries dropped or refused by the per-source rate limiter in the range."
+          },
           "blocked_pct": {
             "type": "number"
           },
@@ -816,6 +851,34 @@
             "format": "int64"
           },
           "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relay_connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relay_refused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relay_unreadable": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "relay_quic_rejected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proxy_bytes_sent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proxy_bytes_recv": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rate_limited": {
             "type": "integer",
             "format": "int64"
           },

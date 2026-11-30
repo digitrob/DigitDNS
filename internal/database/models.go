@@ -219,6 +219,12 @@ type ServerSettings struct {
 	// decodes with it, which is exactly the pre-existing behaviour.
 	SessionIdleMinutes int `json:"session_idle_minutes"`
 
+	// HideLANReverseLogs suppresses private reverse-DNS noise (RFC1918, CGNAT,
+	// loopback, link-local and IPv6 ULA/link-local) from the in-memory system-log
+	// view and export. The raw log buffer is untouched, so the setting only
+	// changes what the diagnostics surfaces show.
+	HideLANReverseLogs bool `json:"hide_lan_reverse_logs,omitempty"`
+
 	// TrustedProxyCIDRs is the operator-declared list of proxy addresses (single
 	// IPs or CIDR blocks) that may set X-Forwarded-For/X-Real-IP on behalf of a
 	// client. Empty means headers are NEVER trusted and every client is its

@@ -29,6 +29,17 @@ type Chunk struct {
 	Failed       uint64  `json:"failed,omitempty"`
 	LatencySumMs float64 `json:"latency_sum_ms,omitempty"`
 	LatencyCount uint64  `json:"latency_count,omitempty"`
+
+	// Relay and proxy totals are sampled from the SNI proxy's process counters
+	// once a second, not from individual DNS queries. They live beside the query
+	// counters because the same hourly/daily buckets answer both kinds of card.
+	RelayConnections  uint64 `json:"relay_connections,omitempty"`
+	RelayRefused      uint64 `json:"relay_refused,omitempty"`
+	RelayUnreadable   uint64 `json:"relay_unreadable,omitempty"`
+	RelayQUICRejected uint64 `json:"relay_quic_rejected,omitempty"`
+	ProxyBytesSent    uint64 `json:"proxy_bytes_sent,omitempty"`
+	ProxyBytesRecv    uint64 `json:"proxy_bytes_recv,omitempty"`
+	RateLimited       uint64 `json:"rate_limited,omitempty"`
 }
 
 // Bucket is one hourly or daily aggregate. Queries is fed by RecordTotal so it
@@ -46,6 +57,18 @@ type Bucket struct {
 	Proxied uint64 `json:"proxied"`
 	Cached  uint64 `json:"cached"`
 	Failed  uint64 `json:"failed"`
+
+	// RelayConnections counts successful SNI/TCP relays. The remaining relay
+	// counters mirror the live SNI card: actionable refusals (flood attempts
+	// excluded), unreadable openings, QUIC fast-fails, bytes relayed in each
+	// direction, and DNS queries dropped by the per-source rate limiter.
+	RelayConnections  uint64 `json:"relay_connections,omitempty"`
+	RelayRefused      uint64 `json:"relay_refused,omitempty"`
+	RelayUnreadable   uint64 `json:"relay_unreadable,omitempty"`
+	RelayQUICRejected uint64 `json:"relay_quic_rejected,omitempty"`
+	ProxyBytesSent    uint64 `json:"proxy_bytes_sent,omitempty"`
+	ProxyBytesRecv    uint64 `json:"proxy_bytes_recv,omitempty"`
+	RateLimited       uint64 `json:"rate_limited,omitempty"`
 
 	ByAction       map[string]uint64 `json:"by_action,omitempty"`
 	ByProtocol     map[string]uint64 `json:"by_protocol,omitempty"`
@@ -229,6 +252,13 @@ func (b *Bucket) merge(other *Bucket, cfg Config) {
 	b.Proxied += other.Proxied
 	b.Cached += other.Cached
 	b.Failed += other.Failed
+	b.RelayConnections += other.RelayConnections
+	b.RelayRefused += other.RelayRefused
+	b.RelayUnreadable += other.RelayUnreadable
+	b.RelayQUICRejected += other.RelayQUICRejected
+	b.ProxyBytesSent += other.ProxyBytesSent
+	b.ProxyBytesRecv += other.ProxyBytesRecv
+	b.RateLimited += other.RateLimited
 	b.LatencySumMs += other.LatencySumMs
 	b.LatencyCount += other.LatencyCount
 
@@ -241,6 +271,13 @@ func (b *Bucket) merge(other *Bucket, cfg Config) {
 		b.Chunks[i].Proxied += other.Chunks[i].Proxied
 		b.Chunks[i].Cached += other.Chunks[i].Cached
 		b.Chunks[i].Failed += other.Chunks[i].Failed
+		b.Chunks[i].RelayConnections += other.Chunks[i].RelayConnections
+		b.Chunks[i].RelayRefused += other.Chunks[i].RelayRefused
+		b.Chunks[i].RelayUnreadable += other.Chunks[i].RelayUnreadable
+		b.Chunks[i].RelayQUICRejected += other.Chunks[i].RelayQUICRejected
+		b.Chunks[i].ProxyBytesSent += other.Chunks[i].ProxyBytesSent
+		b.Chunks[i].ProxyBytesRecv += other.Chunks[i].ProxyBytesRecv
+		b.Chunks[i].RateLimited += other.Chunks[i].RateLimited
 		b.Chunks[i].LatencySumMs += other.Chunks[i].LatencySumMs
 		b.Chunks[i].LatencyCount += other.Chunks[i].LatencyCount
 	}
@@ -310,6 +347,13 @@ func (b *Bucket) clone() *Bucket {
 		Proxied:                  b.Proxied,
 		Cached:                   b.Cached,
 		Failed:                   b.Failed,
+		RelayConnections:         b.RelayConnections,
+		RelayRefused:             b.RelayRefused,
+		RelayUnreadable:          b.RelayUnreadable,
+		RelayQUICRejected:        b.RelayQUICRejected,
+		ProxyBytesSent:           b.ProxyBytesSent,
+		ProxyBytesRecv:           b.ProxyBytesRecv,
+		RateLimited:              b.RateLimited,
 		LatencySumMs:             b.LatencySumMs,
 		LatencyCount:             b.LatencyCount,
 		UncachedLatencySumMs:     b.UncachedLatencySumMs,
