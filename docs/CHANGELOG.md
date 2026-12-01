@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [Unreleased] — local DNS and CNAME rewrites
+
+DNS Rewrites now cover the local-DNS use case instead of only address overrides.
+
+### Added
+- **CNAME rewrites with local chain resolution.** A hostname value is served as a CNAME. When the target is another local rewrite, the reply carries the whole chain and the final A/AAAA record, so `alias.lab → nas.lab → 10.0.0.5` resolves in one answer. External targets are left for the client to re-query through the resolver, keeping proxy and block policy on that name in force.
+- **Record type selector on web and Android.** Auto, A, AAAA and CNAME; Auto infers the type from the value and each choice validates the target before saving. Rewrite rows show the resolved type as a badge.
+- **Single-label local names.** `nas`, `router` and similar names are accepted in the editor, the bulk importer and the API.
+
+### Changed
+- **The save path validates rewrites as a set.** Self-references, CNAME loops across entries, invalid hostnames and mistyped dotted-quad addresses are rejected with `400` and a reason naming the entry. Hostnames are stored lower-case without a trailing dot, and IPv6 text is canonicalised.
+- **Imported and legacy values still work.** `TXT "text"` and `NXDOMAIN`/`REFUSED`/`SERVFAIL` values keep their existing behaviour.
+
+### Android
+- **DNS Rules moved to Settings.** Custom Blocklist (Sinkhole) and DNS Rewrites now live under **Settings → DNS policy → DNS Rules**, where the web panel puts them. The Domains header keeps a one-tap **DNS Rules** shortcut, and the Custom Blocklist group still folds into the domain list for bulk selection.
+- The Settings search finds the section by `blocklist`, `sinkhole`, `rewrites` and `cname`.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.17.0] — HTTP egress, pushed stats and a lighter first load
 
 A feature release for egress options, dashboard responsiveness and first-load cost.

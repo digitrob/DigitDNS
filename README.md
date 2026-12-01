@@ -74,7 +74,7 @@ One Domains list holds proxied, paused, blocked and direct names, with status ch
 - **Policy groups** bundle domains into named, enable/disable-able sets with optional icons.
 - **Sinkhole group.** The Custom Blocklist collapses into one expandable **Custom Blocklist (Sinkhole)** entry with a live domain count; the chevron reveals every blocked name. A pasted list is split into individual domains on add.
 - **Services** are labels, not routing rules: group streaming, gaming or work domains, give each a name and icon, and filter the domain list by them. A service can also carry a default relay.
-- **DNS Rewrites** map a hostname to a fixed IPv4 or IPv6 address, including bulk import.
+- **DNS Rewrites** map a hostname to a fixed IPv4/IPv6 address or a CNAME target, including local single-label names, chain resolution and bulk import. CNAME loops and self-references are rejected when saved.
 - **Bulk import** accepts pasted or uploaded lists with `#` comments and `*.wildcards`.
 - **Built-in direct routing** keeps a handful of high-bandwidth services (voice chat, game-store CDNs, OS update CDNs) off the relay.
 - **Per-domain exit.** Send a domain through This Server, a named relay agent or Inherit. The choice can also come from its service default.
@@ -163,7 +163,7 @@ The optional 90-day aggregate store answers "what did this server see last week?
 
 The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.17.0`) and is side-loaded; it is not on Play.
 
-- **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, relay agents, diagnostics, certificates, settings and server switching.
+- **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, relay agents, **DNS Rules (Custom Blocklist and DNS Rewrites)** under Settings, diagnostics, certificates, settings and server switching.
 - **Client area:** account status, IP registration, traffic and expiry, every DNS endpoint, the setup guide for your device and saved subscriptions.
 - **Phone and tablet:** bottom navigation on phones, NavigationRail at 600 dp and above, and a layout that fits without scrolling.
 - **Biometric login:** require a fingerprint, face or device PIN to open the app, with device-PIN fallback and a sign-out escape.

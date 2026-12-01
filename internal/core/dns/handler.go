@@ -14,6 +14,7 @@ import (
 	"digitdns/internal/core/cache"
 	"digitdns/internal/core/dnssec"
 	"digitdns/internal/core/matcher"
+	"digitdns/internal/core/rewrite"
 	"digitdns/internal/core/upstream"
 	"digitdns/internal/database"
 	"digitdns/internal/netutil"
@@ -896,7 +897,7 @@ func makeCNAMERecord(name string, ttl uint32, target string) *dns.CNAME {
 		return nil
 	}
 	return &dns.CNAME{
-		Hdr:    dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: ttl},
+		Hdr:    dns.RR_Header{Name: dns.Fqdn(name), Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: ttl},
 		Target: target,
 	}
 }
@@ -910,6 +911,123 @@ func makeTXTRecord(name string, ttl uint32, text string) *dns.TXT {
 		Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: ttl},
 		Txt: []string{text},
 	}
+}
+
+// customRecordTTL is the TTL every rewrite answer carries, matching the fixed
+// 60 seconds the address path has always used.
+const customRecordTTL = 60
+
+// maxCustomCNAMEHops bounds a local alias chain. The save path rejects loops,
+// but legacy data and data written by another tool still reach the resolver, so
+// the query path must terminate on its own.
+const maxCustomCNAMEHops = 8
+
+// customCNAMEAnswer builds the answer for a CNAME-valued custom record.
+//
+// A CNAME question gets the single alias record. An A/AAAA question follows
+// local aliases — so "nas.home -> storage.home" plus "storage.home -> 10.0.0.5"
+// answers both the chain and the address in one reply — and stops at an
+// external target, leaving the client to re-query it through this resolver.
+// Stopping is deliberate: chasing an external or proxied target here would
+// bypass the proxy/block policy that applies to that name.
+//
+// The second result is true when the chain looped or overran the hop limit; the
+// caller logs that as CNAME_LOOP so an operator can find the bad entry.
+func (h *Handler) customCNAMEAnswer(r *dns.Msg, q dns.Question, domain, target string) (*dns.Msg, bool) {
+	m := new(dns.Msg)
+	m.SetReply(r)
+	if q.Qtype == dns.TypeCNAME {
+		if target == domain {
+			m.SetRcode(r, dns.RcodeServerFailure)
+			return m, true
+		}
+		if rr := makeCNAMERecord(q.Name, customRecordTTL, target); rr != nil {
+			m.Answer = append(m.Answer, rr)
+		}
+		return m, false
+	}
+
+	seen := map[string]bool{domain: true}
+	name, cur := domain, target
+	for hop := 0; hop < maxCustomCNAMEHops; hop++ {
+		if cur == "" || seen[cur] {
+			m.SetRcode(r, dns.RcodeServerFailure)
+			return m, true
+		}
+		seen[cur] = true
+		rr := makeCNAMERecord(name, customRecordTTL, cur)
+		if rr == nil {
+			m.SetRcode(r, dns.RcodeServerFailure)
+			return m, true
+		}
+		m.Answer = append(m.Answer, rr)
+
+		next, ok := h.matcher.GetCustomRecordLower(cur)
+		if !ok {
+			return m, false
+		}
+		// A proxied or manually routed target must be answered by the rule
+		// engine, not by its rewrite: appending the rewrite here would hand the
+		// client the origin's address and bypass the relay.
+		if h.customTargetNeedsPolicy(cur, q.Qtype) {
+			return m, false
+		}
+		rec := rewrite.Parse(next)
+		switch rec.Kind {
+		case rewrite.KindCNAME:
+			name, cur = cur, rec.Value
+		case rewrite.KindA:
+			if q.Qtype == dns.TypeA {
+				if rr := makeARecord(dns.Fqdn(cur), customRecordTTL, net.ParseIP(rec.Value)); rr != nil {
+					m.Answer = append(m.Answer, rr)
+				}
+			}
+			return m, false
+		case rewrite.KindAAAA:
+			if q.Qtype == dns.TypeAAAA {
+				if rr := makeAAAARecord(dns.Fqdn(cur), customRecordTTL, net.ParseIP(rec.Value)); rr != nil {
+					m.Answer = append(m.Answer, rr)
+				}
+			}
+			return m, false
+		case rewrite.KindTXT:
+			if q.Qtype == dns.TypeTXT {
+				if rr := makeTXTRecord(dns.Fqdn(cur), customRecordTTL, rec.Value); rr != nil {
+					m.Answer = append(m.Answer, rr)
+				}
+			}
+			return m, false
+		case rewrite.KindNXDOMAIN:
+			m.SetRcode(r, dns.RcodeNameError)
+			return m, false
+		case rewrite.KindRefused:
+			m.SetRcode(r, dns.RcodeRefused)
+			return m, false
+		case rewrite.KindServfail:
+			m.SetRcode(r, dns.RcodeServerFailure)
+			return m, false
+		default:
+			return m, false
+		}
+	}
+	m.SetRcode(r, dns.RcodeServerFailure)
+	return m, true
+}
+
+// customTargetNeedsPolicy reports whether a CNAME target has a manual live-log
+// decision or is proxied for this query type. Both outrank a custom record, so
+// the chain must stop and let the client ask again rather than return an answer
+// the rule engine would not have given on a direct query.
+func (h *Handler) customTargetNeedsPolicy(name string, qtype uint16) bool {
+	if _, _, _, ok := h.matcher.ManualMatchLower(name); ok {
+		return true
+	}
+	if qtype == dns.TypeA || qtype == dns.TypeAAAA {
+		if action, _, _ := h.matcher.MatchDetailLowerQ(name, qtype); action == matcher.ActionProxy {
+			return true
+		}
+	}
+	return false
 }
 
 // udpSize is the largest UDP payload this client will accept: its EDNS0
@@ -1229,75 +1347,76 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 	// above: a live-log decision, and the address answer of a proxied name.
 	if !engineOff && !manualHit && !proxyOwnsAnswer {
 		if customVal, ok := h.matcher.GetCustomRecordLower(domain); ok {
-			customVal = strings.TrimSpace(customVal)
-			ip := net.ParseIP(customVal)
-			if ip != nil && (q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA) {
+			rec := rewrite.Parse(customVal)
+			switch {
+			case rec.Kind.IsAddress():
 				m := new(dns.Msg)
 				m.SetReply(r)
-				isV4 := ip.To4() != nil
-				if isV4 && q.Qtype == dns.TypeA {
-					if rr := makeARecord(q.Name, 60, ip); rr != nil {
-						m.Answer = append(m.Answer, rr)
-					}
-				} else if !isV4 && q.Qtype == dns.TypeAAAA {
-					if rr := makeAAAARecord(q.Name, 60, ip); rr != nil {
-						m.Answer = append(m.Answer, rr)
+				if q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA {
+					ip := net.ParseIP(rec.Value)
+					if rec.Kind == rewrite.KindA && q.Qtype == dns.TypeA {
+						if rr := makeARecord(q.Name, customRecordTTL, ip); rr != nil {
+							m.Answer = append(m.Answer, rr)
+						}
+					} else if rec.Kind == rewrite.KindAAAA && q.Qtype == dns.TypeAAAA {
+						if rr := makeAAAARecord(q.Name, customRecordTTL, ip); rr != nil {
+							m.Answer = append(m.Answer, rr)
+						}
 					}
 				}
-				// The other family deliberately gets an empty NOERROR.
+				// The other family and every non-address type (CNAME, TXT, MX,
+				// ...) deliberately get an empty NOERROR rather than falling
+				// through to upstream.
 				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 				return m
-			}
-			// An IP rewrite queried for a non-matching type (CNAME, TXT, MX, ...)
-			// returns an empty NOERROR rather than falling through to upstream.
-			if ip != nil {
-				m := new(dns.Msg)
-				m.SetReply(r)
-				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
-				return m
-			}
+
 			// Special response codes (AdGuard $dnsrewrite=NXDOMAIN/REFUSED/SERVFAIL).
-			upper := strings.ToUpper(customVal)
-			switch upper {
-			case "NXDOMAIN":
+			case rec.Kind == rewrite.KindNXDOMAIN:
 				m := new(dns.Msg)
 				m.SetRcode(r, dns.RcodeNameError)
 				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 				return m
-			case "REFUSED":
+			case rec.Kind == rewrite.KindRefused:
 				m := new(dns.Msg)
 				m.SetRcode(r, dns.RcodeRefused)
 				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 				return m
-			case "SERVFAIL":
+			case rec.Kind == rewrite.KindServfail:
 				m := new(dns.Msg)
 				m.SetRcode(r, dns.RcodeServerFailure)
 				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 				return m
-			}
-			// TXT rewrite: $dnsrewrite=TXT "text".
-			if strings.HasPrefix(upper, "TXT ") {
-				text := strings.Trim(strings.TrimSpace(customVal[4:]), "\"")
+
+			// TXT rewrite: $dnsrewrite=TXT "text". Kept answerable for A/AAAA
+			// too, matching the shape this branch has always had.
+			case rec.Kind == rewrite.KindTXT:
 				if q.Qtype == dns.TypeTXT || q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA {
 					m := new(dns.Msg)
 					m.SetReply(r)
-					if rr := makeTXTRecord(q.Name, 60, text); rr != nil {
+					if rr := makeTXTRecord(q.Name, customRecordTTL, rec.Value); rr != nil {
 						m.Answer = append(m.Answer, rr)
 					}
 					h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 					return m
 				}
-			}
-			// A non-IP value is treated as a CNAME target ($dnsrewrite=host).
-			if ip == nil && (q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA || q.Qtype == dns.TypeCNAME) {
-				m := new(dns.Msg)
-				m.SetReply(r)
-				if rr := makeCNAMERecord(q.Name, 60, customVal); rr != nil {
-					m.Answer = append(m.Answer, rr)
+
+			// A hostname value is a CNAME (Custom Rewrite or $dnsrewrite=host).
+			// Local chains are completed here so an alias to another local
+			// rewrite returns its address; an external target is left for the
+			// client to re-query through this resolver, keeping proxy and block
+			// policy on that target in force.
+			case rec.Kind == rewrite.KindCNAME:
+				m, looped := h.customCNAMEAnswer(r, q, domain, rec.Value)
+				action := "CUSTOM"
+				if looped {
+					action = "CNAME_LOOP"
 				}
-				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", "CUSTOM", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
+				h.logQuery(start, clientIP, accountName, proto, domain, "Custom Record", action, false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
 				return m
 			}
+			// KindInvalid is legacy data (or a value from a future format): fall
+			// through to the normal rule/upstream path rather than pretending it
+			// answered.
 		}
 	}
 

@@ -3,7 +3,6 @@
 package com.digitrob.digitdns.ui.rules
 
 import com.digitrob.digitdns.R
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
@@ -84,7 +84,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.hilt.navigation.compose.hiltViewModel
-import java.io.ByteArrayOutputStream
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.core.network.ResolutionProfileDto
 import com.digitrob.digitdns.core.network.ResolutionSettings
@@ -107,10 +106,7 @@ import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.theme.PanelMono
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * The Domains tab: the proxy routing list, sized for a phone.
@@ -119,17 +115,16 @@ import kotlinx.coroutines.withContext
  * temporarily disabled without losing the domain. Each row carries a one-line domain and
  * an oval status pill ("Proxy" in cyan, "Paused" muted), a switch to pause/resume, and a
  * quick-action menu that moves the domain to Proxy / Block / Direct or removes it, under
- * the panel's match scope (exact / *.host / *.parent). Reload sits on the left; the live
- * connection badge on the top-right.
+ * the panel's match scope (exact / *.host / *.parent). DNS Rules and Reload sit on the
+ * left; the live connection badge on the top-right.
  */
-private const val MAX_IMPORT_BYTES = 1 shl 20
-private const val READ_BUFFER_BYTES = 8 * 1024
 
 @Composable
 @Suppress("LongMethod")
 fun ProxiedDomainsScreen(
     initialRelayFilter: String? = null,
     onInitialRelayFilterConsumed: () -> Unit = {},
+    onOpenDnsRules: () -> Unit = {},
     viewModel: RulesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -164,7 +159,7 @@ fun ProxiedDomainsScreen(
 
     Scaffold(snackbarHost = { PanelSnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            DomainsHeader(viewModel::load)
+            DomainsHeader(onReload = viewModel::load, onOpenDnsRules = onOpenDnsRules)
 
             DomainsList(
                 state = state,
@@ -381,15 +376,6 @@ private fun DomainsList(
                     renderDomainRow(row)
                 }
 
-                item {
-                    DnsRewritesCard(
-                        records = state.lists.records,
-                        onAdd = viewModel::addRecord,
-                        onRemove = viewModel::removeRecord,
-                        onSaveAll = { records, message -> viewModel.saveRecords(records, message) },
-                    )
-                }
-
                 item { Spacer(Modifier.height(16.dp)) }
             }
         }}
@@ -408,8 +394,13 @@ private fun SavedMessageToast(
 }
 
 @Composable
-private fun DomainsHeader(onReload: () -> Unit) {
+private fun DomainsHeader(onReload: () -> Unit, onOpenDnsRules: () -> Unit) {
     PanelScreenHeader {
+        TextButton(onClick = onOpenDnsRules, modifier = Modifier.padding(end = 4.dp)) {
+            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.settings_dns_rules))
+        }
         TextButton(onClick = onReload, modifier = Modifier.padding(end = 4.dp)) {
             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
@@ -704,224 +695,6 @@ private fun DialogPicker(
     }
 }
 
-/** DNS Rewrites: map a hostname to a fixed IPv4 or IPv6 address. */
-@Composable
-private fun DnsRewritesCard(
-    records: Map<String, String>,
-    onAdd: (String, String) -> Unit,
-    onRemove: (String) -> Unit,
-    onSaveAll: (Map<String, String>, String) -> Unit,
-) {
-    var domain by remember { mutableStateOf("") }
-    var ip by remember { mutableStateOf("") }
-    var bulkOpen by remember { mutableStateOf(false) }
-    PanelCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.domains_pinned_records), style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = stringResource(R.string.domains_pinned_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = domain,
-                    onValueChange = { domain = it },
-                    label = { Text(stringResource(R.string.domains_hostname)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = ip,
-                    onValueChange = { ip = it },
-                    label = { Text(stringResource(R.string.domains_ip)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = {
-                        onAdd(domain, ip)
-                        domain = ""
-                        ip = ""
-                    },
-                    enabled = domain.isNotBlank() && ip.isNotBlank(),
-                ) { Text(stringResource(R.string.domains_pin)) }
-                OutlinedButton(
-                    onClick = { bulkOpen = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.domains_bulk_import), maxLines = 1)
-                }
-            }
-            records.forEach { (name, address) ->
-                SwipeToDeleteRow(
-                    onDelete = { onRemove(name) },
-                    confirmTitle = stringResource(R.string.domains_remove_named, name),
-                    confirmText = stringResource(R.string.domains_pinned_removed),
-                    confirmLabel = stringResource(R.string.action_remove),
-                ) {
-                    Text(
-                        text = "$name → $address",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = PanelMono),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    )
-                }
-            }
-        }
-    }
-    if (bulkOpen) {
-        BulkRecordsDialog(
-            existing = records,
-            onApply = onSaveAll,
-            onDismiss = { bulkOpen = false },
-        )
-    }
-}
-
-/** Paste or upload a hostname-address table, matching the web DNS Rewrites importer. */
-@Composable
-@Suppress("LongMethod")
-private fun BulkRecordsDialog(
-    existing: Map<String, String>,
-    onApply: (Map<String, String>, String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var body by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    var statusError by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            busy = true
-            status = context.getString(R.string.domains_rewrites_reading)
-            statusError = false
-            val text = withContext(Dispatchers.IO) { readTextCapped(context, uri, MAX_IMPORT_BYTES) }
-            if (text == null) {
-                status = context.getString(R.string.domains_rewrites_file_error)
-                statusError = true
-            } else {
-                body = text
-                status = ""
-            }
-            busy = false
-        }
-    }
-    PanelDialog(
-        onDismissRequest = onDismiss,
-        solid = true,
-        title = { Text(stringResource(R.string.domains_rewrites_bulk_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.domains_rewrites_bulk_help),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it; status = ""; statusError = false },
-                    placeholder = { Text(stringResource(R.string.domains_rewrites_bulk_placeholder)) },
-                    modifier = Modifier.fillMaxWidth().height(150.dp),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { picker.launch(arrayOf("text/*", "text/plain", "*/*")) },
-                        enabled = !busy,
-                    ) {
-                        Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.domains_choose_file))
-                    }
-                }
-                if (status.isNotBlank()) {
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (statusError) {
-                            DigitDnsTheme.colors.warning
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (busy) return@TextButton
-                    scope.launch {
-                        busy = true
-                        status = context.getString(R.string.domains_rewrites_importing)
-                        statusError = false
-                        val result = withContext(Dispatchers.Default) { parseRecordImport(body, existing) }
-                        val summary = context.getString(
-                            R.string.domains_rewrites_summary,
-                            result.added,
-                            result.updated,
-                            result.unchanged,
-                            result.invalid.size,
-                        )
-                        if (result.changed == 0) {
-                            status = if (result.invalid.isEmpty()) {
-                                context.getString(R.string.domains_rewrites_nothing)
-                            } else {
-                                summary
-                            }
-                            statusError = result.invalid.isNotEmpty()
-                            busy = false
-                            return@launch
-                        }
-                        onApply(result.merged, summary)
-                        if (result.invalid.isEmpty()) {
-                            onDismiss()
-                        } else {
-                            status = summary
-                            statusError = true
-                        }
-                        busy = false
-                    }
-                },
-                enabled = body.isNotBlank() && !busy,
-            ) { Text(stringResource(R.string.domains_import)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        },
-    )
-}
-
-private fun readTextCapped(context: Context, uri: Uri, limit: Int): String? {
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(READ_BUFFER_BYTES)
-            var total = 0
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                total += read
-                if (total > limit) return null
-                out.write(buffer, 0, read)
-            }
-            out.toString(Charsets.UTF_8.name())
-        }
-    }.getOrNull()
-}
-
 /**
  * The domain with its second line underneath: the service label on the left, then the
  * wildcard type active for this row (or "exact" when none). The label is tappable and
@@ -1003,7 +776,7 @@ private fun SearchBulkRow(
 
 /** Paste-or-upload dialog mirroring the panel's bulk-import modal. */
 @Composable
-private fun BulkImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+internal fun BulkImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
     var body by remember { mutableStateOf("") }
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->

@@ -2532,9 +2532,10 @@ function subsumedRules(rule, lists) {
 }
 
 // RECORD_DOMAIN_RE is DOMAIN_RE without the "*.", because a custom static record is
-// an exact-hostname A/AAAA answer: the matcher resolves it by exact key lookup, so a
-// wildcard record would be stored and then never answer anything.
-const RECORD_DOMAIN_RE = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?:\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?))+$/;
+// an exact-hostname answer: the matcher resolves it by exact key lookup, so a
+// wildcard record would be stored and then never answer anything. A single label is
+// accepted — "nas" and "router.lan" are the point of local DNS.
+const RECORD_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
 
 // isIPAddress accepts the two literals a static record may point at: a dotted-quad
 // IPv4 (each octet 0-255, no leading zeros) or an IPv6 address. It is deliberately
@@ -2550,6 +2551,67 @@ function isIPAddress(value) {
     });
   }
   return /^(([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|([0-9a-f]{1,4}:){1,7}:|([0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}|([0-9a-f]{1,4}:){1,5}(:[0-9a-f]{1,4}){1,2}|([0-9a-f]{1,4}:){1,4}(:[0-9a-f]{1,4}){1,3}|([0-9a-f]{1,4}:){1,3}(:[0-9a-f]{1,4}){1,4}|([0-9a-f]{1,4}:){1,2}(:[0-9a-f]{1,4}){1,5}|[0-9a-f]{1,4}:((:[0-9a-f]{1,4}){1,6})|:((:[0-9a-f]{1,4}){1,7}|:))$/i.test(s);
+}
+
+function isIPv4Address(value) {
+  const s = String(value || '').trim();
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split('.').every((part) => {
+    const n = Number(part);
+    return String(n) === part && n <= 255;
+  });
+}
+
+// A four-part all-numeric value is a mistyped address, not a hostname. The
+// server rejects it for the same reason: turning 999.1.1.1 into a CNAME would
+// hide the typo instead of surfacing it.
+function looksLikeBrokenIPv4(value) {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(String(value || '').trim());
+}
+
+// recordKind names the record a custom_records value produces. It mirrors the
+// server's rewrite parser, including the AdGuard $dnsrewrite shapes an import can
+// bring in, so the list badge always says what the resolver will answer.
+function recordKind(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  const upper = v.toUpperCase();
+  if (upper === 'NXDOMAIN' || upper === 'REFUSED' || upper === 'SERVFAIL') return 'SPECIAL';
+  if (/^TXT\s/i.test(v)) return 'TXT';
+  if (isIPv4Address(v)) return 'A';
+  if (isIPAddress(v)) return 'AAAA';
+  return 'CNAME';
+}
+
+// normalizeRecordTarget keeps an address literal as typed but canonicalises a
+// hostname the way the server stores it: lower-case, no trailing dot.
+function normalizeRecordTarget(value) {
+  const v = String(value || '').trim();
+  if (!v || isIPAddress(v)) return v;
+  return v.toLowerCase().replace(/\.$/, '');
+}
+
+// validateRecordInput returns the operator-facing reason a rewrite cannot be
+// saved, or an empty string. The server validates the whole map again (only it
+// can see a loop across entries); this is the immediate, per-line check.
+function validateRecordInput(domain, target, type) {
+  const d = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+  const t = normalizeRecordTarget(target);
+  if (!RECORD_DOMAIN_RE.test(d)) return 'Enter a valid hostname, for example nas.home or nas.';
+  if (!t) return 'Enter an address or a CNAME target.';
+  if (looksLikeBrokenIPv4(t) && !isIPv4Address(t)) return 'That looks like an IPv4 address; check the octets.';
+  if (type === 'A' && !isIPv4Address(t)) return 'An A record needs an IPv4 address.';
+  if (type === 'AAAA' && (!isIPAddress(t) || isIPv4Address(t))) return 'An AAAA record needs an IPv6 address.';
+  if (type === 'CNAME') {
+    if (isIPAddress(t) || !RECORD_DOMAIN_RE.test(t)) return 'A CNAME target must be a hostname.';
+    if (t === d) return 'A CNAME cannot point at itself.';
+    return '';
+  }
+  if (type === 'AUTO' || !type) {
+    const isHost = RECORD_DOMAIN_RE.test(t);
+    if (!isIPAddress(t) && !isHost) return 'Enter an IPv4/IPv6 address or a CNAME hostname.';
+    if (isHost && !isIPAddress(t) && t === d) return 'A CNAME cannot point at itself.';
+  }
+  return '';
 }
 
 // parseRecordList turns a free-form blob into the domain -> answer mappings the DNS
@@ -2574,10 +2636,13 @@ function parseRecordList(text, existing) {
     if (parts.length !== 2) { invalid.push(line); continue; }
     let d = parts[0].trim().toLowerCase();
     if (d.endsWith('.')) d = d.slice(0, -1);
-    const ip = parts[1].trim();
+    const ip = normalizeRecordTarget(parts[1]);
     // A non-address target is a CNAME hostname; the resolver serves it as one.
-    const targetOK = isIPAddress(ip) || RECORD_DOMAIN_RE.test(ip.toLowerCase());
-    if (!RECORD_DOMAIN_RE.test(d) || !targetOK || seen.has(d)) { invalid.push(line); continue; }
+    const targetOK = isIPAddress(ip) || (RECORD_DOMAIN_RE.test(ip) && !looksLikeBrokenIPv4(ip));
+    if (!RECORD_DOMAIN_RE.test(d) || !targetOK || (ip === d && !isIPAddress(ip)) || seen.has(d)) {
+      invalid.push(line);
+      continue;
+    }
     seen.add(d);
     if (Object.prototype.hasOwnProperty.call(have, d)) {
       if (have[d] === ip) unchanged.push(d);
@@ -6425,11 +6490,21 @@ function renderCustomRecords(records) {
     container.innerHTML = '<div class="text-slate-500 text-xs py-1">No DNS rewrites yet</div>';
     return;
   }
-  for (const [dom, ip] of Object.entries(records)) {
+  for (const [dom, target] of Object.entries(records)) {
+    const kind = recordKind(target);
+    const badge = kind === 'SPECIAL' ? 'RCODE' : kind;
+    const badgeClass = kind === 'CNAME'
+      ? 'text-cyan-300 border-cyan-500/30 bg-cyan-500/10'
+      : kind === 'SPECIAL'
+        ? 'text-amber-300 border-amber-500/30 bg-amber-500/10'
+        : 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10';
     const row = document.createElement('div');
-    row.className = 'flex items-center justify-between py-1.5 px-3 rounded-lg bg-slate-950/60 border border-slate-800 text-xs';
+    row.className = 'flex items-center justify-between gap-2 py-1.5 px-3 rounded-lg bg-slate-950/60 border border-slate-800 text-xs';
     row.innerHTML = `
-      <span class="font-mono text-emerald-300">${escapeHTML(dom)} &rarr; ${escapeHTML(ip)}</span>
+      <span class="flex items-center gap-2 min-w-0">
+        <span class="shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold tracking-wide ${badgeClass}">${escapeHTML(badge)}</span>
+        <span class="font-mono text-emerald-300 truncate" title="${escapeHTML(dom)} → ${escapeHTML(target)}">${escapeHTML(dom)} &rarr; ${escapeHTML(target)}</span>
+      </span>
       <button class="remove-record inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition" data-dom="${escapeHTML(dom)}" aria-label="Remove record ${escapeHTML(dom)}">
         <i data-feather="x" class="w-3.5 h-3.5"></i>
       </button>
@@ -17882,15 +17957,44 @@ function initEventListeners() {
     withTransportDraft(d => { d.mtls_ca_pem = (e.target.value || '').trim(); });
   });
 
-  // Add Custom Record
+  // Add Custom Record. The type selector decides what the target field means:
+  // Auto infers A/AAAA from an address literal and CNAME from a hostname. The
+  // server infers the same way, so the selector is guidance and immediate
+  // validation, not a second source of truth.
+  const recordTypeSelect = document.getElementById('custom-record-type');
+  const recordErrorEl = document.getElementById('custom-record-error');
+  const recordError = (msg) => {
+    if (!recordErrorEl) return;
+    recordErrorEl.textContent = msg || '';
+    recordErrorEl.classList.toggle('hidden', !msg);
+  };
+  const recordPlaceholders = {
+    AUTO: '1.2.3.4, 2001:db8::1 or target.example',
+    A: '203.0.113.9',
+    AAAA: '2001:db8::1',
+    CNAME: 'target.example or nas',
+  };
+  recordTypeSelect?.addEventListener('change', () => {
+    const targetInput = document.getElementById('custom-record-ip');
+    if (targetInput) targetInput.placeholder = recordPlaceholders[recordTypeSelect.value] || recordPlaceholders.AUTO;
+    recordError('');
+  });
+
   document.getElementById('add-custom-record-btn')?.addEventListener('click', () => {
     const dInput = document.getElementById('custom-record-domain');
     const ipInput = document.getElementById('custom-record-ip');
-    const dom = dInput ? dInput.value.trim().toLowerCase() : '';
-    const ip = ipInput ? ipInput.value.trim() : '';
-    if (!dom || !ip || !currentConfig) return;
+    const dom = dInput ? dInput.value.trim().toLowerCase().replace(/\.$/, '') : '';
+    const target = ipInput ? normalizeRecordTarget(ipInput.value) : '';
+    if (!currentConfig) return;
+    const type = recordTypeSelect ? recordTypeSelect.value : 'AUTO';
+    const problem = validateRecordInput(dom, target, type);
+    if (problem) {
+      recordError(problem);
+      return;
+    }
+    recordError('');
     if (!currentConfig.rules.custom_records) currentConfig.rules.custom_records = {};
-    currentConfig.rules.custom_records[dom] = ip;
+    currentConfig.rules.custom_records[dom] = target;
     if (dInput) dInput.value = '';
     if (ipInput) ipInput.value = '';
     saveRules();

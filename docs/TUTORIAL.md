@@ -386,7 +386,7 @@ This build ships **no built-in catalogue** — there are no game presets to togg
 - **Custom Proxied** — names sent through the SNI proxy.
 - **Custom Blocked** — names sinkholed to `0.0.0.0`.
 - **Custom Direct** — names forced to resolve normally, overriding a proxy rule for that name.
-- **Custom Records** — static `domain=IP` overrides.
+- **Custom Records** — static `domain=value` answers: an IPv4/IPv6 address, a CNAME target or a synthetic `NXDOMAIN`/`REFUSED`/`SERVFAIL`.
 
 Add names one at a time, or use **Bulk Import** (see [section 12](#12-advanced-rules-custom-proxied--blocked--direct--dns-rewrites)) to paste or upload a whole list. The **DNS Rewrites** card has its own **Bulk import** button for loading a `hostname address` table at once.
 
@@ -458,7 +458,7 @@ Under **Settings & SSL → Routing Rules**, these four lists decide routing:
 | **Custom Proxied** | Route these names through the SNI proxy. | A service no other rule covers; or rescuing one subscriber stuck on a blocked CDN. |
 | **Custom Blocked** | Sinkhole these names. Outranks everything. | Telemetry, a game you don't want proxied, ad domains. |
 | **Custom Direct** | Force real answers, never proxied. | A service whose CDN blocks proxies, or a domain you don't pay for. |
-| **Custom Records** | Static DNS answers you control. | Split-horizon: `git.lab.example.com → 10.0.0.5` for insiders, real answer elsewhere. |
+| **Custom Records** | Static DNS answers you control: A, AAAA, CNAME or a synthetic rcode. | Split-horizon: `git.lab.example.com → 10.0.0.5` for insiders, real answer elsewhere; or `alias.lab → nas.lab`. |
 
 Matching is **longest-suffix-wins** with an exact-match index, so
 `cdn.example.com` can be proxied while `*.example.com` goes direct — the more
@@ -468,10 +468,21 @@ list the API still accepts is inert in this build.
 Every list has a **Bulk import** button. The three domain lists take one name per
 line (or comma/semicolon/space separated), with `*.` wildcards and `#` comments.
 The **DNS Rewrites** import takes one `hostname address` pair per line,
-separated by spaces, commas, semicolons or `=`, and accepts both IPv4 and IPv6
-addresses; re-importing a domain updates its address rather than adding a second
-entry. Each import reports how many entries were added, updated, unchanged or
-invalid.
+separated by spaces, commas, semicolons or `=`, and accepts IPv4, IPv6 and
+CNAME hostnames; re-importing a domain updates its target rather than adding a
+second entry. Each import reports how many entries were added, updated,
+unchanged or invalid.
+
+A CNAME target that is another local rewrite is followed inside the same reply,
+so `alias.lab → nas.lab → 10.0.0.5` answers both the alias and the address.
+External targets are left for the client to re-query through this resolver, which
+keeps proxy and block rules on that name in force. A loop or a self-reference is
+rejected when the save reaches the server, and the panel shows the offending
+entry.
+
+On Android both cards live under **Settings → DNS policy → DNS Rules**. The
+Domains tab keeps a **DNS Rules** shortcut in its header; the Custom Blocklist
+group still folds into the domain list for bulk selection.
 
 ---
 

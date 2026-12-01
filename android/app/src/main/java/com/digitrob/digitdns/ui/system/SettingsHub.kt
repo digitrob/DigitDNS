@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,6 +64,7 @@ import com.digitrob.digitdns.ui.connect.ConnectScreen
 import com.digitrob.digitdns.ui.rules.AccessScreen
 import com.digitrob.digitdns.ui.rules.AdBlockingScreen
 import com.digitrob.digitdns.ui.rules.AdGuardUpstreamImportScreen
+import com.digitrob.digitdns.ui.rules.DnsRulesScreen
 import com.digitrob.digitdns.ui.rules.GroupsScreen
 import com.digitrob.digitdns.ui.rules.MigrateScreen
 import com.digitrob.digitdns.ui.rules.PoliciesScreen
@@ -77,7 +80,7 @@ import com.digitrob.digitdns.ui.rules.UpstreamsScreen
  * server and its access controls, then DNS policy, monitoring, and the app
  * itself.
  */
-internal enum class SettingsGroup(@StringRes val labelRes: Int) {
+enum class SettingsGroup(@StringRes val labelRes: Int) {
     Resolvers(R.string.settings_group_resolvers),
     Server(R.string.settings_group_server),
     Policy(R.string.settings_group_policy),
@@ -91,7 +94,7 @@ internal enum class SettingsGroup(@StringRes val labelRes: Int) {
  * another resource that would never be translated. The enum name is searched
  * too, which covers "Dnssec", "Ipv6" and the other internal spellings.
  */
-internal enum class SettingsSection(
+enum class SettingsSection(
     @StringRes val labelRes: Int,
     val icon: ImageVector,
     val group: SettingsGroup,
@@ -117,6 +120,12 @@ internal enum class SettingsSection(
     RelayAgents(R.string.settings_relay_agents, Icons.Filled.Speed, SettingsGroup.Server, "egress relay agents socks wireguard"),
 
     AdBlocking(R.string.settings_ad_blocking, Icons.Filled.Block, SettingsGroup.Policy, "ad blocking filters blocklist"),
+    DnsRules(
+        R.string.settings_dns_rules,
+        Icons.Filled.Edit,
+        SettingsGroup.Policy,
+        "dns rules custom blocklist sinkhole rewrites cname local dns records",
+    ),
     Import(R.string.settings_import, Icons.Filled.FileDownload, SettingsGroup.Policy, "import migrate pihole adguard"),
     AdGuardUpstreamImport(
         R.string.settings_adguard_upstream_import,
@@ -173,10 +182,22 @@ fun SettingsHubScreen(
     onAddServer: () -> Unit,
     onOpenSubscriber: () -> Unit = {},
     onOpenRelayDomains: (String) -> Unit = {},
+    initialSection: SettingsSection? = null,
+    onInitialSectionConsumed: () -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var section by rememberSaveable { mutableStateOf(SettingsSection.App) }
     var detailOpen by rememberSaveable { mutableStateOf(false) }
+
+    // A caller outside the hub (the Domains header's "DNS rules" shortcut) can
+    // ask for one section by name. Consume it once so returning to the tab later
+    // does not reopen the detail over the hub list.
+    LaunchedEffect(initialSection) {
+        val requested = initialSection ?: return@LaunchedEffect
+        section = requested
+        detailOpen = true
+        onInitialSectionConsumed()
+    }
 
     // Only a detail swallows back. On the hub list the gesture keeps its normal
     // meaning (leave the tab), so this handler must be disabled there.
@@ -300,6 +321,7 @@ private fun SettingsSectionContent(
         SettingsSection.Ipv6 -> Ipv6SettingsScreen()
         SettingsSection.History -> HistorySettingsScreen()
         SettingsSection.AdBlocking -> AdBlockingScreen()
+        SettingsSection.DnsRules -> DnsRulesScreen()
         SettingsSection.Import -> MigrateScreen()
         SettingsSection.AdGuardUpstreamImport -> AdGuardUpstreamImportScreen()
         SettingsSection.Servers -> ServersScreen(

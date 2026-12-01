@@ -67,6 +67,7 @@ import com.digitrob.digitdns.ui.stream.LiveQueryLogScreen
 import com.digitrob.digitdns.ui.subscriber.SubscriberScreen
 import com.digitrob.digitdns.ui.system.EngineBar
 import com.digitrob.digitdns.ui.system.SettingsHubScreen
+import com.digitrob.digitdns.ui.system.SettingsSection
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -308,6 +309,10 @@ private fun DigitDnsGraph(
     // A relay card's "Domains" action sets the filter here, then switches tab.
     // The Domains screen consumes it once, so returning later is not re-filtered.
     var pendingRelayFilter by remember { mutableStateOf<String?>(null) }
+    // The Domains header's "DNS rules" shortcut opens the Settings detail. Same
+    // one-shot contract as the relay filter: the hub consumes it, then the hub
+    // list is what the next visit shows.
+    var pendingSettingsSection by remember { mutableStateOf<SettingsSection?>(null) }
     NavHost(navController = navController, startDestination = startDestination) {
         composable(Routes.LOGIN) {
             LoginScreen(
@@ -350,6 +355,10 @@ private fun DigitDnsGraph(
                 ProxiedDomainsScreen(
                     initialRelayFilter = pendingRelayFilter,
                     onInitialRelayFilterConsumed = { pendingRelayFilter = null },
+                    onOpenDnsRules = {
+                        pendingSettingsSection = SettingsSection.DnsRules
+                        navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                    },
                 )
             }
         }
@@ -371,6 +380,8 @@ private fun DigitDnsGraph(
                         pendingRelayFilter = key
                         navController.navigate(Routes.PROXIED) { launchSingleTop = true }
                     },
+                    initialSection = pendingSettingsSection,
+                    onInitialSectionConsumed = { pendingSettingsSection = null },
                 )
             }
         }

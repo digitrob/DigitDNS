@@ -4216,14 +4216,22 @@ async function onBuySubscription(ctx, username) {
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input type="text" id="custom-record-domain" aria-label="DNS rewrite hostname" placeholder="hostname.com"
+              <input type="text" id="custom-record-domain" aria-label="DNS rewrite hostname" placeholder="hostname.com or nas"
                 class="panel-field font-mono focus:border-emerald-400">
               <div class="flex gap-2">
+                <select id="custom-record-type" aria-label="DNS rewrite record type"
+                  class="panel-field w-24 shrink-0 font-mono text-xs">
+                  <option value="AUTO">Auto</option>
+                  <option value="A">A</option>
+                  <option value="AAAA">AAAA</option>
+                  <option value="CNAME">CNAME</option>
+                </select>
                 <input type="text" id="custom-record-ip" aria-label="DNS rewrite target address or hostname" placeholder="1.2.3.4 or target.example"
                   class="panel-field flex-1 min-w-0 font-mono focus:border-emerald-400">
                 <button id="add-custom-record-btn" class="panel-btn panel-btn-primary">Save</button>
               </div>
             </div>
+            <div id="custom-record-error" class="hidden text-[11px] text-red-400" role="alert"></div>
 
             <div id="custom-records-list" class="max-h-48 overflow-y-auto space-y-1.5 pe-1"><div class="text-slate-500 text-xs py-1">Loading records…</div></div>
 

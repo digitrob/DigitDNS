@@ -2449,7 +2449,7 @@
             "$ref": "#/components/responses/Unauthorized"
           }
         },
-        "description": "Returns the four custom rule sets (proxied, proxied-disabled, blocked and direct) plus DNS rewrite records.",
+        "description": "Returns the four custom rule sets (proxied, proxied-disabled, blocked and direct) plus DNS rewrite records. A rewrite value is an IPv4/IPv6 address (A/AAAA), a hostname (CNAME), TXT \"text\", or NXDOMAIN/REFUSED/SERVFAIL.",
         "operationId": "getRules"
       },
       "put": {

@@ -61,6 +61,7 @@
     <string name="settings_security">Security</string>
     <string name="settings_groups">Groups</string>
     <string name="settings_policies">Policies</string>
+    <string name="settings_dns_rules">DNS Rules</string>
     <string name="settings_access">Access</string>
     <string name="settings_upstreams">Upstreams</string>
     <string name="settings_subscription">Subscription</string>
@@ -284,17 +285,28 @@
     <string name="upstream_last_used">Last used: %1$s</string>
     <string name="domains_transport_excluded">The selected upstream is excluded by this transport and is ignored.</string>
     <string name="domains_pinned_records">DNS Rewrites</string>
-    <string name="domains_pinned_body">Map a hostname directly to a fixed IPv4 or IPv6 address.</string>
+    <string name="domains_pinned_body">Map a hostname to a fixed IPv4/IPv6 address or a CNAME target. Auto picks the type from the value.</string>
     <string name="domains_hostname">Hostname</string>
-    <string name="domains_ip">IP</string>
+    <string name="domains_ip">Address or CNAME</string>
     <string name="domains_pin">Save</string>
+    <string name="domains_rewrite_type_auto">Auto</string>
+    <string name="domains_rewrite_type_a">A</string>
+    <string name="domains_rewrite_type_aaaa">AAAA</string>
+    <string name="domains_rewrite_type_cname">CNAME</string>
+    <string name="domains_rewrite_bad_host">Enter a valid hostname, for example nas.home or nas.</string>
+    <string name="domains_rewrite_bad_target">Enter an address or a CNAME target.</string>
+    <string name="domains_rewrite_bad_a">An A record needs an IPv4 address.</string>
+    <string name="domains_rewrite_bad_aaaa">An AAAA record needs an IPv6 address.</string>
+    <string name="domains_rewrite_bad_cname">A CNAME target must be a hostname.</string>
+    <string name="domains_rewrite_bad_self">A CNAME cannot point at itself.</string>
+    <string name="domains_rewrite_bad_ipv4">That looks like an IPv4 address; check the octets.</string>
     <string name="domains_remove_named">Remove %1$s?</string>
     <string name="domains_pinned_removed">The DNS rewrite is removed from the panel.</string>
     <string name="domains_bulk_import">Bulk import</string>
     <string name="domains_bulk_body">One name per line, or separated by commas, semicolons or spaces. Lines starting with # are ignored. A leading *. covers every subdomain.</string>
     <string name="domains_bulk_placeholder">example.com\n*.sub.example.com</string>
     <string name="domains_rewrites_bulk_title">Bulk import DNS rewrites</string>
-    <string name="domains_rewrites_bulk_help">One record per line as hostname address — separated by spaces, commas, semicolons or =. Lines starting with # are ignored. IPv4 and IPv6 are both accepted.</string>
+    <string name="domains_rewrites_bulk_help">One record per line as hostname target — separated by spaces, commas, semicolons or =. Lines starting with # are ignored. IPv4, IPv6 and CNAME hostnames are accepted; a CNAME cannot point at itself.</string>
     <string name="domains_rewrites_bulk_placeholder">host.example 203.0.113.9\ncdn.example.net, 2001:db8::1</string>
     <string name="domains_rewrites_nothing">Nothing to import.</string>
     <string name="domains_rewrites_file_error">Could not read that file or it is larger than 1 MB.</string>
@@ -341,6 +353,11 @@
     <string name="domains_empty_service">No domains in %1$s yet.</string>
     <string name="domains_count_filtered">%1$d %2$s domains</string>
     <string name="domains_sinkhole_group">Custom Blocklist (Sinkhole)</string>
+    <string name="domains_blocklist_body">Domains answered with the block mode chosen in Ad Blocking, without touching a downloaded list.</string>
+    <string name="domains_blocklist_add_hint">Domain or wildcard</string>
+    <string name="domains_blocklist_empty">No custom blocked domains yet.</string>
+    <string name="action_block">Block</string>
+    <string name="domains_rewrites_empty">No DNS rewrites yet.</string>
     <string name="domains_select_sinkhole">Select only the Custom Blocklist domains</string>
     <plurals name="domains_sinkhole_count">
         <item quantity="one">%1$d domain</item>

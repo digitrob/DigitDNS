@@ -7,7 +7,7 @@ import org.junit.Test
 class SettingsHubTest {
     @Test
     fun emptyQueryReturnsEverySection() {
-        assertEquals(27, filterSettingsSections("").size)
+        assertEquals(28, filterSettingsSections("").size)
         assertEquals(SettingsSection.entries, filterSettingsSections("   "))
     }
 
@@ -20,6 +20,19 @@ class SettingsHubTest {
         assertTrue(filterSettingsSections("wireguard").any { it.name == "RelayAgents" })
         assertTrue(filterSettingsSections("upstream list import").any { it.name == "AdGuardUpstreamImport" })
         assertTrue(filterSettingsSections("mobileconfig").any { it.name == "DnsProfiles" })
+        assertTrue(filterSettingsSections("sinkhole").any { it.name == "DnsRules" })
+        assertTrue(filterSettingsSections("rewrites").any { it.name == "DnsRules" })
+        assertTrue(filterSettingsSections("cname").any { it.name == "DnsRules" })
+    }
+
+    @Test
+    fun dnsRulesSitsInThePolicyGroupBesideAdBlocking() {
+        val section = SettingsSection.DnsRules
+        assertEquals(SettingsGroup.Policy, section.group)
+        assertEquals(
+            SettingsSection.AdBlocking.ordinal + 1,
+            section.ordinal,
+        )
     }
 
     @Test

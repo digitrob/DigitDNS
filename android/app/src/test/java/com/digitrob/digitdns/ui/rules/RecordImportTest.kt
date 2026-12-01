@@ -50,7 +50,7 @@ class RecordImportTest {
             """
             *.example.com 203.0.113.9
             a.example.com 999.1.1.1
-            b.example.com not-an-ip
+            b.example.com bad_target!
             c.example.com 203.0.113.9
             c.example.com 203.0.113.10
             """.trimIndent(),
@@ -78,6 +78,37 @@ class RecordImportTest {
         assertEquals(1, result.added)
         assertEquals(2, result.invalid.size)
         assertEquals("203.0.113.10", result.merged["b.example.com"])
+    }
+
+    @Test
+    fun `accepts CNAME targets and single-label local names`() {
+        val result = parseRecordImport(
+            """
+            nas 10.0.0.5
+            alias.home NAS.home.
+            self.home self.home
+            """.trimIndent(),
+            emptyMap(),
+        )
+
+        assertEquals(2, result.added)
+        assertEquals(1, result.invalid.size)
+        assertEquals("10.0.0.5", result.merged["nas"])
+        assertEquals("nas.home", result.merged["alias.home"])
+        assertFalse(result.merged.containsKey("self.home"))
+    }
+
+    @Test
+    fun `validates the selected record type`() {
+        assertEquals(RewriteProblem.A, validateRewrite("a.home", "2001:db8::1", RewriteType.A))
+        assertEquals(RewriteProblem.AAAA, validateRewrite("a.home", "10.0.0.1", RewriteType.AAAA))
+        assertEquals(RewriteProblem.CNAME, validateRewrite("a.home", "203.0.113.9", RewriteType.CNAME))
+        assertEquals(RewriteProblem.SELF, validateRewrite("self.home", "SELF.home.", RewriteType.CNAME))
+        assertEquals(RewriteProblem.BROKEN_IPV4, validateRewrite("a.home", "999.1.1.1", RewriteType.AUTO))
+        assertEquals(null, validateRewrite("a.home", "storage.home", RewriteType.AUTO))
+        assertEquals("CNAME", rewriteTypeOf("storage.home"))
+        assertEquals("A", rewriteTypeOf("203.0.113.9"))
+        assertEquals("AAAA", rewriteTypeOf("2001:db8::1"))
     }
 
     @Test

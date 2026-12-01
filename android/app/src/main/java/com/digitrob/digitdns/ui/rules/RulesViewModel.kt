@@ -1159,10 +1159,10 @@ class RulesViewModel @Inject constructor(
         }
     }
 
-    /** Save a hostname to address rewrite. Both sides must be non-blank. */
+    /** Save a hostname to address or CNAME rewrite. Both sides must be non-blank. */
     fun addRecord(domain: String, ip: String) {
-        val host = normalize(domain)
-        val address = ip.trim()
+        val host = normalizeRewriteHost(domain)
+        val address = normalizeRewriteTarget(ip)
         if (host.isEmpty() || address.isEmpty()) return
         val next = _state.value.lists.records + (host to address)
         viewModelScope.launch { write(_state.value.lists.copy(records = next), "Saved $host → $address.") }
@@ -1271,10 +1271,6 @@ class RulesViewModel @Inject constructor(
         }
         return if (changed) copy(domainAdded = stamps) else this
     }
-
-    /** Trim whitespace and a stray trailing dot; lowercase so the list stays consistent. */
-    private fun normalize(raw: String): String =
-        raw.trim().trimEnd('.').lowercase(Locale.US)
 
     companion object {
         /**

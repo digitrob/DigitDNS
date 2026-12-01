@@ -2,7 +2,9 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"digitdns/internal/blocklist"
@@ -426,5 +428,82 @@ func TestConfigRulesSplitsPastedDomainBlob(t *testing.T) {
 		if action, _ := ws.matcher.Match(domain); action != matcher.ActionBlock {
 			t.Errorf("Match(%q) = %v, want ActionBlock", domain, action)
 		}
+	}
+}
+
+// A CNAME is stored like an address rewrite — the value decides the record
+// type — but it must be canonicalised so the panel, Android and an importer
+// compare the same entry, and it must reach the live matcher immediately.
+func TestConfigRulesNormalizesCNAMERewrites(t *testing.T) {
+	ws, h, tok, cleanup := authedServer(t)
+	defer cleanup()
+
+	body := `{"custom_records":{"Alias.Example.":"NAS.Example.","nas.example":"10.0.0.5","v6.example":"2001:DB8::5"}}`
+	if w := postJSON(t, h, "/api/config/rules", body, tok); w.Code != http.StatusOK {
+		t.Fatalf("save = %d — %s", w.Code, w.Body.String())
+	}
+
+	rules := rulesFromConfig(t, h, tok)
+	recs, _ := rules["custom_records"].(map[string]any)
+	if recs["alias.example"] != "nas.example" {
+		t.Errorf("alias.example = %#v, want the normalised CNAME target", recs["alias.example"])
+	}
+	if recs["v6.example"] != "2001:db8::5" {
+		t.Errorf("v6.example = %#v, want canonical IPv6 text", recs["v6.example"])
+	}
+	if target, ok := ws.matcher.GetCustomRecord("ALIAS.example"); !ok || target != "nas.example" {
+		t.Errorf("GetCustomRecord(ALIAS.example) = %q,%v", target, ok)
+	}
+}
+
+// The save path rejects the three rewrite mistakes the resolver cannot safely
+// guess at: a self-reference, a loop across entries, and a target that is
+// neither an address nor a hostname. Nothing is persisted when one is found.
+func TestConfigRulesRejectsUnsafeCNAMERewrites(t *testing.T) {
+	_, h, tok, cleanup := authedServer(t)
+	defer cleanup()
+
+	if w := postJSON(t, h, "/api/config/rules", `{"custom_records":{"ok.example":"10.0.0.1"}}`, tok); w.Code != http.StatusOK {
+		t.Fatalf("seed save = %d — %s", w.Code, w.Body.String())
+	}
+
+	for _, body := range []string{
+		`{"custom_records":{"self.example":"self.example"}}`,
+		`{"custom_records":{"a.example":"b.example","b.example":"a.example"}}`,
+		`{"custom_records":{"bad.example":"not a host"}}`,
+		`{"custom_records":{"bad.example":"999.1.1.1"}}`,
+	} {
+		if w := postJSON(t, h, "/api/config/rules", body, tok); w.Code != http.StatusBadRequest {
+			t.Errorf("save %s = %d, want 400 — %s", body, w.Code, w.Body.String())
+		}
+	}
+
+	rules := rulesFromConfig(t, h, tok)
+	recs, _ := rules["custom_records"].(map[string]any)
+	if len(recs) != 1 || recs["ok.example"] != "10.0.0.1" {
+		t.Errorf("custom_records = %#v, want the seed record untouched", recs)
+	}
+}
+
+// /api/v3/rules documents PUT (operationId putRules) and forwards the method to
+// this handler. The handler accepted only POST, so the documented call failed
+// before reading the body.
+func TestConfigRulesAcceptsPUT(t *testing.T) {
+	_, h, tok, cleanup := authedServer(t)
+	defer cleanup()
+
+	req := httptest.NewRequest(http.MethodPut, "/api/config/rules", strings.NewReader(`{"custom_records":{"put.example":"10.0.0.9"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.7:5555"
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /api/config/rules = %d — %s", w.Code, w.Body.String())
+	}
+	rules := rulesFromConfig(t, h, tok)
+	recs, _ := rules["custom_records"].(map[string]any)
+	if recs["put.example"] != "10.0.0.9" {
+		t.Errorf("custom_records = %#v, want put.example saved", recs)
 	}
 }

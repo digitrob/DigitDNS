@@ -27,6 +27,7 @@ import (
 	"digitdns/internal/core/cache"
 	"digitdns/internal/core/matcher"
 	"digitdns/internal/core/resolution"
+	"digitdns/internal/core/rewrite"
 	"digitdns/internal/core/upstream"
 	"digitdns/internal/database"
 	"digitdns/internal/geoip"
@@ -2572,8 +2573,11 @@ func toStringSlice(val any) []string {
 // the database and applies them to the live matcher immediately.
 func (ws *WebServer) handleConfigRules(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if r.Method != http.MethodPost {
-		httpx.WriteMethodNotAllowed(w, "POST")
+	// PUT is what /api/v3/rules advertises (operationId putRules) and what the
+	// v3 handler forwards. Accepting only POST made every documented PUT fail
+	// with a 400 "Method not allowed" before the body was even read.
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		httpx.WriteMethodNotAllowed(w, "POST, PUT")
 		return
 	}
 	var req map[string]any
@@ -2585,6 +2589,7 @@ func (ws *WebServer) handleConfigRules(w http.ResponseWriter, r *http.Request) {
 	var customProxied, customProxiedDisabled, customBlocked, customDirect []string
 	var manualOverrides []string
 	customRecords := map[string]string{}
+	recordsProvided := false
 	services := map[string]string{}
 	domainServices := map[string]string{}
 	serviceIcons := map[string]string{}
@@ -2719,6 +2724,7 @@ func (ws *WebServer) handleConfigRules(w http.ResponseWriter, r *http.Request) {
 			// from the payload and survived every save. The three list keys above
 			// already replace, so this also makes the four behave alike.
 			if m, ok := val.(map[string]any); ok {
+				recordsProvided = true
 				customRecords = make(map[string]string, len(m))
 				for d, ip := range m {
 					// Normalized the same way the matcher keys its index, so the
@@ -2731,6 +2737,20 @@ func (ws *WebServer) handleConfigRules(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+
+	// Validate the whole rewrite map before anything is persisted or applied.
+	// The value decides the record type (A, AAAA, CNAME, TXT or a synthetic
+	// rcode), and a loop is a property of several entries, so this is the only
+	// place that can reject "a -> b" plus "b -> a" as one edit. A partial save
+	// that did not carry the key keeps the persisted map untouched.
+	if recordsProvided {
+		normalized, problems := rewrite.NormalizeMap(customRecords)
+		if len(problems) > 0 {
+			httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid DNS rewrite: "+strings.Join(problems, "; "))
+			return
+		}
+		customRecords = normalized
 	}
 
 	// Persist custom lists (encoded inside Policy.CustomDomains). Every error is

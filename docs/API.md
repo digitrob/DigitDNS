@@ -886,14 +886,14 @@ curl -s -X POST "http://127.0.0.1:8080/api/v1/policies" -H "X-API-Key: $KEY" \
 | Field | Meaning |
 |---|---|
 | `key` | Required; an empty key is a `400`. The four keys the daemon applies are `custom_proxied`, `custom_blocked`, `custom_direct` and `custom_records`; `custom_proxied_disabled` is also stored and echoed but never applied. Any other key is persisted and matches nothing, so a typo here is silent. |
-| `custom_domains` | The payload that matters: one domain per entry (for `custom_records`, one `domain=IP` per entry). |
+| `custom_domains` | The payload that matters: one domain per entry (for `custom_records`, one `domain=value` per entry, where the value is an IPv4/IPv6 address, a CNAME hostname, `TXT "text"`, `NXDOMAIN`, `REFUSED` or `SERVFAIL`). |
 | `enabled`, `name`, `category` | Stored and echoed; the dashboard sets `enabled: true` and `category: "custom"`. |
 
 - **`custom_proxied`** — names relayed through the SNI proxy.
 - **`custom_proxied_disabled`** — proxied names the operator switched off on the `/proxied` page. Persisted so the choice survives a reload, but never handed to the resolver, so a name here resolves normally.
 - **`custom_blocked`** — names sinkholed to `0.0.0.0`.
 - **`custom_direct`** — names forced to resolve normally, overriding a proxy rule for that name.
-- **`custom_records`** — static A/AAAA overrides.
+- **`custom_records`** — static answers. The value selects the type: an IPv4 or IPv6 address is served as A/AAAA, a hostname is served as a CNAME, `TXT "text"` as TXT, and `NXDOMAIN`/`REFUSED`/`SERVFAIL` as that response code. Hostnames are stored lower-case without a trailing dot. A self-reference or a loop across entries is rejected with `400`, as is a value that is neither an address nor a valid hostname.
 
 Rule precedence, and the small built-in forced-direct plane (Discord/Vivox media, Steam's connection manager, Google's update CDNs), are described in the README and [TUTORIAL.md](TUTORIAL.md). Once a change reaches the resolver, flush the cache (`POST /api/v1/cache/flush`) or answers already in cache keep their old routing until their TTL runs out.
 
