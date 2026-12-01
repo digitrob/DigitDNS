@@ -852,6 +852,7 @@
     <string name="egress_summary_failclosed">%1$d fail-closed</string>
     <string name="egress_group_agents">Relay Agents</string>
     <string name="egress_group_socks5">SOCKS5</string>
+    <string name="egress_group_http">HTTP</string>
     <string name="egress_group_wireguard">WireGuard</string>
     <string name="egress_relay_agents_title">Relay Agents</string>
     <string name="egress_relay_agents_body">Extra exit points in other countries. A domain assigned to an agent resolves to that agent\'s address; the agent relays TLS without decrypting it.</string>
@@ -859,10 +860,14 @@
     <string name="egress_socks5_body">The hub opens the origin connection through a SOCKS5 proxy. DNS is resolved by the proxy by default, after the destination passes the hub\'s SSRF guard.</string>
     <string name="egress_wireguard_title">WireGuard</string>
     <string name="egress_wireguard_body">The hub dials through a userspace WireGuard tunnel. Paste a standard wg-quick configuration; the private key is encrypted at rest and never returned.</string>
+    <string name="egress_http_title">HTTP/HTTPS Proxy</string>
+    <string name="egress_http_body">The hub opens the origin through an HTTP CONNECT proxy. Use https:// to speak TLS to the proxy itself; optional Basic authentication is supported.</string>
     <string name="egress_add_socks5">Add SOCKS5</string>
     <string name="egress_add_wireguard">Add WireGuard</string>
+    <string name="egress_add_http">Add HTTP proxy</string>
     <string name="egress_add_socks5_title">Add SOCKS5 egress</string>
     <string name="egress_add_wireguard_title">Add WireGuard egress</string>
+    <string name="egress_add_http_title">Add HTTP proxy egress</string>
     <string name="egress_edit_title">Edit %1$s egress</string>
     <string name="egress_name">Name</string>
     <string name="egress_name_hint">NL proxy</string>
@@ -880,12 +885,14 @@
     <string name="egress_resolve_remote">Remote — the proxy resolves the hostname (recommended)</string>
     <string name="egress_resolve_local">Local — send the hub-vetted address</string>
     <string name="egress_fragment_hint">TLS fragmentation is not used through an egress: the proxy opens its own connection, so splitting the record only risks a handshake timeout.</string>
+    <string name="egress_http_hint">Prefix the address with https:// when the proxy itself speaks TLS. A bare host:port or http:// is a plain CONNECT proxy.</string>
     <string name="egress_fail_closed">Fail closed</string>
     <string name="egress_fail_closed_hint">Refuse, never fall back to this server</string>
     <string name="egress_enabled">Enabled</string>
     <string name="egress_enabled_hint">Include in routing and health checks</string>
     <string name="egress_empty_socks5">No SOCKS5 egress yet — add one to route selected domains through a proxy.</string>
     <string name="egress_empty_wireguard">No WireGuard egress yet — paste a .conf to route selected domains through a tunnel.</string>
+    <string name="egress_empty_http">No HTTP/HTTPS proxy yet — add one to route selected domains through a CONNECT proxy.</string>
     <string name="egress_test">Test connection</string>
     <string name="egress_testing">Testing…</string>
     <string name="egress_edit">Edit</string>

@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -149,6 +151,9 @@ class DashboardViewModel @Inject constructor(
     private var pollJob: Job? = null
     private var historyJob: Job? = null
     private var liveJob: Job? = null
+    // A pull-to-refresh can land while the 3 s tick is in flight. Serialising the
+    // network section keeps the older response from committing after the newer one.
+    private val refreshMutex = Mutex()
 
     /**
      * Guards [loadServerIp] against a stale landing. Declared before [init] because
@@ -301,22 +306,17 @@ class DashboardViewModel @Inject constructor(
         if (liveJob?.isActive == true) return
         liveStream.start()
         liveJob = viewModelScope.launch {
-            launch {
-                liveStream.queries.collect { queries ->
-                    _state.update {
-                        it.copy(
-                            live = it.live.copy(
-                                recentQueries = queries.size,
-                                blocked = queries.count { q -> q.action.equals("BLOCK", ignoreCase = true) },
-                            ),
-                        )
-                    }
-                }
-            }
-            launch {
-                liveStream.status.collect { status ->
-                    _state.update { it.copy(live = it.live.copy(status = status)) }
-                }
+            // One combined update per stream change instead of two independent
+            // collectors. The live window is small and stable, so Compose skips the
+            // recomposition when the count, blocked total and status are unchanged.
+            combine(liveStream.queries, liveStream.status) { queries, status ->
+                LiveWindow(
+                    recentQueries = queries.size,
+                    blocked = queries.count { q -> q.action.equals("BLOCK", ignoreCase = true) },
+                    status = status,
+                )
+            }.distinctUntilChanged().collect { live ->
+                _state.update { it.copy(live = live) }
             }
         }
     }
@@ -420,7 +420,7 @@ class DashboardViewModel @Inject constructor(
                 if (now - lastResolutionAttemptAt > RESOLUTION_RETRY_MS) loadResolution()
             }
             polled.isEmpty() -> Unit
-            polled != current.upstreams.sorted() -> loadResolution()
+            polled != current.upstreams.sorted() && now - lastResolutionAttemptAt > RESOLUTION_RETRY_MS -> loadResolution()
             // Adaptive's last-run/current fields change on the server's schedule.
             // Refresh them periodically so the green "current" row follows the
             // scheduler without a manual pull.
@@ -492,6 +492,12 @@ class DashboardViewModel @Inject constructor(
      * numbers already on screen. A manual refresh does surface failure.
      */
     private suspend fun refreshOnce(background: Boolean) {
+        refreshMutex.withLock {
+            refreshOnceLocked(background)
+        }
+    }
+
+    private suspend fun refreshOnceLocked(background: Boolean) {
         if (_state.value.stats == null) {
             _state.update { it.copy(isLoading = true) }
         } else if (!background) {
@@ -511,15 +517,29 @@ class DashboardViewModel @Inject constructor(
             // recomposing the resolver card (and its rows) on a tick that changed
             // nothing, which is the common case at 3 s cadence.
             val newUpstreams = if (upstreams == _state.value.upstreams) _state.value.upstreams else upstreams
-            _state.update {
-                it.copy(
-                    stats = stats,
-                    upstreams = newUpstreams,
-                    qpsHistory = pushQps(it.qpsHistory, stats.qps),
-                    isLoading = false,
-                    isRefreshing = false,
-                    error = null,
-                )
+            val current = _state.value
+            val nextQps = pushQps(current.qpsHistory, stats.qps)
+            // A quiet install changes nothing between ticks. Committing an equal
+            // state still wakes every Compose collector, so skip it unless a
+            // loading flag or an error needs clearing.
+            val unchanged = stats == current.stats &&
+                newUpstreams === current.upstreams &&
+                nextQps == current.qpsHistory
+            if (unchanged) {
+                if (current.isLoading || current.isRefreshing || current.error != null) {
+                    _state.update { it.copy(isLoading = false, isRefreshing = false, error = null) }
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        stats = stats,
+                        upstreams = newUpstreams,
+                        qpsHistory = nextQps,
+                        isLoading = false,
+                        isRefreshing = false,
+                        error = null,
+                    )
+                }
             }
             syncResolutionWithPool(upstreams)
         } catch (e: ApiException) {

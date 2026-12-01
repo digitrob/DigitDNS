@@ -2394,6 +2394,21 @@
             </div>
             <div id="wireguard-list"></div>
           </div>
+
+          <div class="glass-panel panel-card p-5 sm:p-6 space-y-4">
+            <div class="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3 class="panel-card-header">
+                  <i data-feather="globe" class="w-4 h-4"></i> HTTP/HTTPS Proxy
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">The hub opens the origin through an HTTP CONNECT proxy. Use <span class="font-mono">https://</span> to speak TLS to the proxy itself; optional Basic authentication is supported.</p>
+              </div>
+              <button id="add-http-btn" type="button" class="panel-btn panel-btn-primary shrink-0">
+                <i data-feather="plus" class="w-4 h-4"></i> Add HTTP proxy
+              </button>
+            </div>
+            <div id="http-list"></div>
+          </div>
         </div>
       </section>
 
@@ -4861,6 +4876,10 @@ async function onBuySubscription(ctx, username) {
           <span class="block text-[11px] font-semibold text-slate-400 mb-1">Address</span>
           <input id="egress-address" type="text" placeholder="10.0.0.5:1080" autocomplete="off" class="panel-field w-full font-mono">
         </label>
+        <p id="egress-http-hint" class="hidden text-[10px] leading-relaxed text-slate-500">
+          Prefix the address with <span class="font-mono">https://</span> when the proxy itself speaks TLS.
+          A bare <span class="font-mono">host:port</span> or <span class="font-mono">http://</span> is a plain CONNECT proxy.
+        </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <label class="block">
             <span class="block text-[11px] font-semibold text-slate-400 mb-1">Username <span class="text-slate-500">(optional)</span></span>

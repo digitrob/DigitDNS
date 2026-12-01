@@ -56,6 +56,8 @@ import "embed"
 //go:embed js/i18n.js
 //go:embed js/i18n.js.br
 //go:embed js/api-docs.js
+//go:embed js/modules/adguard.js
+//go:embed js/modules/adguard.js.br
 //go:embed js/modules/twofa.js
 //go:embed swagger/swagger-ui.css
 //go:embed swagger/swagger-ui-bundle.js

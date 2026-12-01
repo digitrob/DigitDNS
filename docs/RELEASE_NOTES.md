@@ -1,3 +1,52 @@
+# DigitDNS v5.17.0 — HTTP egress, live stats and a lighter dashboard
+
+This release adds an HTTP/HTTPS CONNECT proxy as an egress option, pushes dashboard stats over the existing authenticated stream, and moves the AdGuard importer out of the initial bundle. It also carries the faster heartbeat, egress-probe and TCP-tuning work from the performance pass.
+
+## HTTP/HTTPS CONNECT proxy egress
+
+Egress Options now has a third kind alongside SOCKS5 and WireGuard:
+
+- plain `host:port`, `http://` or `https://` — the last one speaks TLS to the proxy itself,
+- optional Basic username/password,
+- local or remote DNS resolution,
+- health probing through a TLS handshake, so a proxy that accepts CONNECT but carries no data is marked offline,
+- the existing Test, refresh, edit, toggle and delete actions.
+
+The same option is available on web and Android.
+
+## Dashboard stats are pushed
+
+The live SSE connection the dashboard already holds for the query log now also carries a compact stats snapshot once per second. The dashboard applies those frames directly and skips its own 1-second stats fetch while they are fresh. If the stream goes quiet, polling resumes automatically within a few seconds. The full snapshot still polls every 10 seconds for CPU, RAM and other slow fields.
+
+## Faster control plane and relay
+
+- Agent and full-instance relay heartbeats refresh every **15 seconds**; mirrored agents every 30 seconds.
+- Egress health probes run every **30 seconds**, in parallel, with one-failure offline and two-success recovery.
+- Linux relay sockets enable QuickACK and not-sent-lowat, with opt-in Fast Open and configurable buffers.
+- Relay agents use pooled 64 KiB copy buffers.
+- Dashboard stats text writes are batched into one animation frame.
+
+## Lighter first load
+
+The AdGuard upstream-list importer moved into a lazy module loaded only when the Domains tab is opened. The initial bundle drops from about **553 KB to 533 KB minified**, and the importer is **8 KB Brotli-compressed** on demand. The shared live-log quick-action menu keeps working before the module arrives.
+
+## Android
+
+- HTTP/HTTPS proxy egress in Egress Options.
+- One combined live-window update instead of two.
+- Unchanged polls no longer wake Compose.
+- Manual and background refreshes are serialised.
+- Resolution reloads are throttled.
+- `android-v5.17.0`, version code 609.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.17.0`, version code 609.
+- No database schema migration is required.
+
+---
+
 # DigitDNS v5.16.1 — real figures on the SNI card
 
 A patch release that makes the SNI Proxy card's Refused and Unreadable figures mean what an operator expects, adds the missing self-dial guard to relay agents, and tightens the Android live-log filter row.

@@ -2930,29 +2930,10 @@ func (ws *WebServer) handleConfigRules(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (ws *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
-	// The dashboard polls this with GET every two seconds and nothing in it writes,
-	// so GET and HEAD are the whole set. It had no guard either.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		httpx.WriteMethodNotAllowed(w, "GET, HEAD")
-		return
-	}
-	compactMode := r.URL.Query().Get("compact")
-	// The range chips change every latency window in the document, so each range
-	// gets its own one-second cache entry. An unknown value falls back to 5m
-	// instead of producing an empty card.
-	rangeKey := service.NormalizeLatencyRange(r.URL.Query().Get("range"))
-	cacheKey := "web/stats:" + rangeKey
-	switch compactMode {
-	case "1":
-		cacheKey += ":compact"
-	case "2":
-		cacheKey += ":compact2"
-	}
-	if entry, ok := ws.statsCache.Get(cacheKey); ok {
-		httpx.WriteCached(w, r, entry)
-		return
-	}
+// buildStatsPayload assembles the live telemetry document. handleStats uses it
+// for the HTTP poll; the SSE stats event uses the same builder so a pushed
+// snapshot and a fetched one cannot drift apart.
+func (ws *WebServer) buildStatsPayload(compactMode, rangeKey string) map[string]any {
 	st := ws.stats.GetLiveStatsForRange(rangeKey)
 
 	// GetUpstreamStats on a nil pool panics, and the panic would land on the
@@ -3073,6 +3054,51 @@ func (ws *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
 	case "2":
 		resp = compactStatsV2(resp)
 	}
+	return resp
+}
+
+// StatsSnapshot returns the compact telemetry document the live SSE stream
+// pushes. It reuses the same one-second response cache as the HTTP handler, so
+// several dashboards watching the stream cause one build per second rather than
+// one per subscriber.
+func (ws *WebServer) StatsSnapshot() any {
+	const cacheKey = "web/stats:5m:compact2"
+	if entry, ok := ws.statsCache.Get(cacheKey); ok {
+		return json.RawMessage(entry.Body)
+	}
+	resp := ws.buildStatsPayload("2", "5m")
+	body, err := json.Marshal(resp)
+	if err != nil {
+		return nil
+	}
+	ws.statsCache.Set(cacheKey, body, "application/json")
+	return json.RawMessage(body)
+}
+
+func (ws *WebServer) handleStats(w http.ResponseWriter, r *http.Request) {
+	// The dashboard polls this with GET every two seconds and nothing in it writes,
+	// so GET and HEAD are the whole set. It had no guard either.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		httpx.WriteMethodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	compactMode := r.URL.Query().Get("compact")
+	// The range chips change every latency window in the document, so each range
+	// gets its own one-second cache entry. An unknown value falls back to 5m
+	// instead of producing an empty card.
+	rangeKey := service.NormalizeLatencyRange(r.URL.Query().Get("range"))
+	cacheKey := "web/stats:" + rangeKey
+	switch compactMode {
+	case "1":
+		cacheKey += ":compact"
+	case "2":
+		cacheKey += ":compact2"
+	}
+	if entry, ok := ws.statsCache.Get(cacheKey); ok {
+		httpx.WriteCached(w, r, entry)
+		return
+	}
+	resp := ws.buildStatsPayload(compactMode, rangeKey)
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(resp); err != nil {
 		httpx.WriteJSONErrorFor(w, http.StatusInternalServerError, err)

@@ -419,3 +419,29 @@ func TestClearRecentLogsEmptiesRingAndNotifiesSubscribers(t *testing.T) {
 		t.Errorf("subscriber never received a cleared frame; stream so far: %q", body)
 	}
 }
+
+func TestSSEPushesStatsSnapshot(t *testing.T) {
+	s := NewStatsService(nil, nil, nil)
+	defer s.Close()
+	s.SetStatsSnapshotSource(func() any {
+		return map[string]any{"qps": 1.5, "cache_entries": 7}
+	})
+
+	rec := newStreamRecorder()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.ServeSSE(rec, httptest.NewRequest(http.MethodGet, "/api/stream/queries", nil).WithContext(ctx))
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case <-rec.flushed:
+			if body := rec.text(); strings.Contains(body, "event: stats") &&
+				strings.Contains(body, `"qps":1.5`) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("stats frame not pushed; body=%q", rec.text())
+		}
+	}
+}

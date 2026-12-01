@@ -108,6 +108,10 @@ type StatsService struct {
 	getPrefetchStats    func() (uint64, uint64, uint64, uint64)
 	getProxyGuardStats  func() (uint64, uint64)
 	getProxyGuardDetail func() ProxyGuardStats
+	// statsSnapshot builds the compact telemetry document pushed on the live SSE
+	// stream. It is set once during startup; nil means do not push stats (tests
+	// that only exercise the query stream).
+	statsSnapshot func() any
 
 	// Latency distributions, fed from PushQueryLog because every terminal path in
 	// the DNS handler logs exactly once. latencyAll is what a client experiences;
@@ -296,6 +300,15 @@ func (p ProxyGuardStats) ActionableRefused() uint64 {
 func (s *StatsService) SetProxyGuardDetailSource(fn func() ProxyGuardStats) {
 	s.guardMu.Lock()
 	s.getProxyGuardDetail = fn
+	s.guardMu.Unlock()
+}
+
+// SetStatsSnapshotSource installs the compact telemetry builder the live SSE
+// stream pushes once per second. The web server owns the payload shape, so the
+// service stays independent of the panel's field names.
+func (s *StatsService) SetStatsSnapshotSource(fn func() any) {
+	s.guardMu.Lock()
+	s.statsSnapshot = fn
 	s.guardMu.Unlock()
 }
 
@@ -1017,6 +1030,10 @@ func (s *StatsService) ServeSSE(w http.ResponseWriter, r *http.Request) {
 		close(client.frames)
 	}()
 
+	s.guardMu.RLock()
+	statsSnapshot := s.statsSnapshot
+	s.guardMu.RUnlock()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -1079,6 +1096,8 @@ func (s *StatsService) ServeSSE(w http.ResponseWriter, r *http.Request) {
 	// connection that sends nothing, and a quiet resolver can be idle for minutes.
 	keepAlive := time.NewTicker(25 * time.Second)
 	defer keepAlive.Stop()
+	statsTicker := time.NewTicker(time.Second)
+	defer statsTicker.Stop()
 
 	for {
 		select {
@@ -1086,6 +1105,21 @@ func (s *StatsService) ServeSSE(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-keepAlive.C:
 			if !writeFrame(": keep-alive\n\n") || !reportDrops() {
+				return
+			}
+		case <-statsTicker.C:
+			if statsSnapshot == nil {
+				continue
+			}
+			payload := statsSnapshot()
+			if payload == nil {
+				continue
+			}
+			data, err := json.Marshal(payload)
+			if err != nil {
+				continue
+			}
+			if !writeFrame("event: stats\ndata: " + string(data) + "\n\n") {
 				return
 			}
 		case frame := <-client.frames:

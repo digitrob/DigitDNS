@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.17.0] — HTTP egress, pushed stats and a lighter first load
+
+A feature release for egress options, dashboard responsiveness and first-load cost.
+
+### Added
+- **HTTP/HTTPS CONNECT proxy egress** on web and Android. Use a bare `host:port`, `http://` or `https://` to choose whether the hub speaks TLS to the proxy itself; optional Basic authentication, local or remote DNS resolution, health checks and the existing Test button are supported.
+- **Pushed dashboard stats.** The existing authenticated live stream now carries a compact stats snapshot once per second. The dashboard skips its own 1-second stats fetch while those frames are fresh, and falls back to polling if the stream goes quiet.
+- **Lazy AdGuard importer.** The AdGuard upstream-list importer moved out of the main bundle and loads only when the Domains tab is first opened. The initial dashboard bundle drops from about 553 KB to 533 KB minified, and the importer is 8 KB Brotli-compressed on demand.
+
+### Changed
+- **Faster agent freshness:** agent and full-instance relay heartbeats refresh every 15 seconds; mirrored agents every 30 seconds.
+- **Faster egress health:** probes run every 30 seconds in parallel, with one-failure offline and two-success recovery.
+- **Linux TCP tuning:** QuickACK and not-sent-lowat, with opt-in Fast Open and configurable socket buffers.
+- **Agent relay buffers:** pooled 64 KiB copies.
+- **Dashboard rendering:** stats text writes are batched into one animation frame; full snapshots poll every 10 seconds instead of 5.
+- **Android dashboard:** one combined live-window update, unchanged polls no longer wake Compose, manual and background refreshes are serialised, and resolution reloads are throttled.
+
+### Android
+- HTTP/HTTPS proxy egress is available in Egress Options, with its own section, add/edit dialog, Basic auth, resolution choice and Test action.
+- Android dashboard uses the parity changes above.
+- `android-v5.17.0`, version code 609.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.16.1] — real refused/unreadable figures and a compact live-log filter
 
 A patch release for the SNI Proxy card and Android.

@@ -83,6 +83,7 @@ for asset in \
   web/css/tailwind.purged.css \
   web/js/i18n.js \
   web/js/feather.min.js \
+  web/js/modules/adguard.js \
   web/js/chart.umd.min.js \
   web/vendor/sql.js/sql-wasm.js \
   web/vendor/sql.js/sql-wasm.wasm \

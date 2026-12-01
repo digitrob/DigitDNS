@@ -172,13 +172,14 @@ func TestEgressListNeverCarriesSecrets(t *testing.T) {
 	ws := newAgentWebServer(t)
 	createEgress(t, ws, `{"kind":"socks5","name":"A","address":"10.0.0.1:1080","password":"secret-one"}`)
 	createEgress(t, ws, `{"kind":"wireguard","name":"B","config":"[Interface]\nPrivateKey = c2VjcmV0\nAddress = 10.9.0.2/32\n"}`)
+	createEgress(t, ws, `{"kind":"http","name":"C","address":"https://proxy.example:8443","username":"alice","password":"secret-two"}`)
 
 	rec := doJSON(t, ws.handleEgresses, http.MethodGet, "/api/egresses", "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, secret := range []string{"secret-one", "c2VjcmV0", "PrivateKey"} {
+	for _, secret := range []string{"secret-one", "c2VjcmV0", "PrivateKey", "secret-two"} {
 		if strings.Contains(body, secret) {
 			t.Fatalf("list leaked %q: %s", secret, body)
 		}
@@ -186,7 +187,9 @@ func TestEgressListNeverCarriesSecrets(t *testing.T) {
 	if !strings.Contains(body, `"password_set":true`) || !strings.Contains(body, `"config_set":true`) {
 		t.Fatalf("list did not report that secrets are set: %s", body)
 	}
-	if !strings.Contains(body, database.EgressKindSOCKS5) || !strings.Contains(body, database.EgressKindWireGuard) {
+	if !strings.Contains(body, database.EgressKindSOCKS5) ||
+		!strings.Contains(body, database.EgressKindWireGuard) ||
+		!strings.Contains(body, database.EgressKindHTTPConnect) {
 		t.Fatalf("list is missing a kind: %s", body)
 	}
 }

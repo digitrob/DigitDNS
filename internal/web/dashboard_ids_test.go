@@ -286,6 +286,7 @@ func TestDashboardInteractiveElementsAreWired(t *testing.T) {
 	// file the dashboard ships is part of the wiring surface, so the scan
 	// covers them all.
 	v21 := readAsset(t, "js/modules/twofa.js")
+	adguard := readAsset(t, "js/modules/adguard.js")
 	html := readAsset(t, "index.html")
 
 	ids := map[string]bool{}
@@ -299,7 +300,7 @@ func TestDashboardInteractiveElementsAreWired(t *testing.T) {
 
 	for _, id := range sortedKeys(ids) {
 		wired := false
-		for _, js := range []string{app, v21} {
+		for _, js := range []string{app, v21, adguard} {
 			if strings.Contains(js, "'"+id+"'") || strings.Contains(js, `"`+id+`"`) {
 				wired = true
 				break

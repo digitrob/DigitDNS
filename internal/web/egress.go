@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -335,6 +336,31 @@ func (ws *WebServer) egressFromRequest(current database.Egress, req egressReques
 		if item.Resolve != "remote" && item.Resolve != "local" {
 			return item, errors.New("resolve must be remote or local")
 		}
+	case database.EgressKindHTTPConnect:
+		if item.Name == "" {
+			return item, errors.New("a name is required")
+		}
+		address := strings.TrimSpace(item.Address)
+		lower := strings.ToLower(address)
+		switch {
+		case strings.HasPrefix(lower, "https://"):
+			address = address[len("https://"):]
+		case strings.HasPrefix(lower, "http://"):
+			address = address[len("http://"):]
+		}
+		host, port, err := net.SplitHostPort(address)
+		if err != nil || strings.TrimSpace(host) == "" || strings.TrimSpace(port) == "" {
+			return item, errors.New("address must be host:port, optionally prefixed with http:// or https://")
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return item, errors.New("proxy port must be 1-65535")
+		}
+		if item.Resolve == "" {
+			item.Resolve = "remote"
+		}
+		if item.Resolve != "remote" && item.Resolve != "local" {
+			return item, errors.New("resolve must be remote or local")
+		}
 	case database.EgressKindWireGuard:
 		if item.Name == "" {
 			return item, errors.New("a name is required")
@@ -348,7 +374,7 @@ func (ws *WebServer) egressFromRequest(current database.Egress, req egressReques
 		}
 		item.Config = normalized
 	default:
-		return item, errors.New("kind must be socks5 or wireguard")
+		return item, errors.New("kind must be socks5, wireguard or http")
 	}
 	if item.Country != "" && len(item.Country) != 2 {
 		return item, errors.New("country must be a two-letter code")

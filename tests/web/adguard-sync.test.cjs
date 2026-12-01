@@ -4,9 +4,13 @@ const { resolve } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-const source = readFileSync(resolve(__dirname, '../../web/js/app.js'), 'utf8');
+const appSource = readFileSync(resolve(__dirname, '../../web/js/app.js'), 'utf8');
+const adguardSource = readFileSync(resolve(__dirname, '../../web/js/modules/adguard.js'), 'utf8');
+// The importer moved out of app.js; the quick-action glue and the panel code
+// are now checked together, while the VM harness still receives only the module.
+const source = appSource + '\n' + adguardSource;
 const start = source.indexOf('let adGuardSyncInitialized = false;');
-const end = source.indexOf('function initFiltering() {');
+const end = source.length;
 assert.ok(start > 0 && end > start, 'AdGuard sync block markers are stale');
 const code = source.slice(start, end);
 

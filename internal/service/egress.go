@@ -269,6 +269,8 @@ func (r *EgressRegistry) probe(ctx context.Context, cfg egressConfig) (time.Dura
 	switch cfg.Kind {
 	case database.EgressKindSOCKS5:
 		return probeSOCKS5(ctx, cfg)
+	case database.EgressKindHTTPConnect:
+		return probeHTTPConnect(ctx, cfg)
 	case database.EgressKindWireGuard:
 		rt, ok := r.runtime(cfg.ID)
 		if !ok {
@@ -321,6 +323,12 @@ func (r *EgressRegistry) Dial(ctx context.Context, id, host string, addrs []neti
 			ips = append(ips, net.IP(addr.AsSlice()))
 		}
 		conn, err = dialSOCKS5(ctx, rt.cfg, host, ips, port)
+	case database.EgressKindHTTPConnect:
+		ips := make([]net.IP, 0, len(addrs))
+		for _, addr := range addrs {
+			ips = append(ips, net.IP(addr.AsSlice()))
+		}
+		conn, err = dialHTTPConnect(ctx, rt.cfg, host, ips, port)
 	case database.EgressKindWireGuard:
 		conn, err = rt.dialWireGuard(ctx, host, addrs, port)
 	default:
@@ -422,6 +430,13 @@ func (c *countingConn) Write(p []byte) (int, error) {
 		c.out.Add(uint64(n))
 	}
 	return n, err
+}
+
+func (c *countingConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
 }
 
 // mathFloat64bits/frombits keep the hot struct free of a mutex. They are tiny

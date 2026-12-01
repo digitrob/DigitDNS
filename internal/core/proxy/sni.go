@@ -1177,8 +1177,8 @@ func copySpliceIdle(dst, src *net.TCPConn, idle time.Duration) (uint64, error) {
 }
 
 func closeWrite(conn net.Conn) {
-	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.CloseWrite()
+	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
 	}
 }
 

@@ -955,6 +955,9 @@ func main() {
 	)
 	webServer.SetSubscriptionSettings(subscriptionSettings)
 	webServer.SetCertificateSettings(certSettings)
+	// The live SSE stream pushes this compact snapshot once a second; the HTTP
+	// poll remains the fallback and still serves other latency ranges.
+	statsService.SetStatsSnapshotSource(webServer.StatsSnapshot)
 	// The DNSSEC card compares this startup snapshot with the saved record to
 	// report whether a restart is pending. It is set before listeners start.
 	webServer.SetDNSSECStatus(dnsHandler.DNSSECEnabled(), dnsSettings.DNSSECTrustAnchors)

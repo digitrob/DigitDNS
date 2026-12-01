@@ -317,7 +317,8 @@ fun RelayAgentsScreen(
                     }
                 }
 
-                val socks = state.egresses.filter { !it.isWireGuard }
+                val socks5 = state.egresses.filter { it.kind == "socks5" }
+                val httpProxies = state.egresses.filter { it.isHTTP }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EgressSectionHeader(
                         title = stringResource(R.string.egress_socks5_title),
@@ -326,12 +327,39 @@ fun RelayAgentsScreen(
                         onAdd = { creatingEgressKind = "socks5" },
                     )
                 }
-                if (socks.isEmpty()) {
+                if (socks5.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         EmptyEgress(stringResource(R.string.egress_empty_socks5))
                     }
                 } else {
-                    items(socks, key = { "egress-" + it.id }) { egress ->
+                    items(socks5, key = { "egress-" + it.id }) { egress ->
+                        EgressCard(
+                            egress = egress,
+                            testing = state.testingEgressId == egress.id,
+                            onEdit = { editingEgress = egress },
+                            onToggle = { viewModel.setEgressEnabled(egress.id, !egress.enabled) },
+                            onDelete = { deletingEgress = egress },
+                            onTest = { viewModel.testEgress(egress.id) },
+                            onRefresh = viewModel::refresh,
+                            onDomains = { onOpenRelayDomains("egress:" + egress.id) },
+                        )
+                    }
+                }
+
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EgressSectionHeader(
+                        title = stringResource(R.string.egress_http_title),
+                        body = stringResource(R.string.egress_http_body),
+                        action = stringResource(R.string.egress_add_http),
+                        onAdd = { creatingEgressKind = "http" },
+                    )
+                }
+                if (httpProxies.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyEgress(stringResource(R.string.egress_empty_http))
+                    }
+                } else {
+                    items(httpProxies, key = { "egress-" + it.id }) { egress ->
                         EgressCard(
                             egress = egress,
                             testing = state.testingEgressId == egress.id,
@@ -1089,6 +1117,12 @@ private fun EgressFormDialog(
     onSave: (EgressSaveRequest) -> Unit,
 ) {
     val wireguard = kind == "wireguard"
+    val http = kind == "http"
+    val kindLabel = when {
+        wireguard -> "WireGuard"
+        http -> "HTTP proxy"
+        else -> "SOCKS5"
+    }
     var name by remember(egress) { mutableStateOf(egress?.name.orEmpty()) }
     var country by remember(egress) { mutableStateOf(egress?.country.orEmpty().uppercase(Locale.US)) }
     var address by remember(egress) { mutableStateOf(egress?.address.orEmpty()) }
@@ -1120,10 +1154,14 @@ private fun EgressFormDialog(
         title = {
             Text(
                 if (editing) {
-                    stringResource(R.string.egress_edit_title, if (wireguard) "WireGuard" else "SOCKS5")
+                    stringResource(R.string.egress_edit_title, kindLabel)
                 } else {
                     stringResource(
-                        if (wireguard) R.string.egress_add_wireguard_title else R.string.egress_add_socks5_title,
+                        when {
+                            wireguard -> R.string.egress_add_wireguard_title
+                            http -> R.string.egress_add_http_title
+                            else -> R.string.egress_add_socks5_title
+                        },
                     )
                 },
             )
@@ -1181,7 +1219,15 @@ private fun EgressFormDialog(
                         value = address,
                         onValueChange = { address = it },
                         label = { Text(stringResource(R.string.egress_address)) },
-                        placeholder = { Text(stringResource(R.string.egress_address_hint)) },
+                        placeholder = {
+                            Text(
+                                if (http) {
+                                    "https://proxy.example:8080"
+                                } else {
+                                    stringResource(R.string.egress_address_hint)
+                                },
+                            )
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
@@ -1217,6 +1263,13 @@ private fun EgressFormDialog(
                         checked = resolveLocal,
                         onCheckedChange = { resolveLocal = it },
                     )
+                    if (http) {
+                        Text(
+                            text = stringResource(R.string.egress_http_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.egress_fragment_hint),
                         style = MaterialTheme.typography.labelSmall,

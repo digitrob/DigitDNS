@@ -2,6 +2,7 @@ package com.digitrob.digitdns.domain.model
 
 import com.digitrob.digitdns.core.network.AgentDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -98,5 +99,20 @@ class EgressSummaryTest {
 
         assertEquals(0, counts.healthy)
         assertEquals(1, counts.failed)
+    }
+
+    @Test
+    fun httpProxyHasItsOwnLabelAndDetail() {
+        val http = egress("proxy", enabled = true, health = "online")
+            .copy(kind = "http", address = "https://proxy.example:8443")
+        assertEquals("HTTP proxy", http.kindLabel)
+        assertEquals("https://proxy.example:8443", http.detail)
+        assertTrue(http.isHTTP)
+        assertTrue(http.isProxy)
+
+        val socks = egress("socks", enabled = true, health = "online")
+        assertEquals("SOCKS5", socks.kindLabel)
+        assertTrue(socks.isProxy)
+        assertTrue(!socks.isHTTP)
     }
 }

@@ -11,8 +11,9 @@ import (
 
 // Egress kinds. The values are persisted and also used by the UI and API.
 const (
-	EgressKindSOCKS5    = "socks5"
-	EgressKindWireGuard = "wireguard"
+	EgressKindSOCKS5      = "socks5"
+	EgressKindWireGuard   = "wireguard"
+	EgressKindHTTPConnect = "http"
 )
 
 // Egress is one outbound path the hub relay can dial through. It is deliberately

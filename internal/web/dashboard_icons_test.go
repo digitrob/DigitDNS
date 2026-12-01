@@ -111,9 +111,15 @@ var featherInterpSources = map[string]struct {
 	},
 	"escapeHTML(icon)": {
 		names: func(_ *testing.T, app, _ string) []string {
-			return values(regexp.MustCompile(`const icon = e\.kind === 'wireguard' \? '([a-z0-9-]*)' : '([a-z0-9-]*)'`), app)
+			return values(regexp.MustCompile(`const icon = e\.kind === 'wireguard' \? '([a-z0-9-]*)' : \(e\.kind === 'http' \? '([a-z0-9-]*)' : '([a-z0-9-]*)'\)`), app)
 		},
-		why: "renderEgressSubcard picks between two literal kind icons",
+		why: "renderEgressSubcard picks between three literal kind icons",
+	},
+	"escapeHTML(empty.icon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			return values(regexp.MustCompile(`icon: '([a-z0-9-]*)'`), functionBody(t, app, "renderEgressList"))
+		},
+		why: "renderEgressList's empty-state table names each icon literally",
 	},
 	"escapeHTML(egress.kind === 'wireguard' ? 'lock' : 'shuffle')": {
 		names: func(_ *testing.T, _, expr string) []string {

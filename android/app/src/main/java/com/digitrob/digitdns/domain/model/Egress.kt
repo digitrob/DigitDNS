@@ -58,7 +58,14 @@ data class EgressInfo(
 ) {
     val displayName: String get() = name.ifBlank { id }
     val isWireGuard: Boolean get() = kind == "wireguard"
-    val kindLabel: String get() = if (isWireGuard) "WireGuard" else "SOCKS5"
+    val isHTTP: Boolean get() = kind == "http"
+    val isProxy: Boolean get() = kind == "socks5" || isHTTP
+    val kindLabel: String
+        get() = when {
+            isWireGuard -> "WireGuard"
+            isHTTP -> "HTTP proxy"
+            else -> "SOCKS5"
+        }
     val value: String get() = "egress:$id"
     val online: Boolean get() = enabled && health == "online"
     val offline: Boolean get() = enabled && health == "offline"
