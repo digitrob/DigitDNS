@@ -6,19 +6,26 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
@@ -40,19 +47,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.R
 import com.digitrob.digitdns.ui.components.PanelCard
+import com.digitrob.digitdns.ui.components.PanelCopyIconButton
+import com.digitrob.digitdns.ui.components.PanelRowDefaults
 import com.digitrob.digitdns.ui.components.RouteAction
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
 import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.SettingsLoadingSkeleton
+import com.digitrob.digitdns.ui.components.StatusBadge
 import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
@@ -182,13 +197,15 @@ private fun CustomBlocklistCard(
                     ),
                 ) { Text(stringResource(R.string.action_block)) }
             }
-            OutlinedButton(
-                onClick = { bulkOpen = true },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.domains_bulk_import), maxLines = 1)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(
+                    onClick = { bulkOpen = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.domains_bulk_import), maxLines = 1)
+                }
             }
             if (names.isEmpty()) {
                 Text(
@@ -197,20 +214,22 @@ private fun CustomBlocklistCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
-            }
-            names.forEach { name ->
-                SwipeToDeleteRow(
-                    onDelete = { onRemove(name) },
-                    confirmTitle = stringResource(R.string.domains_remove_named, name),
-                    confirmText = stringResource(R.string.domains_remove_body),
-                    confirmLabel = stringResource(R.string.action_remove),
+            } else {
+                Text(
+                    text = pluralStringResource(R.plurals.domains_blocklist_count, names.size, names.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = RULE_CARD_LIST_MAX_HEIGHT)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = PanelMono),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    )
+                    names.forEach { name ->
+                        BlocklistRow(name = name, onRemove = { onRemove(name) })
+                    }
                 }
             }
         }
@@ -284,7 +303,7 @@ private fun DnsRewritesCard(
                 )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
@@ -301,6 +320,7 @@ private fun DnsRewritesCard(
                     },
                     enabled = domain.isNotBlank() && target.isNotBlank(),
                 ) { Text(stringResource(R.string.domains_pin)) }
+                Spacer(Modifier.weight(1f))
                 OutlinedButton(
                     onClick = { bulkOpen = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -317,21 +337,27 @@ private fun DnsRewritesCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
-            }
-            records.forEach { (name, address) ->
-                SwipeToDeleteRow(
-                    onDelete = { onRemove(name) },
-                    confirmTitle = stringResource(R.string.domains_remove_named, name),
-                    confirmText = stringResource(R.string.domains_pinned_removed),
-                    confirmLabel = stringResource(R.string.action_remove),
+            } else {
+                val entries = remember(records) { records.entries.sortedBy { it.key } }
+                Text(
+                    text = pluralStringResource(R.plurals.domains_rewrites_count, entries.size, entries.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = RULE_CARD_LIST_MAX_HEIGHT)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val kind = rewriteTypeOf(address).ifEmpty { "AUTO" }
-                    Text(
-                        text = "$kind  $name → $address",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = PanelMono),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    )
+                    entries.forEach { (name, address) ->
+                        RewriteRow(
+                            name = name,
+                            address = address,
+                            onRemove = { onRemove(name) },
+                        )
+                    }
                 }
             }
         }
@@ -344,6 +370,95 @@ private fun DnsRewritesCard(
         )
     }
 }
+
+/** The inset surface every row in these two cards shares with the resolver rows. */
+@Composable
+private fun RuleRowSurface(content: @Composable RowScope.() -> Unit) {
+    val colors = DigitDnsTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = PanelRowDefaults.height)
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.bgTile)
+            .border(1.dp, colors.borderColor, RoundedCornerShape(8.dp))
+            .padding(start = 12.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun BlocklistRow(name: String, onRemove: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    SwipeToDeleteRow(
+        onDelete = onRemove,
+        confirmTitle = stringResource(R.string.domains_remove_named, name),
+        confirmText = stringResource(R.string.domains_remove_body),
+        confirmLabel = stringResource(R.string.action_remove),
+        // The rows sit inside a vertical scroller now, so a diagonal gesture must
+        // not settle as a delete.
+        strict = true,
+    ) {
+        RuleRowSurface {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = PanelMono),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            PanelCopyIconButton(
+                contentDescription = stringResource(R.string.domains_copy_domain, name),
+                onCopy = { clipboard.setText(AnnotatedString(name)) },
+                modifier = Modifier.size(40.dp),
+                iconSize = 18.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RewriteRow(name: String, address: String, onRemove: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val kind = rewriteTypeOf(address).ifEmpty { "AUTO" }
+    val badgeColor = when (kind) {
+        "A", "AAAA" -> DigitDnsTheme.colors.success
+        "CNAME" -> DigitDnsTheme.colors.info
+        "TXT" -> DigitDnsTheme.colors.purple
+        else -> DigitDnsTheme.colors.warning
+    }
+    val mapping = "$name → $address"
+    SwipeToDeleteRow(
+        onDelete = onRemove,
+        confirmTitle = stringResource(R.string.domains_remove_named, name),
+        confirmText = stringResource(R.string.domains_pinned_removed),
+        confirmLabel = stringResource(R.string.action_remove),
+        strict = true,
+    ) {
+        RuleRowSurface {
+            StatusBadge(text = kind, color = badgeColor)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = mapping,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = PanelMono),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            PanelCopyIconButton(
+                contentDescription = stringResource(R.string.domains_copy_rewrite, name),
+                onCopy = { clipboard.setText(AnnotatedString(mapping)) },
+                modifier = Modifier.size(40.dp),
+                iconSize = 18.dp,
+            )
+        }
+    }
+}
+
+private val RULE_CARD_LIST_MAX_HEIGHT = 300.dp
 
 private val RewriteType.labelRes: Int
     get() = when (this) {

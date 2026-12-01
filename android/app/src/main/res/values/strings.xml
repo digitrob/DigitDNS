@@ -356,8 +356,18 @@
     <string name="domains_blocklist_body">Domains answered with the block mode chosen in Ad Blocking, without touching a downloaded list.</string>
     <string name="domains_blocklist_add_hint">Domain or wildcard</string>
     <string name="domains_blocklist_empty">No custom blocked domains yet.</string>
+    <plurals name="domains_blocklist_count">
+        <item quantity="one">%1$d blocked domain</item>
+        <item quantity="other">%1$d blocked domains</item>
+    </plurals>
     <string name="action_block">Block</string>
     <string name="domains_rewrites_empty">No DNS rewrites yet.</string>
+    <plurals name="domains_rewrites_count">
+        <item quantity="one">%1$d DNS rewrite</item>
+        <item quantity="other">%1$d DNS rewrites</item>
+    </plurals>
+    <string name="domains_copy_domain">Copy %1$s</string>
+    <string name="domains_copy_rewrite">Copy rewrite %1$s</string>
     <string name="domains_select_sinkhole">Select only the Custom Blocklist domains</string>
     <plurals name="domains_sinkhole_count">
         <item quantity="one">%1$d domain</item>
