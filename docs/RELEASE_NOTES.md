@@ -1,3 +1,57 @@
+# DigitDNS v5.18.0 — local DNS, CNAME rewrites and Android DNS Rules
+
+This release turns **DNS Rewrites** into a local-DNS editor: CNAME aliases, local chain resolution, loop protection and the same record-type selector on web and Android. The Android app also moves the Custom Blocklist and DNS Rewrites editors into **Settings → DNS policy → DNS Rules**.
+
+## CNAME rewrites and local DNS
+
+A rewrite value now decides the record type:
+
+- an IPv4 or IPv6 address is served as A/AAAA,
+- a hostname is served as a CNAME,
+- `TXT "text"` is served as TXT,
+- `NXDOMAIN`, `REFUSED` and `SERVFAIL` return that response code.
+
+When a CNAME target is another local rewrite, the reply carries the whole chain and the final address, so `alias.lab → nas.lab → 10.0.0.5` resolves in one answer. External targets are left for the client to re-query through this resolver, which keeps proxy and block policy on that name in force.
+
+Single-label local names such as `nas` and `router` are accepted in the editor, the bulk importer and the API.
+
+## Safer rewrite validation
+
+The save path now validates the whole rewrite map:
+
+- self-references and CNAME loops are rejected,
+- invalid hostnames and mistyped dotted-quad addresses are rejected,
+- hostnames are stored lower-case without a trailing dot,
+- IPv6 text is canonicalised.
+
+A rejected save names the offending entry instead of storing a rule that can never answer.
+
+## Web and Android editors
+
+- Auto, A, AAAA and CNAME selector with per-type validation.
+- Type badges on every rewrite row.
+- Bulk import accepts IPv4, IPv6 and CNAME targets.
+- Android keeps a **DNS Rules** shortcut in the Domains header, and the Custom Blocklist group still folds into the domain list for bulk selection.
+- Android rule rows use the resolver-style inset background, scroll inside their cards, and carry a copy action.
+
+## API fix
+
+`PUT /api/v3/rules` now works as documented. The v3 handler forwarded the method, but the routed handler accepted only POST and answered `400 Method not allowed` before reading the body.
+
+## Android
+
+- Custom Blocklist and DNS Rewrites are under **Settings → DNS policy → DNS Rules**.
+- Settings search finds the section by `blocklist`, `sinkhole`, `rewrites` and `cname`.
+- `android-v5.18.0`, version code 610.
+
+## Upgrade
+
+- Server: pull the new image or use the in-dashboard updater.
+- Android: `android-v5.18.0`, version code 610.
+- No database schema migration is required.
+
+---
+
 # DigitDNS v5.17.0 — HTTP egress, live stats and a lighter dashboard
 
 This release adds an HTTP/HTTPS CONNECT proxy as an egress option, pushes dashboard stats over the existing authenticated stream, and moves the AdGuard importer out of the initial bundle. It also carries the faster heartbeat, egress-probe and TCP-tuning work from the performance pass.

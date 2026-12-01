@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
-## 🏷️ [Unreleased] — local DNS and CNAME rewrites
+## 🏷️ [v5.18.0] — local DNS, CNAME rewrites and Android DNS Rules
 
 DNS Rewrites now cover the local-DNS use case instead of only address overrides.
 
@@ -19,9 +19,14 @@ DNS Rewrites now cover the local-DNS use case instead of only address overrides.
 - **The save path validates rewrites as a set.** Self-references, CNAME loops across entries, invalid hostnames and mistyped dotted-quad addresses are rejected with `400` and a reason naming the entry. Hostnames are stored lower-case without a trailing dot, and IPv6 text is canonicalised.
 - **Imported and legacy values still work.** `TXT "text"` and `NXDOMAIN`/`REFUSED`/`SERVFAIL` values keep their existing behaviour.
 
+### Fixed
+- **`PUT /api/v3/rules` works.** The v3 handler forwards PUT as its OpenAPI contract advertises, but the routed handler accepted only POST and answered `400 Method not allowed` before reading the body.
+
 ### Android
 - **DNS Rules moved to Settings.** Custom Blocklist (Sinkhole) and DNS Rewrites now live under **Settings → DNS policy → DNS Rules**, where the web panel puts them. The Domains header keeps a one-tap **DNS Rules** shortcut, and the Custom Blocklist group still folds into the domain list for bulk selection.
+- **Resolver-style rule rows.** Both lists scroll inside their cards, use the inset tile background and mono text, and carry a per-row copy action. Rewrite rows show an A/AAAA/CNAME/TXT/SPECIAL badge; bulk import sits on the right.
 - The Settings search finds the section by `blocklist`, `sinkhole`, `rewrites` and `cname`.
+- `android-v5.18.0`, version code 610.
 
 ### Notes
 - No database schema migration is required.
