@@ -448,6 +448,11 @@ func (m *RelayModeManager) applyCatalogue(id string, cat agent.Catalogue, etag s
 func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *agent.Hub, key string) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	// The hub's own counters are refreshed every 15 s so the dashboard card feels
+	// live. Mirrored agents are forwarded less often: they are a secondary view,
+	// and tripling that traffic would fan out one request per local agent three
+	// times as fast.
+	var lastMirror time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -482,13 +487,14 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 			}
 		}
 		_, err := hub.HeartbeatStats(key, version.Display(), m.relayPort, in, out, stats, ipv6, settings.CatalogueETag)
-		if err == nil {
+		if err == nil && (lastMirror.IsZero() || time.Since(lastMirror) >= 30*time.Second) {
 			// A hub link is an explicit operator trust relationship. Forward the
 			// health of locally registered agents that the remote hub also knows
 			// (same imported key), so an agent that only heartbeats here still
 			// appears online on the other hub. Its catalogue revision is left
 			// empty: it belongs to this hub's catalogue, not the remote one.
 			m.mirrorAgentHeartbeats(ctx, hub)
+			lastMirror = time.Now()
 		}
 		m.mu.Lock()
 		h = m.hubs[id]
@@ -511,7 +517,7 @@ func (m *RelayModeManager) heartbeatLoop(ctx context.Context, id string, hub *ag
 		} else {
 			_ = m.saveHubs(m.snapshotHubs())
 		}
-		timer.Reset(45 * time.Second)
+		timer.Reset(15 * time.Second)
 	}
 }
 

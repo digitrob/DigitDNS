@@ -555,7 +555,7 @@ func isTransportDrop(err error) bool {
 }
 
 const (
-	agentHeartbeatBase       = 45 * time.Second
+	agentHeartbeatBase       = 15 * time.Second
 	agentHeartbeatMaxBackoff = 90 * time.Second
 	agentFullSyncInterval    = 30 * time.Minute
 	agentSyncBase            = 60 * time.Second

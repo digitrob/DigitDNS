@@ -6554,6 +6554,11 @@ function statEl(id) {
   return el;
 }
 
+// The 1 Hz stats poll touches a dozen tiles. Queueing the text writes and
+// flushing them once per animation frame keeps a compact poll from invalidating
+// layout several times in the same tick.
+
+
 // Number#toLocaleString builds a formatter on every call. The 1 Hz poll formats
 // a dozen counters each tick, so share one formatter for the page's locale; the
 // compare-guarded writers still avoid touching the DOM when a value has not moved.
@@ -6737,13 +6742,38 @@ function startStatsPolling() {
   }
 }
 
+const statTextQueue = new Map();
+let statTextFrame = 0;
+// The browser defers to one animation frame. The VM harness that lifts this
+// code out of app.js has no window, so it writes immediately and its assertions
+// see the same values a browser would after the frame.
+const statTextDeferred = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+function flushStatText() {
+  statTextFrame = 0;
+  for (const [id, txt] of statTextQueue) {
+    const el = statEl(id);
+    if (el && el.textContent !== txt) el.textContent = txt;
+  }
+  statTextQueue.clear();
+}
+function queueStatText(id, txt) {
+  const el = statEl(id);
+  if (!el || el.textContent === txt) return;
+  if (!statTextDeferred) {
+    el.textContent = txt;
+    return;
+  }
+  statTextQueue.set(id, txt);
+  if (!statTextFrame) statTextFrame = window.requestAnimationFrame(flushStatText);
+}
+
 async function updateStats() {
   if (!authToken) return;
   try {
     // Increment on every poll, including the first: short-circuiting on
     // !statsFull used to leave the counter at zero and make the second poll full
     // as well, so the panel paid for two full documents after every login.
-    const fullDue = statsPollCount++ % 5 === 0;
+    const fullDue = statsPollCount++ % 10 === 0;
     const needFull = !statsFull || fullDue;
     const rangeQuery = latencyRange === '5m' ? '' : `range=${encodeURIComponent(latencyRange)}`;
     const statsUrl = api('/api/stats')
@@ -6777,12 +6807,7 @@ async function updateStats() {
     }
 
     const setTxt = (id, txt) => {
-      const el = statEl(id);
-      // textContent, not innerText: reading innerText forces a layout, and this
-      // runs on every one-second poll even when the value never changes. The
-      // comparison still avoids invalidating the glass backdrop, but now it is
-      // a string compare rather than a forced reflow.
-      if (el && el.textContent !== txt) el.textContent = txt;
+      queueStatText(id, txt);
     };
 
     // Every tile below used to read `data.field.toFixed(1)` straight. The full

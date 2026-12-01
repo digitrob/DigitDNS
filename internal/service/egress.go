@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"sort"
@@ -64,6 +65,13 @@ type egressRuntime struct {
 	lastSeen  atomic.Int64  // UnixNano
 	bytesIn   atomic.Uint64
 	bytesOut  atomic.Uint64
+	// healthMu serialises the hysteresis counters. One failed probe marks an
+	// egress offline immediately; two consecutive successes are required before
+	// an offline egress is advertised again, so a flapping path does not invite
+	// new relays on every other probe.
+	healthMu  sync.Mutex
+	failures  int
+	successes int
 
 	// wgMu guards the lazily-created userspace WireGuard device. SOCKS5 leaves
 	// it nil.
@@ -164,7 +172,7 @@ func (r *EgressRegistry) Start(ctx context.Context) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		ticker := time.NewTicker(60 * time.Second)
+		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		r.probeAll(runCtx)
 		for {
@@ -206,23 +214,54 @@ func (r *EgressRegistry) probeAll(ctx context.Context) {
 		items = append(items, rt)
 	}
 	r.mu.RUnlock()
+	var wg sync.WaitGroup
 	for _, rt := range items {
 		if !rt.cfg.Enabled {
 			rt.health.Store("unknown")
 			continue
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		latency, err := r.probe(probeCtx, rt.cfg)
-		cancel()
-		if err != nil {
-			rt.health.Store("offline")
-			rt.lastError.Store(err.Error())
-		} else {
-			rt.health.Store("online")
-			rt.latencyMs.Store(mathFloat64bits(latency.Seconds() * 1000))
-			rt.lastError.Store("")
-			rt.lastSeen.Store(time.Now().UnixNano())
-		}
+		wg.Add(1)
+		go func(rt *egressRuntime) {
+			defer wg.Done()
+			// Spread probes over two seconds so a hub with many egresses does
+			// not open every probe at the same instant.
+			if delay := time.Duration(rand.IntN(2000)) * time.Millisecond; delay > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay):
+				}
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			latency, err := r.probe(probeCtx, rt.cfg)
+			cancel()
+			rt.applyProbeResult(latency, err)
+		}(rt)
+	}
+	wg.Wait()
+}
+
+// applyProbeResult records one probe and applies the health hysteresis.
+func (rt *egressRuntime) applyProbeResult(latency time.Duration, err error) {
+	rt.healthMu.Lock()
+	defer rt.healthMu.Unlock()
+	if err != nil {
+		rt.successes = 0
+		rt.failures++
+		rt.health.Store("offline")
+		rt.lastError.Store(err.Error())
+		return
+	}
+	rt.failures = 0
+	rt.successes++
+	rt.latencyMs.Store(mathFloat64bits(latency.Seconds() * 1000))
+	rt.lastError.Store("")
+	rt.lastSeen.Store(time.Now().UnixNano())
+	// An unknown or already-online egress comes back on the first success. One
+	// that just failed needs a second consecutive success before new traffic is
+	// routed to it.
+	if rt.health.Load() != "offline" || rt.successes >= 2 {
+		rt.health.Store("online")
 	}
 }
 

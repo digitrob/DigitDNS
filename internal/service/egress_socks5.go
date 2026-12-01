@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"digitdns/internal/netutil"
 )
 
 // dialSOCKS5 opens a SOCKS5 CONNECT tunnel. The destination is sent as a
@@ -20,7 +22,7 @@ func dialSOCKS5(ctx context.Context, cfg egressConfig, host string, addrs []net.
 	if address == "" {
 		return nil, fmt.Errorf("SOCKS5 address is empty")
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netutil.DialControl}
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("connect to SOCKS5 %s: %w", address, err)
@@ -52,6 +54,7 @@ func dialSOCKS5(ctx context.Context, cfg egressConfig, host string, addrs []net.
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
+	netutil.TuneTCP(conn)
 	ok = true
 	return conn, nil
 }

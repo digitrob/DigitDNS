@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"digitdns/internal/database"
+	"digitdns/internal/netutil"
 	"digitdns/internal/safego"
 )
 
@@ -609,7 +610,7 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 		return
 	}
 
-	tuneTCP(clientConn)
+	netutil.TuneTCP(clientConn)
 
 	// ACME HTTP-01 challenge serving (v2.2.0), before the access gate.
 	//
@@ -806,7 +807,7 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, isTL
 		return
 	}
 	defer targetConn.Close()
-	tuneTCP(targetConn)
+	netutil.TuneTCP(targetConn)
 
 	release := s.beginRelay(relayClient, s.IsLocalProxied(hostname))
 	defer release()
@@ -936,7 +937,7 @@ type relayDialFunc func(ctx context.Context, network, address string) (net.Conn,
 // rather than a hostname closes the window in which a second lookup — the one
 // the dialer would perform — could return an address the guard never saw.
 func (s *Server) dialVetted(ctx context.Context, addrs []netip.Addr, port int) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: handshakeTimeout, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: handshakeTimeout, KeepAlive: 30 * time.Second, Control: netutil.DialControl}
 	return dialVettedWith(ctx, addrs, port, dialer.DialContext)
 }
 
@@ -1200,14 +1201,6 @@ func openingBytes(buf []byte) string {
 		return "no bytes"
 	}
 	return hex.EncodeToString(buf[:min(len(buf), 4)])
-}
-
-func tuneTCP(conn net.Conn) {
-	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.SetNoDelay(true)
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(30 * time.Second)
-	}
 }
 
 // handshakeComplete reports whether buf already holds everything the parsers

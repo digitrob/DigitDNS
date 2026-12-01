@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -123,4 +124,34 @@ func selfSignedCert(t *testing.T) tls.Certificate {
 		t.Fatal(err)
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func TestEgressHealthHysteresis(t *testing.T) {
+	rt := &egressRuntime{}
+	rt.health.Store("unknown")
+	rt.lastError.Store("")
+
+	// Unknown becomes online on the first good probe.
+	rt.applyProbeResult(20*time.Millisecond, nil)
+	if got := rt.health.Load(); got != "online" {
+		t.Fatalf("health after first success = %v, want online", got)
+	}
+
+	// One failure is enough to stop advertising the path.
+	rt.applyProbeResult(0, errors.New("down"))
+	if got := rt.health.Load(); got != "offline" {
+		t.Fatalf("health after failure = %v, want offline", got)
+	}
+
+	// One success after a failure is not enough to bring it back.
+	rt.applyProbeResult(25*time.Millisecond, nil)
+	if got := rt.health.Load(); got != "offline" {
+		t.Fatalf("health after one recovery probe = %v, want offline", got)
+	}
+
+	// The second consecutive success restores it.
+	rt.applyProbeResult(24*time.Millisecond, nil)
+	if got := rt.health.Load(); got != "online" {
+		t.Fatalf("health after two recovery probes = %v, want online", got)
+	}
 }

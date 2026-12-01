@@ -14,6 +14,7 @@ import (
 
 	"digitdns/internal/core/proxy"
 	"digitdns/internal/netresolve"
+	"digitdns/internal/netutil"
 	"digitdns/internal/safego"
 )
 
@@ -465,6 +466,16 @@ var handshakeBufPool = sync.Pool{
 	},
 }
 
+// relayBufPool reuses 64 KiB copy buffers. The agent has to read through
+// userspace to count per-host bytes, so a larger buffer halves the syscall count
+// compared with io.Copy's 32 KiB default on a busy public relay.
+var relayBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 64*1024)
+		return &b
+	},
+}
+
 func (s *Server) acceptLoop(ln net.Listener) {
 	for {
 		conn, err := ln.Accept()
@@ -478,7 +489,7 @@ func (s *Server) acceptLoop(ln net.Listener) {
 func (s *Server) handle(clientConn net.Conn) {
 	defer clientConn.Close()
 	defer safego.Recover("agent.handle")
-	tuneTCP(clientConn)
+	netutil.TuneTCP(clientConn)
 
 	remoteIP, _, _ := net.SplitHostPort(clientConn.RemoteAddr().String())
 	ip := net.ParseIP(remoteIP)
@@ -586,12 +597,16 @@ func (s *Server) handle(clientConn net.Conn) {
 	go func() {
 		defer func() { done <- struct{}{} }()
 		defer safego.Recover("agent.relay.send")
-		_, _ = io.Copy(targetConn, up)
+		buf := relayBufPool.Get().(*[]byte)
+		defer relayBufPool.Put(buf)
+		_, _ = io.CopyBuffer(targetConn, up, *buf)
 	}()
 	go func() {
 		defer func() { done <- struct{}{} }()
 		defer safego.Recover("agent.relay.recv")
-		_, _ = io.Copy(clientConn, down)
+		buf := relayBufPool.Get().(*[]byte)
+		defer relayBufPool.Put(buf)
+		_, _ = io.CopyBuffer(clientConn, down, *buf)
 	}()
 
 	select {
@@ -666,9 +681,9 @@ func (s *Server) dial(host string, isTLS bool) (net.Conn, error) {
 	}
 
 	if s.cfg.AllowPrivate {
-		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).Dial("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second, Control: netutil.DialControl}).Dial("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 		if err == nil {
-			tuneTCP(conn)
+			netutil.TuneTCP(conn)
 		}
 		return conn, err
 	}
@@ -780,7 +795,7 @@ func dialVetted(ctx context.Context, addrs []net.IP, port int) (net.Conn, error)
 					return
 				}
 			}
-			dialer := &net.Dialer{Timeout: 3 * time.Second}
+			dialer := &net.Dialer{Timeout: 3 * time.Second, Control: netutil.DialControl}
 			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr.String(), fmt.Sprint(port)))
 			if err != nil {
 				select {
@@ -789,7 +804,7 @@ func dialVetted(ctx context.Context, addrs []net.IP, port int) (net.Conn, error)
 				}
 				return
 			}
-			tuneTCP(conn)
+			netutil.TuneTCP(conn)
 			select {
 			case ch <- result{conn: conn}:
 			case <-ctx.Done():
@@ -817,17 +832,6 @@ func dialVetted(ctx context.Context, addrs []net.IP, port int) (net.Conn, error)
 		firstErr = errors.New("no addresses")
 	}
 	return nil, firstErr
-}
-
-// tuneTCP removes Nagle's algorithm from both sides of a relay. A TLS
-// ClientHello or an HTTP request is a small write, and Nagle plus delayed ACK
-// can add tens of milliseconds to the very handshake the client is waiting on.
-func tuneTCP(conn net.Conn) {
-	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.SetNoDelay(true)
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(30 * time.Second)
-	}
 }
 
 func isPrivate(ip net.IP) bool {
