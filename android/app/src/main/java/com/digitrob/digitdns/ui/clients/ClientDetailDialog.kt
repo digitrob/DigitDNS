@@ -619,7 +619,6 @@ private fun ClientCredentials(
 ) {
     var secretVisible by remember { mutableStateOf(false) }
     val subscription = if (origin.isBlank()) "" else ClientLinks.subscriptionLink(origin, client)
-    val expiry = ClientLinks.expiryLabel(client.expiresAt, ZoneId.systemDefault())
     val nextReset = client.nextTrafficReset?.let {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             .withZone(ZoneId.systemDefault())
@@ -672,14 +671,14 @@ private fun ClientCredentials(
                     }
                 },
             )
-            UsageGrid(client = client, nextReset = nextReset, expiry = expiry)
+            UsageGrid(client = client, nextReset = nextReset)
         }
     }
 }
 
 /** The four read-only usage figures in a readable 2×2 grid. */
 @Composable
-private fun UsageGrid(client: Client, nextReset: String?, expiry: String) {
+private fun UsageGrid(client: Client, nextReset: String?) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         UsageCell(
             label = "Traffic used",
@@ -761,26 +760,6 @@ private fun CredentialRow(
                 iconSize = 18.dp,
             )
         }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(80.dp),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 

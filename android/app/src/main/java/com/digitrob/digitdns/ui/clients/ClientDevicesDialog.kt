@@ -72,6 +72,7 @@ import com.digitrob.digitdns.ui.theme.PanelMono
  * query count on the second. That keeps the whole row readable on a phone
  * without a horizontally scrolling table.
  */
+@Suppress("LongMethod")
 @Composable
 fun ClientDevicesDialog(
     clientId: String,
@@ -144,7 +145,8 @@ fun ClientDevicesDialog(
                         ) {
                             item {
                                 Text(
-                                    text = "Proxied traffic stays counted for the whole account, because the LAN shares the router's address.",
+                                    text = "Proxied traffic stays counted for the whole account, " +
+                                        "because the LAN shares the router's address.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -312,6 +314,7 @@ private fun EmptyDeviceNotice(text: String) {
     )
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun DeviceRow(
     device: ClientDeviceDto,

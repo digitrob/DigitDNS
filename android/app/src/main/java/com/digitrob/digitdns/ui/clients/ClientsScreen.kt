@@ -94,6 +94,7 @@ import kotlinx.coroutines.launch
  * secondary actions into a popover. Tapping the row itself still opens the full
  * detail dialog.
  */
+@Suppress("LongMethod")
 @Composable
 fun ClientsScreen(
     viewModel: ClientsViewModel = hiltViewModel(),
@@ -635,6 +636,7 @@ private fun CenterBox(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ClientList(
     state: ClientsUiState,
@@ -721,6 +723,7 @@ private fun ClientList(
  * this tab's store: the create form resets itself when it mounts, and the detail form
  * loads whichever client it was opened for.
  */
+@Suppress("LongParameterList")
 @Composable
 private fun ClientDialogs(
     showCreate: Boolean,
