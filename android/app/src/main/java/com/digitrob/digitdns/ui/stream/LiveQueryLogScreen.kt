@@ -64,6 +64,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,8 +88,10 @@ import com.digitrob.digitdns.ui.components.toDnsDetails
 import com.digitrob.digitdns.ui.components.PanelDialog
 import java.util.Locale
 import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -105,6 +109,7 @@ import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.RouteAction
 import com.digitrob.digitdns.ui.components.RouteActionMenu
 import com.digitrob.digitdns.ui.components.StatusBadge
+import com.digitrob.digitdns.ui.components.rememberStandardStatusPillWidth
 import com.digitrob.digitdns.ui.clients.ClientDetailViewModel
 import com.digitrob.digitdns.ui.clients.NewClientDialog
 import com.digitrob.digitdns.domain.model.Client
@@ -169,6 +174,7 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
     val visible = remember(state.source, state.actionFilter, state.search, state.sort) {
         state.visible
     }
+    val actionPillWidth = rememberStandardStatusPillWidth()
 
     // Live feed: keep the list pinned to the top as new entries arrive, but only
     // when the user is already at the top so reading older rows is not hijacked.
@@ -220,6 +226,7 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
                                 onCopyDomain = copyDomain,
                                 onOpenClient = { clientTarget = it },
                                 patterns = state.patterns,
+                                actionPillWidth = actionPillWidth,
                             )
                         }
                     }
@@ -292,7 +299,7 @@ private fun StreamStatusChip(status: StreamStatus) {
         StreamStatus.STOPPED -> "Stopped" to MaterialTheme.colorScheme.onSurfaceVariant
         StreamStatus.IDLE -> "Idle" to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    StatusBadge(label, tone, uppercase = false)
+    StatusBadge(label, tone, uppercase = true)
 }
 
 @Composable
@@ -499,6 +506,19 @@ private fun EmptyState(state: LiveQueryLogUiState) {
     }
 }
 
+/** The live-log pill is a status column, not a sentence: long relay actions get
+ * a compact label so every pill stays close to the width of the Domains list
+ * status badges. The full label remains in the tooltip/quick-action menu. */
+private fun liveActionLabel(action: String): String = when (action.uppercase(Locale.ROOT)) {
+    "PROXY_IPV6_SINK" -> "IPv6"
+    "PROXY_HTTPS_SINK" -> "HTTPS"
+    "PROXY_FAILED" -> "Failed"
+    "RATELIMIT" -> "Rate"
+    "SERVFAIL" -> "Fail"
+    "BLOCK" -> "Block"
+    else -> queryActionStyle(action).label
+}
+
 @Composable
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 private fun QueryRow(
@@ -508,6 +528,7 @@ private fun QueryRow(
     onCopyDomain: (String) -> Unit,
     onOpenClient: (LiveClientTarget) -> Unit,
     patterns: Set<String>,
+    actionPillWidth: Dp,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var relayOpen by remember(event.id) { mutableStateOf(false) }
@@ -524,14 +545,20 @@ private fun QueryRow(
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .heightIn(min = PanelRowDefaults.height),
             verticalPadding = 8.dp,
+            contentPadding = 8.dp,
             contentAlignment = Alignment.CenterStart,
             highlighted = menuOpen,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // Keep the fixed action pill and the trailing pictogram visually
+                // joined: the pictogram's offset closes the remaining gap.
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
             ) {
+            // Keep the left text at its old margin while the trailing pictogram
+            // moves closer to the card edge.
+            Spacer(Modifier.width(8.dp))
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.Bottom,
@@ -540,6 +567,8 @@ private fun QueryRow(
                 !event.accountName.equals("Public", ignoreCase = true)
             val clientLine = when {
                 event.clientIp.isBlank() -> event.accountName.ifBlank { "unknown" }
+                registered && event.deviceName.isNotBlank() ->
+                    "${event.deviceName} · ${event.accountName} · ${event.clientIp}"
                 registered -> "${event.accountName} · ${event.clientIp}"
                 else -> "${event.clientIp} · Unregistered"
             }
@@ -603,38 +632,9 @@ private fun QueryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (event.clientIp.isNotBlank()) {
-                val clientDescription = if (registered) {
-                    "Manage client ${event.accountName.ifBlank { event.clientIp }} (${event.clientIp})"
-                } else {
-                    "Add client ${event.clientIp} to a user"
-                }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            onOpenClient(
-                                LiveClientTarget(
-                                    ip = event.clientIp,
-                                    name = event.accountName,
-                                    kind = if (registered) LiveClientKind.Registered else LiveClientKind.Unregistered,
-                                ),
-                            )
-                        }
-                        .semantics { contentDescription = clientDescription },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (registered) Icons.Filled.Person else Icons.Filled.PersonAdd,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
             }
 
+            Spacer(Modifier.width(8.dp))
             // Relay flag + status badge. The DNS detail opens from the domain text
             // on the left, so no per-row info button is spent on it; the flag
             // explains the exit and the badge opens the routing menu.
@@ -666,7 +666,44 @@ private fun QueryRow(
                     domain = event.domain,
                     onClick = { menuOpen = true },
                     enabled = event.domain.isNotBlank(),
+                    width = actionPillWidth,
                 )
+            }
+            // The client pictogram gets its own trailing slot, outside both the
+            // weighted text column and the relay/status group. Its x-position is
+            // therefore the row's right edge regardless of how wide the action
+            // pill is, so the same column lines up down the whole live log.
+            if (event.clientIp.isNotBlank()) {
+                val personRegistered = event.accountName.isNotBlank() &&
+                    !event.accountName.equals("Public", ignoreCase = true)
+                val clientDescription = if (personRegistered) {
+                    "Manage client ${event.accountName.ifBlank { event.clientIp }} (${event.clientIp})"
+                } else {
+                    "Add client ${event.clientIp} to a user"
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onOpenClient(
+                                LiveClientTarget(
+                                    ip = event.clientIp,
+                                    name = event.accountName,
+                                    kind = if (personRegistered) LiveClientKind.Registered else LiveClientKind.Unregistered,
+                                ),
+                            )
+                        }
+                        .semantics { contentDescription = clientDescription },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (personRegistered) Icons.Filled.Person else Icons.Filled.PersonAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
 
@@ -746,6 +783,7 @@ private fun ActionBadge(
     domain: String,
     onClick: () -> Unit,
     enabled: Boolean,
+    width: Dp,
 ) {
     val colors = DigitDnsTheme.colors
     val style = queryActionStyle(action)
@@ -758,10 +796,13 @@ private fun ActionBadge(
     }
     val badge: @Composable () -> Unit = {
         StatusBadge(
-            text = style.label,
+            text = liveActionLabel(action),
             color = badgeColor,
+            modifier = Modifier.width(width),
             textDecoration = decoration,
-            uppercase = false,
+            // Same chip typography as the Domains list: 10 sp, bold, tracked,
+            // and uppercase.
+            uppercase = true,
         )
     }
     val clickModifier = if (enabled) Modifier.clickable(onClick = onClick) else Modifier

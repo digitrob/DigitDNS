@@ -34,6 +34,12 @@ type ClientView struct {
 	// at it. A limit of zero is unlimited, so this is false for every account created
 	// before quotas existed.
 	QuotaExceeded bool `json:"quota_exceeded"`
+
+	// DeviceTrackingMode is the resolved policy (off/auto/manual), including the
+	// default chosen from the account's address ranges. DeviceEligible is false for
+	// a single host address, which never gets a LAN-device card.
+	DeviceTrackingMode string `json:"device_tracking_mode"`
+	DeviceEligible     bool   `json:"device_eligible"`
 }
 
 // ViewClient decorates one record, folding in the bytes the ledger has counted since
@@ -47,6 +53,8 @@ func (s *ClientService) ViewClient(c *database.Client) ClientView {
 	view := ClientView{Client: *c}
 	view.TrafficUsedBytes = s.TrafficUsed(c)
 	view.QuotaExceeded = quotaExceededFor(view.TrafficUsedBytes, view.TrafficLimitGB)
+	view.DeviceTrackingMode = EffectiveDeviceTracking(c)
+	view.DeviceEligible = DeviceEligible(c.AllowedIPs)
 	if next, ok := NextTrafficReset(c); ok {
 		view.NextTrafficReset = &next
 	}
@@ -68,6 +76,8 @@ func (s *ClientService) ListClientViews() ([]ClientView, error) {
 	for i := range clients {
 		view := ClientView{Client: clients[i]}
 		view.QuotaExceeded = quotaExceededFor(view.TrafficUsedBytes, view.TrafficLimitGB)
+		view.DeviceTrackingMode = EffectiveDeviceTracking(&clients[i])
+		view.DeviceEligible = DeviceEligible(clients[i].AllowedIPs)
 		if next, ok := NextTrafficReset(&clients[i]); ok {
 			view.NextTrafficReset = &next
 		}

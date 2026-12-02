@@ -242,6 +242,7 @@ func (a *API) RegisterRoutesV3(mux *http.ServeMux) {
 
 	// Clients.
 	mux.HandleFunc("/api/v3/clients", a.SecurityMiddlewareV3(a.handleV3Clients))
+	mux.HandleFunc("/api/v3/clients/query_counts", a.SecurityMiddlewareV3(a.handleV3ClientsQueryCounts))
 	mux.HandleFunc("/api/v3/clients/", a.SecurityMiddlewareV3(a.handleV3ClientItem))
 
 	// Policies & custom groups.

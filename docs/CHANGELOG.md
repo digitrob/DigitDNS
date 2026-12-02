@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.20.0] — LAN devices, ranged query windows and a faster roster
+
+The Users page now separates the account from the devices behind it, and the roster can show queries for a chosen historical window on the web and Android.
+
+### Added
+- **LAN devices per account.** A LAN account can track devices as **Off**, **Automatic** or **Manual**. Automatic mode discovers source addresses from DNS queries; manual mode lists observed addresses for the operator to add explicitly.
+- **Friendly device names.** Named devices get their own row, query count and last activity. Names are stored encrypted with the account and appear in the live log as `Device · account · IP`.
+- **Device card on web.** A fixed-width card opened from the account row lists devices in the Domains-table style, with editable names, per-range query counts, manual add, and swipe/remove actions.
+- **Android LAN-device parity.** The device count is a fixed bottom-right chip on each client card; the full-screen device card uses the same styling, range chips, renaming and add flow. Device rows use two-line Domains/Live-log styling.
+- **Ranged query windows.** `1h`, `24h`, `7d`, `30d` and `90d` chips above the Users list, with per-account counts from the bounded historical client leaderboard. Clipped tails are marked approximate (`~`).
+- **Per-device query counts** in the LAN-device card, using the same selected range.
+- **`GET /api/v3/clients/{id}/devices`** and **`POST /api/v3/clients/{id}/devices/name`**.
+- **Add IP or CIDR** to an existing account from the user card and the live-log assignment picker. CIDRs remain exempt from Max Devices.
+
+### Changed
+- **The Users roster paints immediately** on web; egress options and query counts load alongside instead of blocking the first render.
+- **Proxied Traffic is now a web column** and reports the relayed SNI/TCP bytes per account.
+- **Status pills are uniform.** Web roster status is right-aligned; Android status pills use the same fixed width and uppercase chip styling as the Domains list, including `BLOCK` instead of `Blocked`.
+- **Android live log** places the user pictogram in a fixed trailing slot, so changing status pills no longer move it.
+- **User details and LAN-device cards** use inset, fixed-size dialogs; only their content scrolls, and Save/Cancel stay above the system navigation area.
+- **Android pull-to-refresh** keeps the indicator visible long enough to read, fetches the visible list and counts first, and loads link metadata afterward.
+
+### Fixed
+- **Android pull-to-refresh** no longer freezes the dashboard arrow or opens a delete confirmation from a diagonal pull.
+- **Android client-row swipes** are strict and disabled while refreshing.
+- **Live-log device names** fall back to the account name when no friendly name is assigned.
+- **Device rows with names stay at the top** of the LAN-device list.
+
+### Android
+- `android-v5.20.0`, version code 614.
+
+### Notes
+- No database schema migration is required.
+- Proxied traffic remains counted at account level when the LAN shares the router's NAT address; per-device proxied bytes still require a source-preserving network path.
+
+---
+
 ## 🏷️ [v5.19.2] — aligned roster status and a wider Auto Reset
 
 A small Users-page layout patch.

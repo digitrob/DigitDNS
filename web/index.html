@@ -483,6 +483,17 @@
           <p class="text-[10px] text-slate-500 mt-1">Used only when no domain override or service default names an exit. Domain and service rules still win.</p>
         </div>
 
+        <div>
+          <label for="edit-client-device-tracking" class="block text-[11px] font-semibold text-slate-400 mb-1">LAN Devices</label>
+          <select id="edit-client-device-tracking" class="panel-field w-full">
+            <option value="">Default (automatic for a small LAN)</option>
+            <option value="auto">Add automatically</option>
+            <option value="manual">Add manually</option>
+            <option value="off">Off</option>
+          </select>
+          <p class="text-[10px] text-slate-500 mt-1">Tracks devices seen in this account's CIDRs. Proxied traffic stays counted for the whole account.</p>
+        </div>
+
         <!-- Row 3: UUID with Regenerate -->
         <div>
           <div class="flex justify-between items-center mb-1">
@@ -578,6 +589,29 @@
         </button>
       </div>
       <div id="client-detail-body" class="mt-4"></div>
+    </div>
+  </div>
+
+  <!-- LAN DEVICE CARD. Opened from the device icon on a LAN account. -->
+  <div id="client-devices-modal" role="dialog" aria-modal="true" aria-labelledby="client-devices-title"
+    data-modal-close="client-devices-close"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel device-modal-panel p-5 sm:p-6 w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-cyan-500/15 flex items-center justify-center text-cyan-300 border border-cyan-500/30">
+            <i data-feather="monitor" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 id="client-devices-title" class="text-sm font-bold text-white font-heading">LAN Devices</h2>
+            <p class="text-[11px] text-slate-400">Names for devices seen on this account's LAN</p>
+          </div>
+        </div>
+        <button id="client-devices-close" type="button" aria-label="Close LAN devices" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="client-devices-body" class="mt-4"></div>
     </div>
   </div>
 
@@ -722,6 +756,17 @@
           <p class="text-[10px] text-slate-500 mt-1">Fallback exit for this account when no domain or service rule names one.</p>
         </div>
 
+        <div>
+          <label for="client-device-tracking" class="block text-[11px] font-semibold text-slate-400 mb-1">LAN Devices</label>
+          <select id="client-device-tracking" class="panel-field w-full">
+            <option value="">Default (automatic for a small LAN)</option>
+            <option value="auto">Add automatically</option>
+            <option value="manual">Add manually</option>
+            <option value="off">Off</option>
+          </select>
+          <p class="text-[10px] text-slate-500 mt-1">Tracks devices seen in this account's CIDRs. Proxied traffic stays counted for the whole account.</p>
+        </div>
+
         <button type="submit"
           class="panel-btn panel-btn-primary panel-btn-lg w-full">
           Create client &amp; generate link
@@ -766,12 +811,18 @@
     <div class="glass-panel p-6 w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <div>
-          <h2 id="client-assign-title" class="text-sm font-bold text-white font-heading">Add IP to user</h2>
+          <h2 id="client-assign-title" class="text-sm font-bold text-white font-heading">Add IP / CIDR to user</h2>
           <p id="client-assign-subtitle" class="text-[11px] text-slate-400 font-mono mt-0.5"></p>
         </div>
         <button id="client-assign-close" type="button" aria-label="Close user picker" class="text-slate-400 hover:text-white p-1">
           <i data-feather="x" class="w-5 h-5"></i>
         </button>
+      </div>
+      <div>
+        <label for="client-assign-address" class="block text-[11px] font-semibold text-slate-400 mb-1">Address or CIDR range</label>
+        <input id="client-assign-address" type="text" placeholder="192.168.2.19 or 192.168.2.0/24"
+          aria-label="Address or CIDR range to assign" class="panel-field w-full font-mono">
+        <p class="text-[10px] text-slate-500 mt-1">Adds the address or range to the selected user. Host addresses count against Max Devices; CIDRs do not.</p>
       </div>
       <input id="client-assign-search" type="text" placeholder="Search user name or ID…"
         aria-label="Search users" class="panel-field w-full font-mono">
@@ -2555,10 +2606,24 @@
             </div>
           </div>
 
-          <button id="open-add-client-btn" class="panel-btn panel-btn-primary w-full sm:w-auto sm:ms-auto sm:shrink-0 whitespace-nowrap">
-            <i data-feather="user-plus" class="w-4 h-4"></i>
-            <span>Add New User</span>
-          </button>
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto sm:ms-auto">
+            <div id="client-range-chips" class="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Query range">
+              <button type="button" data-client-range="1h" aria-pressed="false"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition">1h</button>
+              <button type="button" data-client-range="24h" aria-pressed="true"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 transition">24h</button>
+              <button type="button" data-client-range="7d" aria-pressed="false"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition">7d</button>
+              <button type="button" data-client-range="30d" aria-pressed="false"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition">30d</button>
+              <button type="button" data-client-range="90d" aria-pressed="false"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition">90d</button>
+            </div>
+            <button id="open-add-client-btn" class="panel-btn panel-btn-primary w-full sm:w-auto sm:shrink-0 whitespace-nowrap">
+              <i data-feather="user-plus" class="w-4 h-4"></i>
+              <span>Add New User</span>
+            </button>
+          </div>
         </div>
 
         <!-- Clients list. A roster is read by scanning a column, not by opening
@@ -2573,9 +2638,9 @@
             <thead class="bg-slate-950/80 sticky top-0 text-slate-400 border-b border-slate-800 z-10">
               <tr>
                 <th class="clients-col-user py-2.5 px-3 text-start">USER</th>
-                <th class="clients-col-traffic py-2.5 px-3 text-center">TRAFFIC</th>
+                <th class="clients-col-traffic py-2.5 px-3 text-center">PROXIED TRAFFIC</th>
                 <th class="clients-col-expiry py-2.5 px-3 text-center">EXPIRY</th>
-                <th class="clients-col-queries py-2.5 px-3 text-center">QUERIES</th>
+                <th id="clients-queries-header" class="clients-col-queries py-2.5 px-3 text-center">QUERIES · 24h</th>
                 <th class="clients-col-seen py-2.5 px-3 text-center">LAST SEEN</th>
                 <th class="clients-col-actions py-2.5 px-3 text-center">ACTIONS</th>
               </tr>

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"digitdns/internal/aggregate"
 	"digitdns/internal/core/upstream"
 	"digitdns/internal/database"
 	"digitdns/internal/httpx"
@@ -278,45 +279,53 @@ func presentedSessionKey(r *http.Request) string {
 // is computed by the service. They are additive fields, so a v3 caller written
 // before 3.1 still parses the response unchanged.
 type v3ClientDTO struct {
-	ID                string   `json:"id"`
-	UUID              string   `json:"uuid"`
-	DisplayName       string   `json:"name"`
-	Token             string   `json:"token"`
-	AllowedIPs        []string `json:"allowed_ips"`
-	TrafficLimitGB    float64  `json:"traffic_limit_gb"`
-	TrafficUsedBytes  uint64   `json:"traffic_used_bytes"`
-	TrafficResetCycle string   `json:"traffic_reset_cycle"`
-	QuotaExceeded     bool     `json:"quota_exceeded"`
-	ExpiresAt         string   `json:"expires_at,omitempty"`
-	Enabled           bool     `json:"enabled"`
-	Note              string   `json:"note,omitempty"`
-	PolicyIDs         []string `json:"custom_policies"`
-	MaxDevices        int      `json:"max_devices"`
-	DefaultEgress     string   `json:"default_egress,omitempty"`
-	RegisterSecret    string   `json:"register_secret,omitempty"`
-	TotalQueries      uint64   `json:"total_queries"`
-	LastSeen          string   `json:"last_seen,omitempty"`
-	NextTrafficReset  string   `json:"next_traffic_reset,omitempty"`
+	ID                 string            `json:"id"`
+	UUID               string            `json:"uuid"`
+	DisplayName        string            `json:"name"`
+	Token              string            `json:"token"`
+	AllowedIPs         []string          `json:"allowed_ips"`
+	TrafficLimitGB     float64           `json:"traffic_limit_gb"`
+	TrafficUsedBytes   uint64            `json:"traffic_used_bytes"`
+	TrafficResetCycle  string            `json:"traffic_reset_cycle"`
+	QuotaExceeded      bool              `json:"quota_exceeded"`
+	ExpiresAt          string            `json:"expires_at,omitempty"`
+	Enabled            bool              `json:"enabled"`
+	Note               string            `json:"note,omitempty"`
+	PolicyIDs          []string          `json:"custom_policies"`
+	MaxDevices         int               `json:"max_devices"`
+	DeviceTracking     string            `json:"device_tracking,omitempty"`
+	DeviceTrackingMode string            `json:"device_tracking_mode"`
+	DeviceEligible     bool              `json:"device_eligible"`
+	DeviceNames        map[string]string `json:"device_names,omitempty"`
+	DefaultEgress      string            `json:"default_egress,omitempty"`
+	RegisterSecret     string            `json:"register_secret,omitempty"`
+	TotalQueries       uint64            `json:"total_queries"`
+	LastSeen           string            `json:"last_seen,omitempty"`
+	NextTrafficReset   string            `json:"next_traffic_reset,omitempty"`
 }
 
 func v3ViewToDTO(c service.ClientView) v3ClientDTO {
 	dto := v3ClientDTO{
-		ID:                c.ID,
-		UUID:              c.UUID,
-		DisplayName:       c.Name,
-		Token:             c.Token,
-		AllowedIPs:        c.AllowedIPs,
-		TrafficLimitGB:    c.TrafficLimitGB,
-		TrafficUsedBytes:  c.TrafficUsedBytes,
-		TrafficResetCycle: c.TrafficResetCycle,
-		QuotaExceeded:     c.QuotaExceeded,
-		Enabled:           c.Enabled,
-		Note:              c.Note,
-		PolicyIDs:         c.CustomPolicies,
-		MaxDevices:        database.NormalizeMaxDevices(c.MaxDevices),
-		DefaultEgress:     c.DefaultEgress,
-		RegisterSecret:    c.RegisterSecret,
-		TotalQueries:      c.TotalQueries,
+		ID:                 c.ID,
+		UUID:               c.UUID,
+		DisplayName:        c.Name,
+		Token:              c.Token,
+		AllowedIPs:         c.AllowedIPs,
+		TrafficLimitGB:     c.TrafficLimitGB,
+		TrafficUsedBytes:   c.TrafficUsedBytes,
+		TrafficResetCycle:  c.TrafficResetCycle,
+		QuotaExceeded:      c.QuotaExceeded,
+		Enabled:            c.Enabled,
+		Note:               c.Note,
+		PolicyIDs:          c.CustomPolicies,
+		MaxDevices:         database.NormalizeMaxDevices(c.MaxDevices),
+		DeviceTracking:     c.DeviceTracking,
+		DeviceTrackingMode: c.DeviceTrackingMode,
+		DeviceEligible:     c.DeviceEligible,
+		DeviceNames:        c.DeviceNames,
+		DefaultEgress:      c.DefaultEgress,
+		RegisterSecret:     c.RegisterSecret,
+		TotalQueries:       c.TotalQueries,
 	}
 	if !c.ExpiresAt.IsZero() {
 		dto.ExpiresAt = c.ExpiresAt.UTC().Format(timeFormatRFC3339)
@@ -331,6 +340,48 @@ func v3ViewToDTO(c service.ClientView) v3ClientDTO {
 		dto.NextTrafficReset = c.NextTrafficReset.UTC().Format(timeFormatRFC3339)
 	}
 	return dto
+}
+
+// handleV3ClientsQueryCounts exposes the same per-account ranged totals the web
+// roster uses. The aggregate's client table is bounded by the stats setting, so
+// the response carries an approximate flag when its tail was clipped.
+func (a *API) handleV3ClientsQueryCounts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "GET or HEAD only")
+		return
+	}
+	agg := a.stats.Aggregate()
+	if agg == nil {
+		writeProblemAt(w, r, http.StatusServiceUnavailable, "stats_unavailable", "historical stats are not available on this instance")
+		return
+	}
+	window := strings.TrimSpace(r.URL.Query().Get("range"))
+	if window == "" {
+		window = "24h"
+	}
+	top, err := agg.TopClients(window)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "range must be 1h, 24h, 7d, 30d or 90d")
+		return
+	}
+	if agg.ClientCountsAnonymized() {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"range":         window,
+			"counts":        map[string]uint64{},
+			"device_counts": map[string]int{},
+			"approximate":   false,
+			"unavailable":   true,
+		})
+		return
+	}
+	counts, approximate := a.clients.QueryCountsByClient(top)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"range":         window,
+		"counts":        counts,
+		"device_counts": a.clients.DeviceCountsByClient(top),
+		"approximate":   approximate,
+		"unavailable":   false,
+	})
 }
 
 func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
@@ -379,6 +430,7 @@ func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
 			DefaultEgress   string     `json:"default_egress"`
 			Note            string     `json:"note"`
 			MaxDevices      int        `json:"max_devices"`
+			DeviceTracking  string     `json:"device_tracking"`
 		}
 		if !decodeStrict(w, r, &req) {
 			return
@@ -404,6 +456,7 @@ func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
 			Note:              req.Note,
 			CustomPolicies:    req.PolicyIDs,
 			MaxDevices:        req.MaxDevices,
+			DeviceTracking:    req.DeviceTracking,
 			DefaultEgress:     req.DefaultEgress,
 		})
 		if err != nil {
@@ -419,9 +472,86 @@ func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleV3ClientDevices is the Android counterpart of the web LAN-device card:
+// the same resolution of names + observed source addresses, over the v3 surface.
+func (a *API) handleV3ClientDevices(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "GET or HEAD only")
+		return
+	}
+	client, err := a.clients.GetClient(clientID)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusNotFound, "not_found", "no client with that id")
+		return
+	}
+	window := strings.TrimSpace(r.URL.Query().Get("range"))
+	if window == "" {
+		window = "24h"
+	}
+	unavailable := false
+	agg := a.stats.Aggregate()
+	if agg == nil || agg.ClientCountsAnonymized() {
+		unavailable = true
+	}
+	var top aggregate.Top
+	if !unavailable {
+		top, err = agg.TopClients(window)
+		if err != nil {
+			writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "range must be 1h, 24h, 7d, 30d or 90d")
+			return
+		}
+	}
+	devices := a.clients.DescribeClientDevices(client, top, unavailable, window)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":                           client.ID,
+		"name":                         client.Name,
+		"range":                        devices.Range,
+		"tracking":                     devices.Tracking,
+		"eligible":                     devices.Eligible,
+		"devices":                      devices.Devices,
+		"seen":                         devices.Seen,
+		"approximate":                  devices.Approximate,
+		"unavailable":                  devices.Unavailable,
+		"proxied_traffic_account_only": true,
+	})
+}
+
+// handleV3ClientDeviceName sets or clears one device's friendly name.
+func (a *API) handleV3ClientDeviceName(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	var req struct {
+		IP   string `json:"ip"`
+		Name string `json:"name"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	client, err := a.clients.SetDeviceName(clientID, req.IP, req.Name)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"client":  v3ViewToDTO(a.clients.ViewClient(client)),
+	})
+}
+
 func (a *API) handleV3ClientItem(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v3/clients/")
 	rest = strings.TrimSpace(strings.TrimSuffix(rest, "/"))
+
+	if clientID, ok := strings.CutSuffix(rest, "/devices/name"); ok {
+		a.handleV3ClientDeviceName(w, r, clientID)
+		return
+	}
+	if clientID, ok := strings.CutSuffix(rest, "/devices"); ok {
+		a.handleV3ClientDevices(w, r, clientID)
+		return
+	}
 
 	if clientID, action, ok := strings.Cut(rest, "/actions/"); ok {
 		if r.Method != http.MethodPost {
@@ -485,6 +615,7 @@ type v3PatchRequest struct {
 	ValidityDaysAdd *int       `json:"validity_days_add"`
 	ExpiresAt       *time.Time `json:"expires_at"`
 	MaxDevices      *int       `json:"max_devices"`
+	DeviceTracking  *string    `json:"device_tracking"`
 	DefaultEgress   *string    `json:"default_egress"`
 }
 
@@ -519,6 +650,9 @@ func (p v3PatchRequest) toService() service.UpdateClientRequest {
 	}
 	if p.MaxDevices != nil {
 		req.MaxDevices = p.MaxDevices
+	}
+	if p.DeviceTracking != nil {
+		req.DeviceTracking = p.DeviceTracking
 	}
 	if p.DefaultEgress != nil {
 		req.DefaultEgress = p.DefaultEgress

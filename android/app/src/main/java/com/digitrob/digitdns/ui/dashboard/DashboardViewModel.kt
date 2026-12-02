@@ -151,6 +151,10 @@ class DashboardViewModel @Inject constructor(
     private var pollJob: Job? = null
     private var historyJob: Job? = null
     private var liveJob: Job? = null
+
+    /** Manual pull-to-refresh, tracked separately from the 3 s polling loop. */
+    private var manualRefreshJob: Job? = null
+    private var manualRefreshGeneration = 0L
     // A pull-to-refresh can land while the 3 s tick is in flight. Serialising the
     // network section keeps the older response from committing after the newer one.
     private val refreshMutex = Mutex()
@@ -197,6 +201,9 @@ class DashboardViewModel @Inject constructor(
         historyJob = null
         liveJob?.cancel()
         liveJob = null
+        manualRefreshJob?.cancel()
+        manualRefreshJob = null
+        _state.update { it.copy(isRefreshing = false) }
         liveStream.stop()
     }
 
@@ -326,7 +333,7 @@ class DashboardViewModel @Inject constructor(
         pollJob = viewModelScope.launch {
             var tick = 0
             while (isActive) {
-                refreshOnce(background = true)
+                refreshOnce()
                 tick++
                 // History changes slowly. Ten live ticks (~30 s) is frequent enough
                 // for a glance without turning every 3 s poll into seven requests.
@@ -338,11 +345,25 @@ class DashboardViewModel @Inject constructor(
 
     /** Manual refresh, for pull-to-refresh. */
     fun refresh() {
-        viewModelScope.launch {
-            loadServerIp()
-            loadResolution()
-            refreshOnce(background = false)
-            loadHistory()
+        // Raise the indicator before the first asynchronous step. The config and
+        // resolution reads used to run first, leaving the pull gesture in limbo long
+        // enough for the arrow to snap back and then reappear or freeze.
+        val generation = ++manualRefreshGeneration
+        manualRefreshJob?.cancel()
+        _state.update { it.copy(isRefreshing = true) }
+        manualRefreshJob = viewModelScope.launch {
+            try {
+                loadServerIp()
+                loadResolution()
+                refreshOnce()
+                loadHistory()
+            } finally {
+                // Cancellation while the screen is being torn down must not leave
+                // the pull arrow spinning forever. A newer pull owns the flag.
+                if (generation == manualRefreshGeneration) {
+                    _state.update { it.copy(isRefreshing = false) }
+                }
+            }
         }
     }
 
@@ -350,7 +371,7 @@ class DashboardViewModel @Inject constructor(
     fun setLatencyRange(range: String) {
         if (range !in LATENCY_RANGES || range == _state.value.latencyRange) return
         _state.update { it.copy(latencyRange = range) }
-        viewModelScope.launch { refreshOnce(background = true) }
+        viewModelScope.launch { refreshOnce() }
     }
 
     /** Switch the history window and fetch it, cancelling any in-flight range. */
@@ -486,22 +507,18 @@ class DashboardViewModel @Inject constructor(
 
     /**
      * One poll: `/stats` (aggregate counters) and `/upstreams/stats` (racer rows).
-     *
-     * `background` distinguishes the 3 s tick from a pull-to-refresh: the tick never
-     * shows the pull spinner, and a dropped tick is not worth an error banner over
-     * numbers already on screen. A manual refresh does surface failure.
+     * The 3 s tick and a manual pull share this network section; the caller owns
+     * the pull indicator so a background tick cannot stop a manual refresh.
      */
-    private suspend fun refreshOnce(background: Boolean) {
+    private suspend fun refreshOnce() {
         refreshMutex.withLock {
-            refreshOnceLocked(background)
+            refreshOnceLocked()
         }
     }
 
-    private suspend fun refreshOnceLocked(background: Boolean) {
+    private suspend fun refreshOnceLocked() {
         if (_state.value.stats == null) {
             _state.update { it.copy(isLoading = true) }
-        } else if (!background) {
-            _state.update { it.copy(isRefreshing = true) }
         }
         try {
             val stats = statsRepository.live(_state.value.latencyRange)
@@ -526,8 +543,8 @@ class DashboardViewModel @Inject constructor(
                 newUpstreams === current.upstreams &&
                 nextQps == current.qpsHistory
             if (unchanged) {
-                if (current.isLoading || current.isRefreshing || current.error != null) {
-                    _state.update { it.copy(isLoading = false, isRefreshing = false, error = null) }
+                if (current.isLoading || current.error != null) {
+                    _state.update { it.copy(isLoading = false, error = null) }
                 }
             } else {
                 _state.update {
@@ -536,20 +553,19 @@ class DashboardViewModel @Inject constructor(
                         upstreams = newUpstreams,
                         qpsHistory = nextQps,
                         isLoading = false,
-                        isRefreshing = false,
                         error = null,
                     )
                 }
             }
             syncResolutionWithPool(upstreams)
         } catch (e: ApiException) {
-            _state.update { it.copy(isLoading = false, isRefreshing = false, error = e.userMessage) }
+            _state.update { it.copy(isLoading = false, error = e.userMessage) }
         } catch (e: java.io.IOException) {
             // A dropped poll is not worth an error banner over good numbers already on
             // screen; keep the last reading and try again on the next tick. It is still
             // logged, so a persistently unreachable install leaves a trail.
             Timber.d(e, "stats poll failed; keeping last reading")
-            _state.update { it.copy(isLoading = false, isRefreshing = false) }
+            _state.update { it.copy(isLoading = false) }
         }
     }
 

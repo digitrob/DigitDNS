@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -129,7 +131,7 @@ fun PanelWideDialog(
     // A dialog taller than the phone would put its footer off the screen. Cap it
     // and let the existing vertical scroll carry the rest, so the Save/Cancel row
     // is always reachable.
-    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.92f).dp
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.98f).dp
     val container = if (solid) {
         colors.bgCard.compositeOver(colors.bgMain)
     } else {
@@ -140,18 +142,24 @@ fun PanelWideDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = modifier.fillMaxWidth(WIDE_DIALOG_WIDTH).heightIn(max = maxDialogHeight),
+            modifier = modifier
+                .fillMaxWidth(WIDE_DIALOG_WIDTH)
+                .heightIn(max = maxDialogHeight)
+                // The dialog window can draw edge-to-edge; keep the pinned
+                // Save/Cancel row above the system navigation bar and keyboard.
+                .navigationBarsPadding()
+                .imePadding(),
             shape = RoundedCornerShape(12.dp),
             color = container,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ) {
             Column(
                 modifier = Modifier
-                    .padding(10.dp)
+                    .padding(6.dp)
                     .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             ) {
                 title?.let {
-                    Box(modifier = Modifier.padding(bottom = 8.dp)) { it() }
+                    Box(modifier = Modifier.padding(bottom = 4.dp)) { it() }
                 }
                 if (scrollable) {
                     text?.invoke()
@@ -159,12 +167,16 @@ fun PanelWideDialog(
                     // A fixed-height host owns its scroll region inside `text`, so the
                     // body takes whatever height the card has left over and the footer
                     // stays on the visible bottom edge instead of flowing off it.
-                    Box(modifier = Modifier.weight(1f)) { text?.invoke() }
+                    // fill = false lets a short body end where its content ends,
+                    // so the footer follows the credentials card instead of being
+                    // pushed to the bottom by an empty weighted box. A tall body
+                    // still caps at the available height and scrolls internally.
+                    Box(modifier = Modifier.weight(1f, fill = false)) { text?.invoke() }
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

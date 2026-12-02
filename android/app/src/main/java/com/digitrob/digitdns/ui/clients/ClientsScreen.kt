@@ -1,5 +1,8 @@
 package com.digitrob.digitdns.ui.clients
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -75,6 +81,7 @@ import com.digitrob.digitdns.ui.formatBytes
 import com.digitrob.digitdns.ui.formatCount
 import com.digitrob.digitdns.ui.formatDayDelta
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
+import com.digitrob.digitdns.ui.theme.PanelMono
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -96,6 +103,9 @@ fun ClientsScreen(
     // The client being edited. The list stays on screen behind the popup, so the
     // operator closes it and carries on with the row they were reading.
     var editingClientId by remember { mutableStateOf<String?>(null) }
+    // The account whose LAN-device popup is open. The dialog owns its own
+    // loading state; the row only names the account.
+    var devicesClient by remember { mutableStateOf<Client?>(null) }
     // Hoisted so the client can be loaded *before* the popup mounts; otherwise the
     // first frame is a small spinner (or the previous client) that the real form then
     // replaces, which reads as the window jumping.
@@ -147,6 +157,10 @@ fun ClientsScreen(
                 onNewClient = { showCreate = true },
                 onAccessModeChange = viewModel::onAccessModeChange,
             )
+            ClientRangeChips(
+                selected = state.queryRange,
+                onSelect = viewModel::setQueryRange,
+            )
 
             PanelRefreshBox(
                 isRefreshing = state.isRefreshing,
@@ -164,6 +178,7 @@ fun ClientsScreen(
                     onMakeLifetime = viewModel::makeLifetime,
                     onDelete = viewModel::delete,
                     onCopy = copy,
+                    onDevices = { devicesClient = it },
                 )
             }
         }
@@ -176,9 +191,16 @@ fun ClientsScreen(
     ClientDialogs(
         showCreate = showCreate,
         editingClientId = editingClientId,
+        devicesClient = devicesClient,
+        queryRange = state.queryRange,
         origin = state.origin,
         onCloseCreate = { showCreate = false },
         onCloseDetail = { editingClientId = null },
+        onCloseDevices = {
+            devicesClient = null
+            viewModel.refresh()
+        },
+        onDevicesRange = viewModel::setQueryRange,
         onRefreshList = { viewModel.refresh() },
         detailViewModel = detailViewModel,
     )
@@ -245,7 +267,15 @@ private data class ClientRowActions(
     val onToggle: () -> Unit,
     val onRenew: () -> Unit,
     val onMakeLifetime: () -> Unit,
+    val onDevices: () -> Unit,
     val onCopy: (String, String) -> Unit,
+)
+
+/** The selected range's count for one row. */
+private data class ClientQueryWindow(
+    val count: Long?,
+    val approximate: Boolean,
+    val unavailable: Boolean,
 )
 
 @Composable
@@ -254,6 +284,8 @@ private fun ClientRow(
     origin: String,
     dnsAddress: String,
     busy: Boolean,
+    query: ClientQueryWindow,
+    deviceCount: Int,
     actions: ClientRowActions,
 ) {
     var showBotCard by remember { mutableStateOf(false) }
@@ -270,7 +302,12 @@ private fun ClientRow(
                 actions = actions,
                 onShowBotCard = { showBotCard = true },
             )
-            ClientRowSummary(client)
+            ClientRowSummary(
+                client = client,
+                query = query,
+                deviceCount = deviceCount,
+                onDevices = actions.onDevices,
+            )
         }
     }
 
@@ -430,25 +467,78 @@ private fun ClientRowMenu(
     }
 }
 
-/** Traffic and expiry, then queries and last seen, then the quota bar when capped. */
+/** Traffic and expiry, then queries and last seen, then the quota bar when capped.
+ * The LAN-device chip is bottom-aligned in a fixed-width slot on the right, so a
+ * one-digit and a four-digit device count cannot move it from row to row. */
 @Composable
-private fun ClientRowSummary(client: Client) {
-    Text(
-        text = clientTrafficLine(client),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    Text(
-        text = clientActivityLine(client),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    if (client.hasQuota) {
-        QuotaBar(fraction = client.quotaFraction)
+private fun ClientRowSummary(
+    client: Client,
+    query: ClientQueryWindow,
+    deviceCount: Int,
+    onDevices: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = clientTrafficLine(client),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = clientActivityLine(client, query),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (client.hasQuota) {
+                QuotaBar(fraction = client.quotaFraction)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        if (client.hasLanDevices) {
+            DeviceCountChip(count = deviceCount, onClick = onDevices)
+        } else {
+            // Keep the activity text's right edge on the same line whether or not
+            // this account has a LAN roster.
+            Spacer(Modifier.width(64.dp))
+        }
+    }
+}
+
+/** The row's bottom-right LAN-device affordance: monitor icon + found count. */
+@Composable
+private fun DeviceCountChip(count: Int, onClick: () -> Unit) {
+    val colors = DigitDnsTheme.colors
+    Row(
+        modifier = Modifier
+            .width(64.dp)
+            .heightIn(min = 26.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(colors.bgTile)
+            .border(1.dp, colors.borderColor, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            Icons.Filled.Monitor,
+            contentDescription = "LAN devices",
+            tint = colors.info,
+            modifier = Modifier.size(15.dp),
+        )
+        if (count > 0) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = formatCount(count),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                color = colors.info,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -467,9 +557,14 @@ private fun clientTrafficLine(client: Client): String {
     return "$traffic · $expiry"
 }
 
-/** The activity line: total queries and when the account was last seen. */
-private fun clientActivityLine(client: Client): String {
-    val queries = "${formatCount(client.totalQueries)} queries"
+/** The activity line: queries in the selected range and when the account was last seen. */
+private fun clientActivityLine(client: Client, query: ClientQueryWindow): String {
+    val count = when {
+        query.unavailable || query.count == null -> "—"
+        query.approximate -> "~${formatCount(query.count)}"
+        else -> formatCount(query.count)
+    }
+    val queries = "$count queries"
     val seen = client.lastSeen?.let { "last seen ${relayRelativeAge(it.toString())}" } ?: "never seen"
     return "$queries · $seen"
 }
@@ -549,6 +644,7 @@ private fun ClientList(
     onMakeLifetime: (Client) -> Unit,
     onDelete: (Client) -> Unit,
     onCopy: (String, String) -> Unit,
+    onDevices: (Client) -> Unit,
 ) {
     val filtered = remember(state.clients, state.query) { state.filtered }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -584,17 +680,30 @@ private fun ClientList(
                         confirmTitle = "Delete client?",
                         confirmText = "Their subscription link and whitelisted address stop working immediately. This cannot be undone.",
                         confirmLabel = "Delete",
+                        // The row lives in a vertical list under a pull-to-refresh
+                        // container. Material's default dismiss settles a diagonal
+                        // gesture by velocity, which could open this dialog while the
+                        // operator was actually pulling the list down.
+                        strict = true,
+                        enabled = !state.isRefreshing,
                     ) {
                         ClientRow(
                             client = client,
                             origin = state.origin,
                             dnsAddress = state.dnsAddress,
                             busy = state.busyId == client.id,
+                            query = ClientQueryWindow(
+                                count = state.queryCounts[client.id],
+                                approximate = state.queryCountsApproximate,
+                                unavailable = state.queryCountsUnavailable,
+                            ),
+                            deviceCount = state.deviceCounts[client.id] ?: client.deviceNames.size,
                             actions = ClientRowActions(
                                 onOpen = { onOpen(client.id) },
                                 onToggle = { onToggle(client) },
                                 onRenew = { onRenew(client, 30) },
                                 onMakeLifetime = { onMakeLifetime(client) },
+                                onDevices = { onDevices(client) },
                                 onCopy = onCopy,
                             ),
                         )
@@ -616,9 +725,13 @@ private fun ClientList(
 private fun ClientDialogs(
     showCreate: Boolean,
     editingClientId: String?,
+    devicesClient: Client?,
+    queryRange: com.digitrob.digitdns.domain.model.HistoryRange,
     origin: String,
     onCloseCreate: () -> Unit,
     onCloseDetail: () -> Unit,
+    onCloseDevices: () -> Unit,
+    onDevicesRange: (com.digitrob.digitdns.domain.model.HistoryRange) -> Unit,
     onRefreshList: () -> Unit,
     detailViewModel: ClientDetailViewModel,
 ) {
@@ -646,6 +759,16 @@ private fun ClientDialogs(
                 onRefreshList()
             },
             viewModel = detailViewModel,
+        )
+    }
+
+    if (devicesClient != null) {
+        ClientDevicesDialog(
+            clientId = devicesClient.id,
+            clientName = devicesClient.name.ifBlank { devicesClient.id },
+            initialRange = queryRange,
+            onRangeSelect = onDevicesRange,
+            onDismiss = onCloseDevices,
         )
     }
 }

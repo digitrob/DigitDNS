@@ -2,7 +2,11 @@ package com.digitrob.digitdns.data
 
 import com.digitrob.digitdns.core.network.ClientActionBody
 import com.digitrob.digitdns.core.network.ClientCreateRequest
+import com.digitrob.digitdns.core.network.ClientDeviceDto
+import com.digitrob.digitdns.core.network.ClientDevicesDto
 import com.digitrob.digitdns.core.network.ClientDto
+import com.digitrob.digitdns.core.network.ClientQueryCountsDto
+import com.digitrob.digitdns.core.network.DeviceNameRequest
 import com.digitrob.digitdns.core.network.ClientUpdateRequest
 import com.digitrob.digitdns.core.network.ClientsApi
 import com.digitrob.digitdns.domain.model.Client
@@ -46,6 +50,17 @@ class ClientsRepository @Inject constructor(
             cursor = page.nextCursor.takeIf { it.isNotBlank() }
         } while (cursor != null)
         return ClientSnapshot(clients = all.map(Client::from), allowAll = allowAll)
+    }
+
+    /** Per-account counts for one historical range. */
+    suspend fun queryCounts(range: String): ClientQueryCountsDto = api.queryCounts(range)
+
+    /** LAN devices for one account and one historical range. */
+    suspend fun devices(id: String, range: String): ClientDevicesDto = api.devices(id, range)
+
+    /** Set or clear one device's friendly name. */
+    suspend fun renameDevice(id: String, ip: String, name: String) {
+        api.renameDevice(id, DeviceNameRequest(ip = ip, name = name))
     }
 
     suspend fun get(id: String): Client = Client.from(api.get(id))

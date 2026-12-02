@@ -27,6 +27,14 @@ data class Client(
     val note: String,
     val customPolicies: List<String>,
     val maxDevices: Int,
+    /** Stored LAN-device policy: "", "off", "auto" or "manual". */
+    val deviceTracking: String = "",
+    /** Resolved policy, including the server's small-LAN default. */
+    val deviceTrackingMode: String = "",
+    /** True for a CIDR or multi-address account, which can have LAN devices. */
+    val deviceEligible: Boolean = false,
+    /** Operator-assigned friendly names, keyed by source IP. */
+    val deviceNames: Map<String, String> = emptyMap(),
     /** Fallback exit when no domain/service rule names one; empty = this server. */
     val defaultEgress: String = "",
     val registerSecret: String,
@@ -38,6 +46,10 @@ data class Client(
     val nextTrafficReset: Instant? = null,
 ) {
     /** Bytes used as a fraction of the limit; 0 when unlimited (limit ≤ 0). */
+    /** Whether the LAN-device icon should be offered for this account. */
+    val hasLanDevices: Boolean
+        get() = deviceEligible && deviceTrackingMode != "off"
+
     val quotaFraction: Float
         get() {
             if (trafficLimitGb <= 0.0) return 0f
@@ -96,6 +108,10 @@ data class Client(
             note = dto.note,
             customPolicies = dto.customPolicies,
             maxDevices = dto.maxDevices,
+            deviceTracking = dto.deviceTracking,
+            deviceTrackingMode = dto.deviceTrackingMode,
+            deviceEligible = dto.deviceEligible,
+            deviceNames = dto.deviceNames,
             defaultEgress = dto.defaultEgress,
             registerSecret = dto.registerSecret,
             totalQueries = dto.totalQueries,

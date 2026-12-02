@@ -34,6 +34,13 @@ type Client struct {
 	// value for one device, and any positive integer is accepted.
 	MaxDevices int `json:"max_devices,omitempty"`
 
+	// DeviceTracking is the per-account LAN device policy: "", "off", "auto" or
+	// "manual". Empty means the service's default (auto for a small LAN, off for a
+	// single address or a large range). DeviceNames maps a device's source IP to
+	// the operator's friendly name; only explicitly named devices get an entry.
+	DeviceTracking string            `json:"device_tracking,omitempty"`
+	DeviceNames    map[string]string `json:"device_names,omitempty"`
+
 	// RegisterSecret is the second credential the subscriber's IP-registration
 	// API (/ip/<token>) demands on top of the token in the path (v2.1.0 Phase B,
 	// Mantis C-03). The token travels inside a link that gets pasted into group
@@ -97,12 +104,16 @@ type QueryLogItem struct {
 	Timestamp   time.Time `json:"timestamp"`
 	ClientIP    string    `json:"client_ip"`
 	AccountName string    `json:"account_name"`
-	Protocol    string    `json:"protocol"` // "UDP", "TCP", "DoT", "DoH"
-	Domain      string    `json:"domain"`
-	RuleMatched string    `json:"rule_matched"` // e.g. "Riot Games", "Direct", "Block"
-	Action      string    `json:"action"`       // "PROXY", "DIRECT", "BLOCK"
-	LatencyMs   float64   `json:"latency_ms"`
-	Cached      bool      `json:"cached"`
+	// DeviceName is the operator's friendly name for this account's LAN device,
+	// when one is configured for the source address. Empty for accounts without
+	// device naming, and the panel falls back to the account name.
+	DeviceName  string  `json:"device_name,omitempty"`
+	Protocol    string  `json:"protocol"` // "UDP", "TCP", "DoT", "DoH"
+	Domain      string  `json:"domain"`
+	RuleMatched string  `json:"rule_matched"` // e.g. "Riot Games", "Direct", "Block"
+	Action      string  `json:"action"`       // "PROXY", "DIRECT", "BLOCK"
+	LatencyMs   float64 `json:"latency_ms"`
+	Cached      bool    `json:"cached"`
 	// QType and Rcode are the DNS question type and response code. They are
 	// omitted when zero so existing live-log consumers keep their shape; the
 	// aggregate stats reader treats zero as UNKNOWN/NOERROR.

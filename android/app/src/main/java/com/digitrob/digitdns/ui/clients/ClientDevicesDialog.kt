@@ -1,0 +1,584 @@
+package com.digitrob.digitdns.ui.clients
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.digitrob.digitdns.core.network.ClientDeviceDto
+import com.digitrob.digitdns.domain.model.HistoryRange
+import com.digitrob.digitdns.ui.components.PanelCard
+import com.digitrob.digitdns.ui.components.PanelDialog
+import com.digitrob.digitdns.ui.components.PanelSnackbarHost
+import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
+import com.digitrob.digitdns.ui.components.showPanelToast
+import com.digitrob.digitdns.ui.formatCount
+import com.digitrob.digitdns.ui.theme.DigitDnsTheme
+import com.digitrob.digitdns.ui.theme.PanelMono
+
+/**
+ * Full-screen LAN-device card, mirroring the web popup.
+ *
+ * Every device row is two lines like the upstream resolver card: the friendly
+ * name (or its inline field) on the first, the address and the selected range's
+ * query count on the second. That keeps the whole row readable on a phone
+ * without a horizontally scrolling table.
+ */
+@Composable
+fun ClientDevicesDialog(
+    clientId: String,
+    clientName: String,
+    initialRange: HistoryRange,
+    onRangeSelect: (HistoryRange) -> Unit,
+    onDismiss: () -> Unit,
+    viewModel: ClientDevicesViewModel = hiltViewModel(key = DEVICES_VIEWMODEL_KEY),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var showAddDialog by remember { mutableStateOf(false) }
+    val colors = DigitDnsTheme.colors
+
+    LaunchedEffect(clientId) {
+        viewModel.open(clientId, clientName, initialRange)
+    }
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbar.showPanelToast(message)
+        viewModel.dismissMessage()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            // Match the User Details popup: a wide card inset from the screen
+            // edges, not a full-screen sheet. The device list alone scrolls.
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                // Leave a clear margin above the system navigation area; 98% of
+                // the dialog window sat too close to the bottom edge on phones.
+                .fillMaxHeight(0.90f)
+                .navigationBarsPadding()
+                .imePadding(),
+            shape = RoundedCornerShape(12.dp),
+            color = colors.bgCard.compositeOver(colors.bgMain),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+                    DevicePopupHeader(
+                        name = state.clientName.ifBlank { clientName },
+                        found = state.devices.size,
+                        canAdd = state.eligible && state.tracking != "off",
+                        onAdd = { showAddDialog = true },
+                        onDismiss = onDismiss,
+                    )
+                    HorizontalDivider(color = colors.borderColor)
+                    ClientRangeChips(
+                        selected = state.range,
+                        onSelect = { range ->
+                            onRangeSelect(range)
+                            viewModel.setRange(range)
+                        },
+                    )
+                    HorizontalDivider(color = colors.borderColor)
+
+                    when {
+                        state.isLoading && state.devices.isEmpty() -> Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) { CircularProgressIndicator() }
+
+                        else -> LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+                        ) {
+                            item {
+                                Text(
+                                    text = "Proxied traffic stays counted for the whole account, because the LAN shares the router's address.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                )
+                            }
+                            state.error?.let { message ->
+                                item {
+                                    Text(
+                                        text = message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.danger,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            if (!state.eligible) {
+                                item {
+                                    EmptyDeviceNotice("This account has a single address, so it has no LAN device list.")
+                                }
+                            } else if (state.tracking == "off") {
+                                item {
+                                    EmptyDeviceNotice("LAN device tracking is off. Turn it on in Edit User.")
+                                }
+                            } else {
+                                if (state.devices.isEmpty()) {
+                                    item { EmptyDeviceNotice("No devices yet. Add one below.") }
+                                } else {
+                                    items(state.devices, key = { it.ip }) { device ->
+                                        DeviceRow(
+                                            device = device,
+                                            approximate = state.approximate,
+                                            unavailable = state.unavailable,
+                                            saving = state.savingIp == device.ip,
+                                            onSetName = { name -> viewModel.setName(device.ip, name) },
+                                            onRemove = { viewModel.setName(device.ip, "") },
+                                        )
+                                    }
+                                }
+                                if (state.tracking == "manual" && state.seen.isNotEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "SEEN ON THIS LAN",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    items(state.seen, key = { "seen-${it.ip}" }) { device ->
+                                        SeenDeviceRow(
+                                            device = device,
+                                            approximate = state.approximate,
+                                            unavailable = state.unavailable,
+                                            saving = state.savingIp == device.ip,
+                                            onAdd = { viewModel.setName(device.ip, "Device ${device.ip}") },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp),
+                ) {
+                    PanelSnackbarHost(hostState = snackbar)
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AddDeviceDialog(
+            saving = state.savingIp != null,
+            onAdd = { ip, name ->
+                viewModel.setName(ip, name)
+                showAddDialog = false
+            },
+            onDismiss = { showAddDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun DevicePopupHeader(
+    name: String,
+    found: Int,
+    canAdd: Boolean,
+    onAdd: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = DigitDnsTheme.colors
+    val accent = colors.info
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.16f))
+                .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Monitor, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "LAN Devices",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = if (found > 0) "$name · $found found" else name,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (canAdd) {
+            // Plain header action, the same treatment as the other DigitDNS add
+            // actions (Policies, Groups, upstream entries): no custom container,
+            // just the primary-tinted plus glyph.
+            IconButton(onClick = onAdd, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "Add LAN device",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Close LAN devices")
+        }
+    }
+}
+
+@Composable
+private fun EmptyDeviceNotice(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(DigitDnsTheme.colors.bgTile.copy(alpha = 0.5f))
+            .border(1.dp, DigitDnsTheme.colors.borderColor, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+    )
+}
+
+@Composable
+private fun DeviceRow(
+    device: ClientDeviceDto,
+    approximate: Boolean,
+    unavailable: Boolean,
+    saving: Boolean,
+    onSetName: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val colors = DigitDnsTheme.colors
+    val named = device.name.isNotBlank()
+    var editing by remember(device.ip, device.name) { mutableStateOf(false) }
+    var draft by remember(device.ip, device.name, editing) { mutableStateOf(device.name) }
+
+    SwipeToDeleteRow(
+        onDelete = onRemove,
+        confirmTitle = "Remove ${device.name.ifBlank { device.ip }}?",
+        confirmText = "The device is removed from this LAN roster. If it is still visible in DNS queries it can be added again.",
+        confirmLabel = "Remove",
+        // A deliberate horizontal drag, not a diagonal one made while scrolling
+        // the device list.
+        threshold = 0.6f,
+    ) {
+        PanelCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalPadding = 8.dp,
+            contentAlignment = Alignment.CenterStart,
+            // A named device is operator-maintained metadata, so it gets the
+            // panel's subtle accent wash; discovered-but-unnamed rows stay plain.
+            accent = if (named) colors.info else null,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Monitor,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (named && !editing) {
+                        Text(
+                            text = device.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            singleLine = true,
+                            placeholder = { Text("Add friendly name", style = MaterialTheme.typography.bodySmall) },
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = device.ip,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                            color = colors.info,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = deviceQueryLabel(device, approximate, unavailable),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (saving) {
+                    Spacer(Modifier.width(4.dp))
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                }
+                if (named && !editing) {
+                    // Plain pencil, the same 18 dp glyph and 36 dp hit area the
+                    // other DigitDNS row editors use.
+                    IconButton(onClick = { editing = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = "Rename device",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            onSetName(draft.trim())
+                            editing = false
+                        },
+                        enabled = !saving,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = "Save device name",
+                            tint = colors.success,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (editing) {
+                        IconButton(
+                            onClick = {
+                                draft = device.name
+                                editing = false
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Cancel rename",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeenDeviceRow(
+    device: ClientDeviceDto,
+    approximate: Boolean,
+    unavailable: Boolean,
+    saving: Boolean,
+    onAdd: () -> Unit,
+) {
+    val colors = DigitDnsTheme.colors
+    PanelCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalPadding = 8.dp,
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Monitor,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Unnamed device",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = device.ip,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                        color = colors.info,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = deviceQueryLabel(device, approximate, unavailable),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onAdd, enabled = !saving) {
+                Text("Add", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddDeviceDialog(
+    saving: Boolean,
+    onAdd: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var ip by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+
+    PanelDialog(
+        onDismissRequest = onDismiss,
+        solid = true,
+        title = { Text("Add device") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = { ip = it; error = "" },
+                    label = { Text("IP address or CIDR") },
+                    placeholder = { Text("192.168.2.19 or 192.168.2.0/24") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; error = "" },
+                    label = { Text("Friendly name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error.isNotBlank()) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DigitDnsTheme.colors.danger,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (ip.isBlank() || name.isBlank()) {
+                        error = "Enter both a device IP and a friendly name."
+                    } else {
+                        onAdd(ip.trim(), name.trim())
+                    }
+                },
+                enabled = !saving,
+            ) { Text("Add device") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+private fun deviceQueryLabel(
+    device: ClientDeviceDto,
+    approximate: Boolean,
+    unavailable: Boolean,
+): String {
+    if (unavailable) return "— queries"
+    val count = formatCount(device.queries)
+    return "${if (approximate) "~" else ""}$count queries"
+}
+
+/** The key the LAN-device popup's view model is stored under. */
+const val DEVICES_VIEWMODEL_KEY = "client-devices"

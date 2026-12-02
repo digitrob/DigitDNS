@@ -189,7 +189,7 @@ curl -s "https://dns.example.com/<admin-path>/api/v3/clients" \
 
 | Group | Routes |
 | --- | --- |
-| Clients | `GET/POST /api/v3/clients`, `GET/PATCH/PUT/DELETE /api/v3/clients/{id}`, `POST …/clients/{id}/actions/{renew,toggle,add_ip,remove_ip,reset-traffic,regenerate-uuid,regenerate-register-secret}` |
+| Clients | `GET/POST /api/v3/clients`, `GET/PATCH/PUT/DELETE /api/v3/clients/{id}`, `GET …/clients/{id}/devices`, `POST …/clients/{id}/devices/name`, `POST …/clients/{id}/actions/{renew,toggle,add_ip,remove_ip,reset-traffic,regenerate-uuid,regenerate-register-secret}` |
 | Policies | `GET/POST /api/v3/policies` |
 | Custom groups | `GET/POST /api/v3/custom-groups`, `PUT/PATCH/DELETE /api/v3/custom-groups/{id}` |
 | Relay agents | `GET/POST /api/v3/agents`, `PUT/DELETE /api/v3/agents/{id}`, `POST …/{id}/{enable,disable,rotate-key,test}`, `GET …/{id}/key` |

@@ -132,6 +132,7 @@ type UpdateClientRequest struct {
 	CustomPolicies *[]string  `json:"custom_policies"`
 	MaxDevices     *int       `json:"max_devices"`
 	DefaultEgress  *string    `json:"default_egress"`
+	DeviceTracking *string    `json:"device_tracking"`
 
 	// TrafficResetCycle is "", "daily", "weekly" or "monthly". Switching a cycle on
 	// anchors it at the moment of the request, so the first rollover is a whole
@@ -622,6 +623,7 @@ type CreateClientRequest struct {
 	CustomPolicies []string
 	MaxDevices     int
 	DefaultEgress  string
+	DeviceTracking string
 }
 
 // ProvisionClient creates a subscriber account from a full plan in a single write.
@@ -723,6 +725,7 @@ func (s *ClientService) ProvisionClient(req CreateClientRequest) (*database.Clie
 		CustomPolicies: policies,
 		MaxDevices:     database.NormalizeMaxDevices(req.MaxDevices),
 		DefaultEgress:  strings.TrimSpace(req.DefaultEgress),
+		DeviceTracking: func() string { mode, _ := NormalizeDeviceTracking(req.DeviceTracking); return mode }(),
 
 		RegisterSecret: registerSecret,
 
@@ -830,6 +833,13 @@ func (s *ClientService) UpdateClient(id string, req UpdateClientRequest) (*datab
 		}
 		if req.DefaultEgress != nil {
 			client.DefaultEgress = strings.TrimSpace(*req.DefaultEgress)
+		}
+		if req.DeviceTracking != nil {
+			mode, ok := NormalizeDeviceTracking(*req.DeviceTracking)
+			if !ok {
+				return fmt.Errorf("device_tracking must be off, auto or manual")
+			}
+			client.DeviceTracking = mode
 		}
 		if req.MaxDevices != nil {
 			// Clamp on write so a stored record is always in range; the registration

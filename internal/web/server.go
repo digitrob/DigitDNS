@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"digitdns/internal/aggregate"
 	"digitdns/internal/api"
 	"digitdns/internal/core/cache"
 	"digitdns/internal/core/matcher"
@@ -1546,6 +1547,9 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/migrate/undo", ws.requireAuth(ws.handleMigrateUndo))
 	mux.HandleFunc("/api/migrate/report", ws.requireAuth(ws.handleMigrateReport))
 	mux.HandleFunc("/api/clients", ws.requireAuth(ws.agentMutation(ws.handleClients)))
+	mux.HandleFunc("/api/clients/query_counts", ws.requireAuth(ws.handleClientsQueryCounts))
+	mux.HandleFunc("/api/clients/devices", ws.requireAuth(ws.handleClientDevices))
+	mux.HandleFunc("/api/clients/device_name", ws.requireAuth(ws.handleClientDeviceName))
 	mux.HandleFunc("/api/clients/add", ws.requireAuth(ws.agentMutation(ws.handleClientsAdd)))
 	mux.HandleFunc("/api/clients/delete", ws.requireAuth(ws.agentMutation(ws.handleClientsDelete)))
 	mux.HandleFunc("/api/clients/add_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsAddIP)))
@@ -3169,6 +3173,133 @@ func (ws *WebServer) handleStreamRecent(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSONBytes(w, r, http.StatusOK, body, "application/json")
 }
 
+// clientDeviceRow is one LAN device as the panel shows it.
+type clientDeviceRow struct {
+	IP      string `json:"ip"`
+	Name    string `json:"name"`
+	Queries uint64 `json:"queries"`
+}
+
+// handleClientDevices lists the named and observed LAN children of one account.
+// Device identities are the DNS source addresses; the aggregate supplies the
+// selected range's query counts, while the account record holds the names.
+func (ws *WebServer) handleClientDevices(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		httpx.WriteMethodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "id is required")
+		return
+	}
+	window := strings.TrimSpace(r.URL.Query().Get("range"))
+	if window == "" {
+		window = "24h"
+	}
+	client, err := ws.clients.GetClient(id)
+	if err != nil {
+		httpx.WriteClientError(w, err)
+		return
+	}
+	unavailable := false
+	agg := ws.stats.Aggregate()
+	if agg == nil || agg.ClientCountsAnonymized() {
+		unavailable = true
+	}
+	var top aggregate.Top
+	if !unavailable {
+		top, err = agg.TopClients(window)
+		if err != nil {
+			httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	devices := ws.clients.DescribeClientDevices(client, top, unavailable, window)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":                           client.ID,
+		"name":                         client.Name,
+		"range":                        devices.Range,
+		"tracking":                     devices.Tracking,
+		"eligible":                     devices.Eligible,
+		"devices":                      devices.Devices,
+		"seen":                         devices.Seen,
+		"approximate":                  devices.Approximate,
+		"unavailable":                  devices.Unavailable,
+		"proxied_traffic_account_only": true,
+	})
+}
+
+// handleClientDeviceName sets or clears one device's friendly name.
+func (ws *WebServer) handleClientDeviceName(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		httpx.WriteMethodNotAllowed(w, "POST")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		IP   string `json:"ip"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	client, err := ws.clients.SetDeviceName(strings.TrimSpace(req.ID), req.IP, req.Name)
+	if err != nil {
+		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(ws.clients.ViewClient(client))
+}
+
+// handleClientsQueryCounts returns per-account query totals for one of the
+// historical ranges. The aggregate stores a bounded client leaderboard per
+// bucket; QueryCountsByClient maps it to account IDs and reports when the tail
+// was clipped, so the roster can mark a figure approximate instead of claiming
+// an exact zero.
+func (ws *WebServer) handleClientsQueryCounts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		httpx.WriteMethodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	window := strings.TrimSpace(r.URL.Query().Get("range"))
+	if window == "" {
+		window = "24h"
+	}
+	agg := ws.stats.Aggregate()
+	if agg == nil {
+		httpx.WriteJSONError(w, http.StatusServiceUnavailable, "historical statistics are not available on this instance")
+		return
+	}
+	top, err := agg.TopClients(window)
+	if err != nil {
+		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if agg.ClientCountsAnonymized() {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"range":         window,
+			"counts":        map[string]uint64{},
+			"device_counts": map[string]int{},
+			"approximate":   false,
+			"unavailable":   true,
+		})
+		return
+	}
+	counts, approximate := ws.clients.QueryCountsByClient(top)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"range":         window,
+		"counts":        counts,
+		"device_counts": ws.clients.DeviceCountsByClient(top),
+		"approximate":   approximate,
+		"unavailable":   false,
+	})
+}
+
 func (ws *WebServer) handleClients(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method {
@@ -3228,6 +3359,7 @@ func (ws *WebServer) handleClients(w http.ResponseWriter, r *http.Request) {
 			CustomPolicies    []string `json:"custom_policies"`
 			MaxDevices        int      `json:"max_devices"`
 			DefaultEgress     string   `json:"default_egress"`
+			DeviceTracking    string   `json:"device_tracking"`
 			Note              string   `json:"note"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
@@ -3263,6 +3395,7 @@ func (ws *WebServer) handleClients(w http.ResponseWriter, r *http.Request) {
 			CustomPolicies:    req.CustomPolicies,
 			MaxDevices:        req.MaxDevices,
 			DefaultEgress:     req.DefaultEgress,
+			DeviceTracking:    req.DeviceTracking,
 
 			Note: req.Note,
 		})
@@ -3326,11 +3459,24 @@ func (ws *WebServer) handleClientsAddIP(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteJSONError(w, http.StatusBadRequest, "Client ID and IP required")
 		return
 	}
-	if err := ws.clients.SetClientIP(req.ID, req.IP); err != nil {
+	// Append rather than replace: the detail card's "Add IP / CIDR" action is a
+	// list edit, and a CIDR is one entry in that list. AssignClientIP applies the
+	// same host-device cap and cross-account conflict checks as the live log.
+	target, _, err := ws.clients.AssignClientIP(req.ID, req.IP, false)
+	if err != nil {
+		var conflict *service.IPConflictError
+		if errors.As(err, &conflict) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": conflict.Error(),
+				"owner": map[string]string{"id": conflict.OwnerID, "name": conflict.OwnerName},
+			})
+			return
+		}
 		httpx.WriteClientError(w, err)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "client": ws.clients.ViewClient(target)})
 }
 
 // handleClientsAssignIP appends an observed address to a user, or moves it from

@@ -90,6 +90,7 @@ import com.digitrob.digitdns.core.network.ResolutionSettings
 import com.digitrob.digitdns.core.network.normalizedResolutionStrategy
 import com.digitrob.digitdns.ui.components.DigitDnsDropdownMenu
 import com.digitrob.digitdns.ui.components.PanelCard
+import com.digitrob.digitdns.ui.components.rememberStandardStatusPillWidth
 import com.digitrob.digitdns.ui.components.PanelToggle
 import com.digitrob.digitdns.ui.dashboard.resolverExcludedByTransport
 import com.digitrob.digitdns.ui.dashboard.resolverLooksEncrypted
@@ -1083,7 +1084,7 @@ private fun SinkholeGroupRow(
                 text = stringResource(R.string.domains_status_blocked),
                 color = colors.danger,
                 modifier = Modifier.width(rememberDomainStatusPillWidth()),
-                uppercase = false,
+                uppercase = true,
             )
             Spacer(Modifier.width(DomainRowStatusTrailingWidth))
         }
@@ -1345,7 +1346,7 @@ private fun DomainStatusPill(status: DomainStatus, onClick: () -> Unit) {
         modifier = Modifier
             .width(rememberDomainStatusPillWidth())
             .clickable(onClick = onClick),
-        uppercase = status != DomainStatus.BLOCKED,
+        uppercase = true,
     )
 }
 
@@ -1357,16 +1358,7 @@ private fun DomainStatusPill(status: DomainStatus, onClick: () -> Unit) {
  * same right-hand status column as the domain rows it summarises.
  */
 @Composable
-private fun rememberDomainStatusPillWidth(): Dp {
-    val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val labels = DomainStatus.entries.map { stringResource(it.labelRes) }
-    return remember(style, density, labels) {
-        val widest = labels.maxOf { measurer.measure(it, style).size.width }
-        with(density) { widest.toDp() } + 22.dp
-    }
-}
+private fun rememberDomainStatusPillWidth(): Dp = rememberStandardStatusPillWidth()
 
 /**
  * The space a domain row reserves to the right of its status pill: the 8 dp gap

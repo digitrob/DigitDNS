@@ -45,6 +45,7 @@ data class ClientDetailUiState(
     val resetCycle: String = "",
     val note: String = "",
     val maxDevices: String = "",
+    val deviceTracking: String = "",
     val defaultEgress: String = "",
     /** Exits the picker can offer, loaded with the form. */
     val agents: List<RelayAgentInfo> = emptyList(),
@@ -155,6 +156,7 @@ class ClientDetailViewModel @Inject constructor(
                             client.maxDevices == 0 -> "1"
                             else -> client.maxDevices.toString()
                         },
+                        deviceTracking = client.deviceTracking,
                         defaultEgress = client.defaultEgress,
                         expiryField = expiryFieldValue(client.expiresAt),
                         isLoading = false,
@@ -184,6 +186,9 @@ class ClientDetailViewModel @Inject constructor(
     }
     fun onDefaultEgressChange(value: String) = _state.update {
         it.copy(defaultEgress = value, error = null)
+    }
+    fun onDeviceTrackingChange(value: String) = _state.update {
+        it.copy(deviceTracking = value, error = null)
     }
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
@@ -257,6 +262,7 @@ class ClientDetailViewModel @Inject constructor(
                 trafficResetCycle = state.resetCycle,
                 note = state.note.trim(),
                 maxDevices = state.maxDevices.toIntOrNull() ?: -1,
+                deviceTracking = state.deviceTracking,
                 defaultEgress = state.defaultEgress,
             ),
         )
@@ -287,6 +293,7 @@ class ClientDetailViewModel @Inject constructor(
                 note = state.note.trim().takeIf { it != original?.note },
                 maxDevices = (state.maxDevices.toIntOrNull() ?: -1)
                     .takeIf { it != original?.maxDevices },
+                deviceTracking = state.deviceTracking.takeIf { it != original?.deviceTracking },
                 defaultEgress = state.defaultEgress.takeIf { it != original?.defaultEgress },
             ),
         )

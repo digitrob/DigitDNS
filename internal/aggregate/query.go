@@ -384,6 +384,30 @@ func (a *Aggregator) Top(window, dimension string, limit int) (Top, error) {
 	if !validTopDimension(dimension) {
 		return Top{}, ErrInvalidDimension
 	}
+	return a.top(window, dimension, limit)
+}
+
+// TopClients returns the complete bounded per-client leaderboard for a range.
+//
+// The dashboard asks for the top ten; the Users page needs every client the
+// aggregate retained, up to the configured TopClients bound. A client outside
+// that bound is reported through Top.Other and the caller marks the result
+// approximate rather than inventing an exact zero.
+func (a *Aggregator) TopClients(window string) (Top, error) {
+	limit := a.cfg.TopClients
+	if limit <= 0 {
+		limit = defaultTopClients
+	}
+	return a.top(window, "client", limit)
+}
+
+// ClientCountsAnonymized reports whether stored client keys are hashes rather
+// than addresses. Per-account counts cannot be attributed in that mode.
+func (a *Aggregator) ClientCountsAnonymized() bool {
+	return a.cfg.AnonymizeClients
+}
+
+func (a *Aggregator) top(window, dimension string, limit int) (Top, error) {
 	key := fmt.Sprintf("top:%s:%s:%d", window, dimension, limit)
 	if v, ok := a.cacheGet(key); ok {
 		return withoutCacheUpstream(v.(Top)), nil

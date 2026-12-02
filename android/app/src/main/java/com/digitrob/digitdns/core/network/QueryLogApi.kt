@@ -51,6 +51,7 @@ data class QueryLogItemDto(
     val timestamp: String = "",
     @SerialName("client_ip") val clientIp: String = "",
     @SerialName("account_name") val accountName: String = "",
+    @SerialName("device_name") val deviceName: String = "",
     val domain: String = "",
     val protocol: String = "",
     @SerialName("rule_matched") val ruleMatched: String = "",

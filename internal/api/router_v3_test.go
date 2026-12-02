@@ -1199,3 +1199,48 @@ func TestV3ClientDTOIncludesDefaultEgress(t *testing.T) {
 		t.Fatalf("default_egress = %q, want the stored value", dto.DefaultEgress)
 	}
 }
+
+func TestV3_ClientDevicesListAndRename(t *testing.T) {
+	apiInst, _, _, cleanup := setupTestAPI(t)
+	defer cleanup()
+	mux := http.NewServeMux()
+	apiInst.RegisterRoutes(mux)
+	key := "digitdns_live_testkey123"
+
+	client, err := apiInst.clients.ProvisionClient(service.CreateClientRequest{
+		Name:           "LAN",
+		IPs:            []string{"192.168.90.0/24"},
+		DeviceTracking: service.DeviceTrackingManual,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionClient: %v", err)
+	}
+
+	w := v3Request(mux, http.MethodPost, "/api/v3/clients/"+client.ID+"/devices/name", key,
+		map[string]any{"ip": "192.168.90.19", "name": "MacBook"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("rename device = %d — %s", w.Code, w.Body.String())
+	}
+
+	w = v3Request(mux, http.MethodGet, "/api/v3/clients/"+client.ID+"/devices?range=24h", key, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("devices = %d — %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Eligible bool   `json:"eligible"`
+		Tracking string `json:"tracking"`
+		Devices  []struct {
+			IP   string `json:"ip"`
+			Name string `json:"name"`
+		} `json:"devices"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !body.Eligible || body.Tracking != service.DeviceTrackingManual {
+		t.Errorf("eligible/tracking = %v/%q", body.Eligible, body.Tracking)
+	}
+	if len(body.Devices) != 1 || body.Devices[0].IP != "192.168.90.19" || body.Devices[0].Name != "MacBook" {
+		t.Errorf("devices = %+v, want the named device", body.Devices)
+	}
+}

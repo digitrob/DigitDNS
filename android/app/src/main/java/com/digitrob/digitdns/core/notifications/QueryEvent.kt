@@ -17,6 +17,8 @@ data class QueryEvent(
     val timestamp: String = "",
     @SerialName("client_ip") val clientIp: String = "",
     @SerialName("account_name") val accountName: String = "",
+    /** Operator's friendly name for this account's LAN device, when one is set. */
+    @SerialName("device_name") val deviceName: String = "",
     /** "UDP", "TCP", "DoT" or "DoH". */
     val protocol: String = "",
     val domain: String = "",

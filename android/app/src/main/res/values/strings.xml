@@ -323,7 +323,7 @@
     <string name="domains_remove_title">Remove %1$s?</string>
     <string name="domains_remove_body">The domain is removed from the routing lists.</string>
     <string name="domains_status_proxy">Proxy</string>
-    <string name="domains_status_blocked">Blocked</string>
+    <string name="domains_status_blocked">Block</string>
     <string name="domains_status_paused">Paused</string>
     <string name="domains_status_direct">Direct</string>
     <string name="domains_sort_added_desc">Added (newest)</string>

@@ -586,6 +586,36 @@
           "max_devices": {
             "type": "integer"
           },
+          "device_tracking": {
+            "type": "string",
+            "enum": [
+              "",
+              "off",
+              "auto",
+              "manual"
+            ],
+            "description": "Stored LAN-device policy. Empty uses the server default: automatic for a small LAN, off for a single address or a large range."
+          },
+          "device_tracking_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "auto",
+              "manual"
+            ],
+            "description": "Resolved policy after applying the account default."
+          },
+          "device_eligible": {
+            "type": "boolean",
+            "description": "True when the account covers a CIDR or multiple addresses and can have a LAN-device list."
+          },
+          "device_names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Operator-assigned friendly names, keyed by source IP."
+          },
           "register_secret": {
             "type": "string"
           },
@@ -676,6 +706,16 @@
           "max_devices": {
             "type": "integer"
           },
+          "device_tracking": {
+            "type": "string",
+            "enum": [
+              "",
+              "off",
+              "auto",
+              "manual"
+            ],
+            "description": "LAN-device policy: empty for the server default, or off/auto/manual."
+          },
           "default_egress": {
             "type": "string",
             "description": "Fallback exit when no domain override or service default applies: \"\" for This Server, an agent ID, or \"egress:<id>\"."
@@ -720,6 +760,16 @@
           },
           "max_devices": {
             "type": "integer"
+          },
+          "device_tracking": {
+            "type": "string",
+            "enum": [
+              "",
+              "off",
+              "auto",
+              "manual"
+            ],
+            "description": "LAN-device policy: empty for the server default, or off/auto/manual."
           },
           "default_egress": {
             "type": "string",
@@ -1405,6 +1455,90 @@
             "description": "image pulls and recreates the container; binary swaps the running binary until the next recreate."
           }
         }
+      },
+      "ClientDevice": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "queries": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ClientDevices": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "range": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d",
+              "90d"
+            ]
+          },
+          "tracking": {
+            "type": "string",
+            "enum": [
+              "off",
+              "auto",
+              "manual"
+            ]
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientDevice"
+            }
+          },
+          "seen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientDevice"
+            }
+          },
+          "approximate": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "type": "boolean"
+          },
+          "proxied_traffic_account_only": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeviceNameRequest": {
+        "type": "object",
+        "required": [
+          "ip",
+          "name"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Blank clears the friendly name."
+          }
+        }
       }
     }
   },
@@ -1793,6 +1927,78 @@
         },
         "description": "Creates a client. The body may set a UUID, name, quota, absolute expiry, allowed addresses and custom policies; omitted fields take the server defaults.",
         "operationId": "postClients"
+      }
+    },
+    "/api/v3/clients/query_counts": {
+      "get": {
+        "tags": [
+          "clients"
+        ],
+        "summary": "Per-client query counts for a range",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "range": {
+                      "type": "string"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                      }
+                    },
+                    "device_counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "Devices found for each account in the selected range, including named and observed addresses."
+                    },
+                    "approximate": {
+                      "type": "boolean"
+                    },
+                    "unavailable": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "description": "Returns per-account query totals for one historical range. The aggregate keeps a bounded client leaderboard, so approximate is true when its tail was clipped; unavailable is true when history is disabled or client anonymisation prevents attribution.",
+        "operationId": "getClientQueryCounts"
       }
     },
     "/api/v3/clients/{id}": {
@@ -5749,6 +5955,126 @@
             }
           }
         }
+      }
+    },
+    "/api/v3/clients/{id}/devices": {
+      "get": {
+        "tags": [
+          "clients"
+        ],
+        "summary": "List LAN devices for a client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d",
+                "90d"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDevices"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "description": "Returns the named and observed LAN devices for one account and historical range. Named devices are listed first. Proxied traffic remains account-level.",
+        "operationId": "getClientDevices"
+      }
+    },
+    "/api/v3/clients/{id}/devices/name": {
+      "post": {
+        "tags": [
+          "clients"
+        ],
+        "summary": "Set or clear a LAN device name",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceNameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "client": {
+                      "$ref": "#/components/schemas/Client"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "description": "Assigns a friendly name to one source address, or clears it with an empty name. The address must be covered by the account.",
+        "operationId": "renameClientDevice"
       }
     }
   }

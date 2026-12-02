@@ -63,6 +63,8 @@ func fillClient(t *testing.T, c *Client) {
 			fv.SetFloat(float64(n) + 0.25)
 		case f.Type.Kind() == reflect.Bool:
 			fv.SetBool(true)
+		case f.Type == reflect.TypeFor[map[string]string]():
+			fv.Set(reflect.ValueOf(map[string]string{"192.0.2.10": "Laptop"}))
 		default:
 			t.Fatalf("Client.%s is a %s, a type this test cannot fill.\n"+
 				"Teach fillClient about it, then make sure the codec carries it: %s",

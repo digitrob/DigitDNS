@@ -29,6 +29,9 @@ interface ClientsApi {
         @Query("cursor") cursor: String? = null,
     ): ClientListResponse
 
+    @GET("clients/query_counts")
+    suspend fun queryCounts(@Query("range") range: String): ClientQueryCountsDto
+
     @GET("clients/{id}")
     suspend fun get(@Path("id") id: String): ClientDto
 
@@ -52,6 +55,20 @@ interface ClientsApi {
         @Path("action") action: String,
         @Body body: ClientActionBody = ClientActionBody(),
     ): ClientActionResponse
+
+    /** LAN devices for one account and one historical range. */
+    @GET("clients/{id}/devices")
+    suspend fun devices(
+        @Path("id") id: String,
+        @Query("range") range: String,
+    ): ClientDevicesDto
+
+    /** Set or clear one LAN device's friendly name. */
+    @POST("clients/{id}/devices/name")
+    suspend fun renameDevice(
+        @Path("id") id: String,
+        @Body body: DeviceNameRequest,
+    ): DeviceNameResponse
 }
 
 @Serializable
@@ -70,6 +87,10 @@ data class ClientDto(
     val note: String = "",
     @SerialName("custom_policies") val customPolicies: List<String> = emptyList(),
     @SerialName("max_devices") val maxDevices: Int = 0,
+    @SerialName("device_tracking") val deviceTracking: String = "",
+    @SerialName("device_tracking_mode") val deviceTrackingMode: String = "",
+    @SerialName("device_eligible") val deviceEligible: Boolean = false,
+    @SerialName("device_names") val deviceNames: Map<String, String> = emptyMap(),
     @SerialName("default_egress") val defaultEgress: String = "",
     @SerialName("register_secret") val registerSecret: String = "",
     @SerialName("total_queries") val totalQueries: Long = 0,
@@ -96,6 +117,7 @@ data class ClientCreateRequest(
     @SerialName("custom_policies") val customPolicies: List<String> = emptyList(),
     val note: String = "",
     @SerialName("max_devices") val maxDevices: Int = 0,
+    @SerialName("device_tracking") val deviceTracking: String = "",
     @SerialName("default_egress") val defaultEgress: String = "",
 )
 
@@ -119,6 +141,7 @@ data class ClientUpdateRequest(
     val enabled: Boolean? = null,
     @SerialName("validity_days_add") val validityDaysAdd: Int? = null,
     @SerialName("max_devices") val maxDevices: Int? = null,
+    @SerialName("device_tracking") val deviceTracking: String? = null,
     @SerialName("default_egress") val defaultEgress: String? = null,
 )
 
@@ -138,4 +161,48 @@ data class ClientActionResponse(
     val reset: Boolean = false,
     val uuid: String = "",
     @SerialName("register_secret") val registerSecret: String = "",
+)
+
+/** Per-account query totals for one historical range. */
+@Serializable
+data class ClientQueryCountsDto(
+    val range: String = "",
+    val counts: Map<String, Long> = emptyMap(),
+    @SerialName("device_counts") val deviceCounts: Map<String, Int> = emptyMap(),
+    val approximate: Boolean = false,
+    val unavailable: Boolean = false,
+)
+
+/** One device row inside the LAN-device popup. */
+@Serializable
+data class ClientDeviceDto(
+    val ip: String = "",
+    val name: String = "",
+    val queries: Long = 0,
+)
+
+/** The LAN-device roster for one account and range. */
+@Serializable
+data class ClientDevicesDto(
+    val id: String = "",
+    val name: String = "",
+    val range: String = "",
+    val tracking: String = "",
+    val eligible: Boolean = false,
+    val devices: List<ClientDeviceDto> = emptyList(),
+    val seen: List<ClientDeviceDto> = emptyList(),
+    val approximate: Boolean = false,
+    val unavailable: Boolean = false,
+    @SerialName("proxied_traffic_account_only") val proxiedTrafficAccountOnly: Boolean = true,
+)
+
+@Serializable
+data class DeviceNameRequest(
+    val ip: String,
+    val name: String,
+)
+
+@Serializable
+data class DeviceNameResponse(
+    val success: Boolean = false,
 )

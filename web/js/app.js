@@ -638,6 +638,17 @@ function isProbablyIP(value) {
   return value.includes(':') && /^[0-9a-fA-F:.]+$/.test(value) && !value.includes(':::');
 }
 
+// A host address or a CIDR prefix. The server normalises both, so this only
+// catches obvious typos before the request; the mask length is checked against
+// the address family so "192.168.2.0/64" is refused here as well.
+function isProbablyIPOrCIDR(value) {
+  if (!value.includes('/')) return isProbablyIP(value);
+  const parts = value.split('/');
+  if (parts.length !== 2 || !isProbablyIP(parts[0]) || !/^\d{1,3}$/.test(parts[1])) return false;
+  const bits = Number(parts[1]);
+  return parts[0].includes(':') ? bits >= 0 && bits <= 128 : bits >= 0 && bits <= 32;
+}
+
 // Init when DOM is loaded
 document.addEventListener('submit', (e) => {
   const id = e && e.target && e.target.id;
@@ -1045,7 +1056,7 @@ function hideChangePwdModal() {
 // button whenever the modal is forced, and modalCloseControl below returns null for a hidden
 // control — so Escape is a no-op in exactly the mode where cancelling is not offered, and the
 // two can never drift apart.
-const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
+const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'client-devices-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
 
 // Every one of these modals is shown and hidden by toggling .hidden, so reading the class is
 // both the truth and cheap enough for a keydown handler.
@@ -8853,6 +8864,24 @@ function protocolLabel(protocol) {
   }
 }
 
+// A device name is operator metadata on the account that owns the address. The
+// query carries the account name, and the account record carries the device
+// names, so the row can show the friendly label without a second request. The
+// account name is matched first; the plain IP lookup is a fallback for the
+// moment after an address is moved between accounts.
+function clientDeviceNameForIP(ip, accountName) {
+  if (!ip || !clientsDataCache) return '';
+  const clients = Array.isArray(clientsDataCache.clients) ? clientsDataCache.clients : [];
+  let fallback = '';
+  for (const c of clients) {
+    const names = c.device_names;
+    if (!names || typeof names !== 'object' || !names[ip]) continue;
+    if (accountName && c.name === accountName) return names[ip];
+    if (!fallback) fallback = names[ip];
+  }
+  return fallback;
+}
+
 // queryRowHTML renders one query into the eight cells of the stream table. Everything that
 // came off the wire is escaped — the row reaches the DOM through innerHTML, and a domain is
 // whatever a client asked this resolver to look up.
@@ -8933,8 +8962,13 @@ function queryRowHTML(q) {
   // innerHTML — so the value is treated as data, not markup, rather than relying on
   // every producer upstream to have parsed it first.
   const clientRegistered = !!accountName && accountName !== 'Public';
+  const deviceName = clientRegistered
+    ? (q.device_name || clientDeviceNameForIP(clientIP, accountName))
+    : '';
   const clientText = clientRegistered
-    ? `<span class="text-cyan-400 font-bold font-mono text-xs leading-tight truncate">${escapeHTML(accountName)}</span><span class="text-[10px] text-slate-400 font-mono truncate">${escapeHTML(clientIP)}</span>`
+    ? (deviceName
+      ? `<span class="text-cyan-400 font-bold font-mono text-xs leading-tight truncate" title="LAN device">${escapeHTML(deviceName)}</span><span class="text-[10px] text-slate-400 font-mono truncate">${escapeHTML(accountName)} · ${escapeHTML(clientIP)}</span>`
+      : `<span class="text-cyan-400 font-bold font-mono text-xs leading-tight truncate">${escapeHTML(accountName)}</span><span class="text-[10px] text-slate-400 font-mono truncate">${escapeHTML(clientIP)}</span>`)
     : `<span class="text-slate-300 font-mono text-xs leading-tight truncate">${escapeHTML(clientIP)}</span><span class="text-[10px] text-slate-500 font-mono">Unregistered</span>`;
   const clientActionLabel = clientRegistered
     ? `Manage client ${escapeHTML(accountName)} (${escapeHTML(clientIP)})`
@@ -9286,8 +9320,10 @@ async function openClientAssignPicker() {
   closeClientIpModal();
   const title = document.getElementById('client-assign-title');
   const subtitle = document.getElementById('client-assign-subtitle');
-  if (title) title.textContent = clientIpAction.registered ? 'Move IP to user' : 'Add IP to user';
+  if (title) title.textContent = clientIpAction.registered ? 'Move IP to user' : 'Add IP / CIDR to user';
   if (subtitle) subtitle.textContent = `${clientIpAction.ip}${clientIpAction.registered && clientIpAction.name ? ' · currently ' + clientIpAction.name : ''}`;
+  const address = document.getElementById('client-assign-address');
+  if (address) address.value = clientIpAction.ip || '';
   const search = document.getElementById('client-assign-search');
   if (search) search.value = '';
   const status = document.getElementById('client-assign-status');
@@ -9297,29 +9333,41 @@ async function openClientAssignPicker() {
 }
 
 async function assignClientToUser(id, name) {
-  if (!id || !clientIpAction.ip) return;
-  if (clientIpAction.registered && clientIpAction.name === name) {
-    const status = document.getElementById('client-assign-status');
+  if (!id) return;
+  const addressInput = document.getElementById('client-assign-address');
+  const address = (addressInput ? addressInput.value : clientIpAction.ip || '').trim();
+  const status = document.getElementById('client-assign-status');
+  if (!address) {
+    if (status) status.textContent = 'Enter an address or CIDR range.';
+    return;
+  }
+  if (!isProbablyIPOrCIDR(address)) {
+    if (status) status.textContent = 'That is not an IP or CIDR range.';
+    return;
+  }
+  // Only the observed address can be "moved" from its current owner. A range the
+  // operator typed is a new entry on the target account.
+  const moving = clientIpAction.registered && address === clientIpAction.ip;
+  if (moving && clientIpAction.name === name) {
     if (status) status.textContent = 'Already assigned to this user.';
     return;
   }
-  if (clientIpAction.registered) {
+  if (moving) {
     const ok = await confirmAction({
       destructive: true,
-      title: `Move ${clientIpAction.ip}?`,
+      title: `Move ${address}?`,
       hint: 'THIS CHANGES THE ACCOUNT AND DEVICE ACCESS',
-      message: `Move ${clientIpAction.ip} from ${clientIpAction.name || 'the current user'} to ${name}?\n\nThe old account loses this address immediately and the new account starts being billed for its queries.`,
+      message: `Move ${address} from ${clientIpAction.name || 'the current user'} to ${name}?\n\nThe old account loses this address immediately and the new account starts being billed for its queries.`,
       confirmText: 'MOVE',
     });
     if (!ok) return;
   }
-  const status = document.getElementById('client-assign-status');
   if (status) status.textContent = 'Saving…';
   try {
     const res = await fetch(api('/api/clients/assign_ip'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
-      body: JSON.stringify({ id, ip: clientIpAction.ip, move: clientIpAction.registered }),
+      body: JSON.stringify({ id, ip: address, move: moving }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -9330,7 +9378,7 @@ async function assignClientToUser(id, name) {
       }
       return;
     }
-    const ip = clientIpAction.ip;
+    const ip = address;
     closeClientAssignModal();
     closeClientIpModal();
     showToast(`${ip} assigned to ${name}`, 'success');
@@ -18795,6 +18843,64 @@ function renderDiagnosticsReport(rep) {
 // =======================================================
 let clientsDataCache = null;
 
+// The Users table can show query counts for one historical range instead of the
+// lifetime total. The aggregate keeps a bounded client leaderboard per bucket,
+// so a clipped tail is marked approximate rather than presented as an exact zero.
+const CLIENT_QUERY_RANGES = ['1h', '24h', '7d', '30d', '90d'];
+let clientQueryRange = '24h';
+let clientQueryCounts = null;
+let clientDeviceCounts = null;
+let clientQueryCountsApproximate = false;
+let clientQueryCountsUnavailable = false;
+let clientQueryCountsRequest = 0;
+
+function updateClientRangeChips() {
+  document.querySelectorAll('[data-client-range]').forEach((btn) => {
+    const active = btn.dataset.clientRange === clientQueryRange;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.className = active
+      ? 'px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 transition'
+      : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition';
+  });
+  const header = document.getElementById('clients-queries-header');
+  if (header) header.textContent = `QUERIES · ${clientQueryRange}`;
+}
+
+async function loadClientQueryCounts(render = true) {
+  const range = clientQueryRange;
+  const seq = ++clientQueryCountsRequest;
+  try {
+    const res = await fetch(api(`/api/clients/query_counts?range=${encodeURIComponent(range)}`), {
+      headers: { 'Authorization': `Bearer ${authToken}` },
+    });
+    if (res.status === 401) {
+      redirectToLogin();
+      return;
+    }
+    if (!res.ok) throw new Error('query counts unavailable');
+    const data = await res.json();
+    if (seq !== clientQueryCountsRequest) return;
+    clientQueryCounts = data.counts && typeof data.counts === 'object' ? data.counts : {};
+    clientDeviceCounts = data.device_counts && typeof data.device_counts === 'object' ? data.device_counts : null;
+    clientQueryCountsApproximate = data.approximate === true;
+    clientQueryCountsUnavailable = data.unavailable === true;
+  } catch (e) {
+    if (seq !== clientQueryCountsRequest) return;
+    clientQueryCounts = null;
+    clientDeviceCounts = null;
+    clientQueryCountsApproximate = false;
+    clientQueryCountsUnavailable = true;
+  }
+  if (render && clientsDataCache) renderClientsView(clientsDataCache);
+}
+
+function setClientQueryRange(range) {
+  if (!CLIENT_QUERY_RANGES.includes(range) || range === clientQueryRange) return;
+  clientQueryRange = range;
+  updateClientRangeChips();
+  loadClientQueryCounts(true);
+}
+
 // clientsPanelMessage paints a full-width notice into the client grid, in the same shape as the
 // two empty states renderClientsList already draws. `body` is markup the caller has escaped —
 // there is one caller that interpolates a server string and it wraps it in escapeHTML.
@@ -18862,7 +18968,12 @@ async function loadClientEgressOptions() {
 
 async function loadClients() {
   if (!authToken) return;
-  await loadClientEgressOptions();
+  // Neither the egress pickers nor the range counts are needed to paint the
+  // roster. Start both alongside the client request so opening or refreshing the
+  // page shows the list as soon as /api/clients answers. The option loader already
+  // repopulates an open picker when it lands late.
+  loadClientEgressOptions();
+  const countsPromise = loadClientQueryCounts(false);
 
   // Only when the grid holds no subscriber cards — the first load, or a retry after one that
   // failed. loadClients also runs after every mutation, and flashing the whole grid away each
@@ -18893,9 +19004,15 @@ async function loadClients() {
     }
 
     clientsDataCache = await res.json();
+    // Paint the rows first; counts fill in when their request lands. This is the
+    // difference between a list that appears with the page and one that waits on
+    // a second endpoint before showing anything.
     renderClientsView(clientsDataCache);
     // Client IP bindings feed the DoQ IP allowlist counts shown in Settings.
     refreshTransportView();
+    countsPromise.then(() => {
+      if (clientsDataCache) renderClientsView(clientsDataCache);
+    });
   } catch (e) {
     console.error('Failed to load clients:', e);
     clientsPanelMessage('wifi-off', 'Could not reach the server',
@@ -19123,9 +19240,20 @@ function renderClientsView(data) {
       }
     }
 
-    const queriesText = (typeof c.total_queries === 'number' && isFinite(c.total_queries))
-      ? c.total_queries.toLocaleString()
-      : '—';
+    let queriesText = '—';
+    let queriesTitle = 'Historical query counts are unavailable.';
+    if (clientQueryCountsUnavailable) {
+      queriesTitle = 'Historical query counts are unavailable on this server.';
+    } else if (clientQueryCounts && Object.prototype.hasOwnProperty.call(clientQueryCounts, c.id)) {
+      const rangeCount = Number(clientQueryCounts[c.id]);
+      const safeCount = Number.isFinite(rangeCount) ? rangeCount : 0;
+      queriesText = `${clientQueryCountsApproximate ? '~' : ''}${safeCount.toLocaleString()}`;
+      queriesTitle = clientQueryCountsApproximate
+        ? `Queries in the last ${clientQueryRange} (approximate: the stored client leaderboard was clipped)`
+        : `Queries in the last ${clientQueryRange}`;
+    } else {
+      queriesTitle = `No ${clientQueryRange} query count is available for this user.`;
+    }
 
     // Two bugs lived on this one line. Go marshals a never-set time.Time as
     // "0001-01-01T00:00:00Z", which is a perfectly truthy string, so a subscriber who
@@ -19144,7 +19272,13 @@ function renderClientsView(data) {
         <div class="clients-cell">
           <div class="clients-cell-main flex items-center justify-between gap-2 min-w-0 w-full">
             <button type="button" class="client-open-btn min-w-0 max-w-full truncate text-start text-xs font-bold text-slate-100 hover:text-cyan-300 transition" data-id="${escapeHTML(c.id)}" title="Open ${escapeHTML(c.name)}">${escapeHTML(c.name)}</button>
-            <span class="shrink-0">${statusBadge}</span>
+            <!-- The device icon sits immediately left of a fixed-width status
+                 slot. The slot absorbs ACTIVE / EXPIRED / DISABLED / NO QUOTA
+                 without moving the icon as the label changes width. -->
+            <span class="flex items-center gap-1.5 shrink-0">
+              ${clientDeviceButtonHTML(c, 'p-1')}
+              <span class="clients-status-slot">${statusBadge}</span>
+            </span>
           </div>
           <div class="clients-cell-sub text-[10px] text-slate-500 font-mono truncate" title="ID: ${escapeHTML(c.id)} · UUID: ${escapeHTML(c.uuid)} · Token: ${escapeHTML(c.token)}">
             ID: <span class="text-amber-300">${escapeHTML(c.id)}</span> · UUID: <span class="text-cyan-300">${escapeHTML(c.uuid || 'N/A')}</span>
@@ -19167,7 +19301,7 @@ function renderClientsView(data) {
         </div>
       </td>
       <td class="clients-col-queries py-2.5 px-3 text-center text-cyan-300 font-bold">
-        <div class="clients-cell"><div class="clients-cell-main">${escapeHTML(queriesText)}</div></div>
+        <div class="clients-cell"><div class="clients-cell-main" title="${escapeHTML(queriesTitle)}">${escapeHTML(queriesText)}</div></div>
       </td>
       <td class="clients-col-seen py-2.5 px-3 text-center text-slate-400">
         <div class="clients-cell"><div class="clients-cell-main" title="${escapeHTML(lastSeenTitle)}">${escapeHTML(lastSeenText)}</div></div>
@@ -19249,6 +19383,218 @@ function closeClientRowMenu() {
   if (clientRowMenuTrigger) {
     clientRowMenuTrigger.setAttribute('aria-expanded', 'false');
     clientRowMenuTrigger = null;
+  }
+}
+
+// A LAN account gets a small device icon in its action group. The badge is the
+// number of devices FOUND in the selected range (named plus observed newly seen
+// addresses), not merely the number of friendly names. The query-count response
+// carries the per-account counts so the badge can paint without opening the card.
+function clientDeviceButtonHTML(c, sizeClass) {
+  if (!c || !c.device_eligible || c.device_tracking_mode === 'off') return '';
+  const named = c.device_names && typeof c.device_names === 'object' ? Object.keys(c.device_names).length : 0;
+  const found = clientDeviceCounts && Object.prototype.hasOwnProperty.call(clientDeviceCounts, c.id)
+    ? Number(clientDeviceCounts[c.id])
+    : named;
+  const safeFound = Number.isFinite(found) && found > 0 ? found : 0;
+  const badge = safeFound > 0 ? `<span class="text-[9px] font-bold leading-none">${escapeHTML(String(safeFound))}</span>` : '';
+  return `<button class="client-devices-btn inline-flex items-center justify-center gap-0.5 ${escapeHTML(sizeClass)} rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="LAN devices (${escapeHTML(String(safeFound))} found)" aria-label="LAN devices">
+    <i data-feather="monitor" class="w-3.5 h-3.5"></i>${badge}
+  </button>`;
+}
+
+let clientDevicesId = null;
+let clientDevicesBusy = false;
+let clientDevicesData = null;
+// Named devices show a pencil; only the row currently being renamed renders an
+// input. Unnamed (auto-discovered) devices keep the inline name field.
+let clientDeviceEditing = new Set();
+
+function closeClientDevices() {
+  document.getElementById('client-devices-modal')?.classList.add('hidden');
+  clientDevicesId = null;
+  clientDeviceEditing.clear();
+}
+
+function clientDevicesRange() {
+  return typeof clientQueryRange === 'string' && clientQueryRange ? clientQueryRange : '24h';
+}
+
+async function openClientDevices(id) {
+  const modal = document.getElementById('client-devices-modal');
+  const body = document.getElementById('client-devices-body');
+  if (!modal || !body) return;
+  clientDevicesId = id;
+  clientDevicesData = null;
+  clientDeviceEditing.clear();
+  body.innerHTML = '<div class="text-xs text-slate-400 py-8 text-center">Loading LAN devices…</div>';
+  modal.classList.remove('hidden');
+  safeFeatherReplace();
+  await loadClientDevices();
+}
+
+async function loadClientDevices() {
+  const id = clientDevicesId;
+  if (!id || clientDevicesBusy) return;
+  const body = document.getElementById('client-devices-body');
+  if (!body) return;
+  clientDevicesBusy = true;
+  try {
+    const res = await fetch(api(`/api/clients/devices?id=${encodeURIComponent(id)}&range=${encodeURIComponent(clientDevicesRange())}`), {
+      headers: { 'Authorization': `Bearer ${authToken}` }
+    });
+    if (!res.ok) {
+      body.innerHTML = `<div class="text-xs text-red-400 py-6 text-center">${escapeHTML(await errorMessage(res, 'Could not load LAN devices'))}</div>`;
+      return;
+    }
+    const data = await res.json();
+    if (clientDevicesId !== id) return;
+    clientDevicesData = data;
+    body.innerHTML = renderClientDevicesCard(data);
+    safeFeatherReplace(body);
+  } catch (err) {
+    body.innerHTML = `<div class="text-xs text-red-400 py-6 text-center">${escapeHTML('Could not load LAN devices: ' + (err && err.message ? err.message : 'unexpected error'))}</div>`;
+  } finally {
+    clientDevicesBusy = false;
+  }
+}
+
+function deviceQueryText(count, approximate, unavailable) {
+  if (unavailable) return '—';
+  const n = typeof count === 'number' && isFinite(count) ? count : 0;
+  return `${approximate ? '~' : ''}${n.toLocaleString()}`;
+}
+
+function renderClientDevicesCard(data) {
+  const range = escapeHTML(data.range || '24h');
+  const chip = (value, label) => (value === data.range
+    ? `<button type="button" class="px-2 py-0.5 rounded-md text-[10px] font-bold border transition bg-cyan-500/20 text-cyan-300 border-cyan-500/40" data-device-range="${escapeHTML(value)}">${label}</button>`
+    : `<button type="button" class="px-2 py-0.5 rounded-md text-[10px] font-bold border transition bg-slate-900 text-slate-400 border-slate-800 hover:text-cyan-300" data-device-range="${escapeHTML(value)}">${label}</button>`);
+  const chips = `<div class="flex items-center gap-1">${chip('1h','1h')}${chip('24h','24h')}${chip('7d','7d')}${chip('30d','30d')}${chip('90d','90d')}</div>`;
+  const head = `
+    <div class="flex items-center justify-between gap-2 mb-2">
+      <div class="min-w-0">
+        <div class="text-xs font-bold text-white truncate">${escapeHTML(data.name || '')}</div>
+        <div class="text-[10px] text-slate-500">Queries per device · ${range}</div>
+      </div>
+      ${chips}
+    </div>
+    <p class="text-[10px] text-slate-500 mb-3">Proxied traffic stays counted for the whole account, because the LAN shares the router's address.</p>`;
+
+  if (!data.eligible) {
+    return head + '<div class="text-xs text-slate-400 py-6 text-center">This account has a single address, so it has no LAN device list.</div>';
+  }
+  if (data.tracking === 'off') {
+    return head + '<div class="text-xs text-slate-400 py-6 text-center">LAN device tracking is off. Turn it on in Edit User.</div>';
+  }
+
+  const devices = Array.isArray(data.devices) ? data.devices : [];
+  const deviceRows = devices.length === 0
+    ? '<tr><td colspan="4" class="py-6 text-center text-slate-500">No devices yet. Add one below.</td></tr>'
+    : devices.map((d) => {
+      const named = !!(d.name && String(d.name).trim());
+      const editing = named && clientDeviceEditing.has(d.ip);
+      let nameCell;
+      if (named && !editing) {
+        nameCell = `<span class="text-slate-100 font-semibold device-name-text" title="${escapeHTML(d.name)}">${escapeHTML(d.name)}</span>`;
+      } else {
+        nameCell = `<input type="text" class="panel-field w-full min-w-0 text-[11px] py-1" data-device-name-input="${escapeHTML(d.ip)}" value="${escapeHTML(d.name || '')}" placeholder="Add friendly name" maxlength="80" title="${escapeHTML(d.name || 'Add friendly name')}">`;
+      }
+      let actions;
+      if (named && !editing) {
+        actions = `
+          <button type="button" class="text-slate-400 hover:text-cyan-300 p-1 rounded hover:bg-cyan-500/10" data-device-edit="${escapeHTML(d.ip)}" title="Rename device" aria-label="Rename device"><i data-feather="edit-2" class="w-3.5 h-3.5"></i></button>
+          <button type="button" class="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10" data-device-remove="${escapeHTML(d.ip)}" title="Remove device" aria-label="Remove device"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`;
+      } else {
+        actions = `
+          <button type="button" class="text-emerald-400 hover:text-emerald-300 p-1 rounded hover:bg-emerald-500/10" data-device-save="${escapeHTML(d.ip)}" title="Save name" aria-label="Save name"><i data-feather="check" class="w-3.5 h-3.5"></i></button>
+          ${editing ? `<button type="button" class="text-slate-500 hover:text-slate-300 p-1 rounded hover:bg-slate-800" data-device-cancel="${escapeHTML(d.ip)}" title="Cancel" aria-label="Cancel rename"><i data-feather="x" class="w-3.5 h-3.5"></i></button>` : ''}
+          <button type="button" class="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10" data-device-remove="${escapeHTML(d.ip)}" title="Remove device" aria-label="Remove device"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`;
+      }
+      return `<tr>
+        <td class="py-2 px-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-feather="monitor" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+            ${nameCell}
+          </div>
+        </td>
+        <td class="py-2 px-3 text-cyan-300 whitespace-nowrap" title="${escapeHTML(d.ip)}">${escapeHTML(d.ip)}</td>
+        <td class="py-2 px-3 text-slate-200 text-end whitespace-nowrap">${deviceQueryText(d.queries, data.approximate, data.unavailable)}</td>
+        <td class="py-2 px-3">
+          <div class="flex items-center justify-end gap-0.5">${actions}</div>
+        </td>
+      </tr>`;
+    }).join('');
+
+  let seen = '';
+  if (data.tracking === 'manual' && Array.isArray(data.seen) && data.seen.length > 0) {
+    seen = `
+      <div class="mt-4">
+        <div class="text-[10px] font-semibold text-slate-400 uppercase mb-1.5">Seen on this LAN</div>
+        <div class="rounded-xl border border-slate-800 overflow-hidden overflow-x-auto">
+          <table class="proxied-table device-table w-full text-start border-collapse text-xs font-mono">
+            <thead class="bg-slate-950/80 text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2 px-3 text-start">IP ADDRESS</th>
+                <th class="py-2 px-3 text-end">QUERIES · ${range}</th>
+                <th class="py-2 px-3 text-end">ADD</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/50 text-slate-300">
+              ${data.seen.map((d) => `
+                <tr>
+                  <td class="py-2 px-3 text-slate-300 whitespace-nowrap">${escapeHTML(d.ip)}</td>
+                  <td class="py-2 px-3 text-slate-400 text-end whitespace-nowrap">${deviceQueryText(d.queries, data.approximate, data.unavailable)}</td>
+                  <td class="py-2 px-3 text-end"><button type="button" class="text-cyan-400 hover:text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded border border-cyan-500/30 hover:bg-cyan-500/10" data-device-add="${escapeHTML(d.ip)}">Add</button></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  return `${head}
+    <div class="rounded-xl border border-slate-800 overflow-hidden overflow-x-auto">
+      <table class="proxied-table device-table w-full text-start border-collapse text-xs font-mono">
+        <thead class="bg-slate-950/80 text-slate-400 border-b border-slate-800">
+          <tr>
+            <th class="device-col-name py-2 px-3 text-start">DEVICE</th>
+            <th class="device-col-ip py-2 px-3 text-start">IP ADDRESS</th>
+            <th class="device-col-queries py-2 px-3 text-end">QUERIES · ${range}</th>
+            <th class="device-col-actions py-2 px-3 text-end">ACTIONS</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/50 text-slate-300">${deviceRows}</tbody>
+      </table>
+    </div>
+    <div class="flex items-center gap-2 mt-3 pt-3 border-t border-slate-800">
+      <input type="text" data-device-add-ip class="panel-field w-44 text-[11px] py-1" placeholder="192.168.2.19 or /24 range" maxlength="45" title="IPv4, IPv6 or CIDR range">
+      <input type="text" data-device-add-name class="panel-field flex-1 min-w-0 text-[11px] py-1" placeholder="Friendly name" maxlength="80" title="Friendly device name">
+      <button type="button" id="device-add-submit" class="px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold">Add device</button>
+    </div>
+    ${seen}`;
+}
+
+async function saveClientDeviceName(ip, name) {
+  if (!clientDevicesId) return;
+  try {
+    const res = await fetch(api('/api/clients/device_name'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: clientDevicesId, ip: ip, name: name })
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'Could not save the device name'), 'error');
+      return false;
+    }
+    clientDeviceEditing.delete(ip);
+    showToast(name ? 'Device name saved.' : 'Device removed.', 'success');
+    await loadClients();
+    await loadClientDevices();
+    return true;
+  } catch (err) {
+    showToast('Could not save the device name: ' + (err && err.message ? err.message : 'unexpected error'), 'error');
+    return false;
   }
 }
 
@@ -19388,6 +19734,7 @@ function renderClientDetailCard(c) {
           </div>
         </div>
         <div class="flex items-center gap-1 shrink-0">
+          ${clientDeviceButtonHTML(c, 'p-2')}
           <button class="edit-client-btn p-2 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User" aria-label="Edit user">
             <i data-feather="edit-2" class="w-4 h-4"></i>
           </button>
@@ -19418,7 +19765,7 @@ function renderClientDetailCard(c) {
         <div class="flex items-center justify-between text-[11px]">
           <span class="text-slate-400 font-semibold">Registered IPs &amp; CIDRs:</span>
           <button class="add-ip-prompt-btn text-cyan-400 hover:text-cyan-300 text-[10px] font-mono flex items-center justify-center gap-0.5 min-h-[24px] px-1.5 -me-1.5 rounded hover:bg-cyan-500/10 transition" data-id="${escapeHTML(c.id)}" data-ip="${escapeHTML(currentIP)}">
-            + Set IP Manually
+            + Add IP / CIDR
           </button>
         </div>
         <div class="client-ip-chips flex flex-wrap gap-1.5">
@@ -19439,7 +19786,7 @@ function renderClientDetailCard(c) {
           ${cycleHtml}
         </div>
         <div>
-          <span class="text-slate-500 uppercase">Queries</span>
+          <span class="text-slate-500 uppercase">Queries (lifetime)</span>
           <div class="text-cyan-300 font-bold">${escapeHTML(queriesText)}</div>
           <div class="text-slate-500 text-[9px]" title="${escapeHTML(lastSeenTitle)}">Last seen: ${escapeHTML(lastSeenText)}</div>
         </div>
@@ -19519,7 +19866,7 @@ function startClientsAutoRefresh() {
     const focused = document.activeElement;
     if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA' || focused.tagName === 'SELECT')) return;
     if (clientRowMenuTrigger) return;
-    for (const id of ['edit-client-modal', 'add-client-modal', 'client-detail-modal', 'client-ip-modal', 'client-assign-modal']) {
+    for (const id of ['edit-client-modal', 'add-client-modal', 'client-detail-modal', 'client-devices-modal', 'client-ip-modal', 'client-assign-modal']) {
       const modal = document.getElementById(id);
       if (modal && !modal.classList.contains('hidden')) return;
     }
@@ -19531,6 +19878,11 @@ function startClientsAutoRefresh() {
 // Attach Client View Event Listeners
 function initClientEventListeners() {
   startClientsAutoRefresh();
+  updateClientRangeChips();
+  document.getElementById('client-range-chips')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-client-range]');
+    if (chip) setClientQueryRange(chip.dataset.clientRange);
+  });
   // Add Client Modal handlers. The form is reset on every open, so a half-filled
   // create attempt abandoned with the × never seeds the next one.
   const addModal = document.getElementById('add-client-modal');
@@ -19561,6 +19913,80 @@ function initClientEventListeners() {
   // Live-log client action dialog.
   document.getElementById('client-ip-close')?.addEventListener('click', closeClientIpModal);
   document.getElementById('client-detail-close')?.addEventListener('click', closeClientDetail);
+  document.getElementById('client-devices-close')?.addEventListener('click', closeClientDevices);
+  document.addEventListener('click', (e) => {
+    const openDevices = e.target.closest('.client-devices-btn');
+    if (openDevices) {
+      e.preventDefault();
+      openClientDevices(openDevices.getAttribute('data-id'));
+      return;
+    }
+  });
+  document.getElementById('client-devices-body')?.addEventListener('click', async (e) => {
+    const chip = e.target.closest('[data-device-range]');
+    if (chip) {
+      const next = chip.getAttribute('data-device-range');
+      if (next && CLIENT_QUERY_RANGES.includes(next) && next !== clientQueryRange) {
+        setClientQueryRange(next);
+      }
+      await loadClientDevices();
+      return;
+    }
+    const edit = e.target.closest('[data-device-edit]');
+    if (edit) {
+      clientDeviceEditing.add(edit.getAttribute('data-device-edit'));
+      const body = document.getElementById('client-devices-body');
+      if (body && clientDevicesData) {
+        body.innerHTML = renderClientDevicesCard(clientDevicesData);
+        safeFeatherReplace(body);
+      }
+      return;
+    }
+    const cancel = e.target.closest('[data-device-cancel]');
+    if (cancel) {
+      clientDeviceEditing.delete(cancel.getAttribute('data-device-cancel'));
+      const body = document.getElementById('client-devices-body');
+      if (body && clientDevicesData) {
+        body.innerHTML = renderClientDevicesCard(clientDevicesData);
+        safeFeatherReplace(body);
+      }
+      return;
+    }
+    const save = e.target.closest('[data-device-save]');
+    if (save) {
+      const ip = save.getAttribute('data-device-save');
+      const input = Array.from(document.querySelectorAll('#client-devices-body [data-device-name-input]'))
+        .find((el) => el.getAttribute('data-device-name-input') === ip);
+      const saved = await saveClientDeviceName(ip, input ? input.value.trim() : '');
+      if (saved) clientDeviceEditing.delete(ip);
+      return;
+    }
+    const remove = e.target.closest('[data-device-remove]');
+    if (remove) {
+      const ip = remove.getAttribute('data-device-remove');
+      const removed = await saveClientDeviceName(ip, '');
+      if (removed) clientDeviceEditing.delete(ip);
+      return;
+    }
+    const addSeen = e.target.closest('[data-device-add]');
+    if (addSeen) {
+      const ip = addSeen.getAttribute('data-device-add');
+      const nameInput = document.querySelector('#client-devices-body [data-device-add-name]');
+      const name = nameInput ? nameInput.value.trim() : '';
+      await saveClientDeviceName(ip, name || 'Device ' + ip);
+      return;
+    }
+    if (e.target.closest('#device-add-submit')) {
+      const ip = (document.querySelector('#client-devices-body [data-device-add-ip]')?.value || '').trim();
+      const name = (document.querySelector('#client-devices-body [data-device-add-name]')?.value || '').trim();
+      if (!ip || !name) {
+        showToast('Enter both a device IP and a friendly name.', 'error');
+        return;
+      }
+      await saveClientDeviceName(ip, name);
+      return;
+    }
+  });
   document.getElementById('client-assign-close')?.addEventListener('click', closeClientAssignModal);
   document.getElementById('client-ip-create-btn')?.addEventListener('click', () => {
     const ip = clientIpAction.ip;
@@ -19631,7 +20057,8 @@ function initClientEventListeners() {
             traffic_limit_gb: trafficGB,
             traffic_reset_cycle: cycle,
             max_devices: maxDevices,
-            default_egress: document.getElementById('client-egress')?.value || ''
+            default_egress: document.getElementById('client-egress')?.value || '',
+            device_tracking: document.getElementById('client-device-tracking')?.value || ''
           })
         });
 
@@ -19842,21 +20269,17 @@ function initClientEventListeners() {
       const id = addIpBtn.dataset.id;
       const current = addIpBtn.dataset.ip || '';
       const ip = await promptForValue({
-        title: 'Set the whitelisted address',
-        label: 'IPv4 or IPv6 address',
-        placeholder: '2.189.86.32',
-        value: current,
-        // "Set", not "add": the backend stores one address per subscriber and
-        // replaces it, because a subscriber is identified by the address they are
-        // on right now and their ISP moves it. The old copy said "add", so an
-        // operator entering a second address believed they had two.
+        title: 'Add an IP or CIDR',
+        label: 'IPv4, IPv6 or CIDR range',
+        placeholder: '2.189.86.32 or 192.168.2.0/24',
+        value: '',
         message: current
-          ? `This replaces the address on file (${current}). A subscriber has one address at a time — the resolver answers whichever one is stored here.`
-          : 'A subscriber has one address at a time. The resolver answers the address stored here and refuses every other source.',
-        confirmText: 'SAVE ADDRESS',
+          ? `The new entry is added alongside the existing addresses (${current}). Host addresses count against Max Devices; CIDRs do not.`
+          : 'Adds a host address or a whole CIDR range. Host addresses count against Max Devices; CIDRs do not.',
+        confirmText: 'ADD ADDRESS',
         validate: (value) => {
-          if (!value) return 'Enter an address, or press Cancel to leave it unchanged.';
-          if (!isProbablyIP(value)) return 'That is not an IP address. Expected something like 2.189.86.32 or 2001:db8::1.';
+          if (!value) return 'Enter an address or CIDR range, or press Cancel to leave the list unchanged.';
+          if (!isProbablyIPOrCIDR(value)) return 'That is not an IP or CIDR. Expected something like 2.189.86.32, 2001:db8::1 or 192.168.2.0/24.';
           return '';
         },
       });
@@ -20707,6 +21130,15 @@ function showToast(msg, type = 'info') {
       document.getElementById('edit-client-expiry').value = formatToDateTimeString(client.expires_at);
       document.getElementById('edit-client-note').value = client.note || '';
       populateClientEgressSelect(document.getElementById('edit-client-egress'), client.default_egress || '');
+      // The empty option means "let the server decide from the address ranges".
+      // An unknown stored value is shown as the empty default instead of silently
+      // becoming the first option and being written back on save.
+      const deviceSelect = document.getElementById('edit-client-device-tracking');
+      if (deviceSelect) {
+        const stored = client.device_tracking || '';
+        const known = Array.prototype.some.call(deviceSelect.options, (o) => o.value === stored);
+        deviceSelect.value = known ? stored : '';
+      }
 
       if (enabledCheckbox) {
         enabledCheckbox.checked = client.enabled !== false;
@@ -20856,7 +21288,8 @@ function showToast(msg, type = 'info') {
           expires_at: expiresAtISO,
           enabled: isEnabled,
           note: note,
-          default_egress: val('edit-client-egress')
+          default_egress: val('edit-client-egress'),
+          device_tracking: val('edit-client-device-tracking')
         };
 
         const res = await fetch(api(`/api/clients/${clientId}`), {

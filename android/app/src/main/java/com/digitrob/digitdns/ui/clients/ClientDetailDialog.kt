@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -167,6 +170,10 @@ fun ClientDetailDialog(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        // The title and the Save/Cancel row stay pinned; only the form body
+        // scrolls inside the space left over. The whole-card scroll used to put
+        // the footer below the fold on a phone.
+        scrollable = false,
     )
 
     if (showUuidEditor && state.client != null) {
@@ -228,7 +235,10 @@ private fun ClientDetailBody(
 ) {
     Box {
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (!loaded || state.isLoading) {
                 // Avoid showing loading spinner; open details as soon as possible
@@ -326,8 +336,8 @@ internal fun ClientForm(
         // field hid everything after the first comma; a short multi-line box
         // makes the whole list visible and accepts newlines as separators too.
         singleLine = false,
-        minLines = 2,
-        maxLines = 4,
+        minLines = 1,
+        maxLines = 3,
         modifier = Modifier.fillMaxWidth(),
     )
     // The two numbers share a row so the form fits a single window; the labels
@@ -375,6 +385,11 @@ internal fun ClientForm(
         egresses = state.egresses,
         onChange = viewModel::onDefaultEgressChange,
     )
+    ClientDeviceTrackingField(
+        value = state.deviceTracking,
+        eligible = state.client?.deviceEligible == true,
+        onChange = viewModel::onDeviceTrackingChange,
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -389,6 +404,49 @@ internal fun ClientForm(
             onSelect = viewModel::onResetCycleChange,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/** The per-account LAN-device policy, matching the web form's four choices. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClientDeviceTrackingField(
+    value: String,
+    eligible: Boolean,
+    onChange: (String) -> Unit,
+) {
+    val options = listOf(
+        "" to "Default",
+        "auto" to "Automatic",
+        "manual" to "Manual",
+        "off" to "Off",
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = "LAN devices",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (optionValue, label) ->
+                FilterChip(
+                    selected = value == optionValue,
+                    onClick = { onChange(optionValue) },
+                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+        }
+        if (!eligible) {
+            Text(
+                text = "Add a CIDR such as 192.168.2.0/24 to collect devices.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -614,15 +672,14 @@ private fun ClientCredentials(
                     }
                 },
             )
-            InfoRow("Plan expiry", expiry)
-            UsageGrid(client = client, nextReset = nextReset)
+            UsageGrid(client = client, nextReset = nextReset, expiry = expiry)
         }
     }
 }
 
-/** The four usage figures in a compact 2×2 grid instead of four full-width rows. */
+/** The four read-only usage figures in a readable 2×2 grid. */
 @Composable
-private fun UsageGrid(client: Client, nextReset: String?) {
+private fun UsageGrid(client: Client, nextReset: String?, expiry: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         UsageCell(
             label = "Traffic used",

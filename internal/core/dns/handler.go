@@ -1787,12 +1787,28 @@ func (h *Handler) logQuery(start time.Time, ip, account, proto, domain, rule, ac
 		Answers:          answers,
 		ResolvedIPs:      answersToIPs(answers),
 	}
+	item.DeviceName = h.deviceNameForIP(ip)
 	if h.telemetry != nil {
 		h.telemetry.PushQueryLog(item)
 	}
 	if h.queryLog != nil {
 		h.queryLog(item)
 	}
+}
+
+// deviceNameForIP resolves the operator's friendly name for one source address.
+// The access provider holds the account cache, so this is a map lookup on the
+// hot path; it is only reached when a live-log consumer or the persistent log
+// is actually installed. An unnamed device returns the empty string.
+func (h *Handler) deviceNameForIP(ip string) string {
+	if h.access == nil {
+		return ""
+	}
+	client, ok := h.access.IsIPAllowed(ip)
+	if !ok || client == nil || len(client.DeviceNames) == 0 {
+		return ""
+	}
+	return client.DeviceNames[ip]
 }
 
 // logQueryRelay is logQuery with the relay target that answered the proxied
@@ -1828,6 +1844,7 @@ func (h *Handler) logQueryRelay(start time.Time, ip, account, proto, domain, rul
 		Answers:             answers,
 		ResolvedIPs:         answersToIPs(answers),
 	}
+	item.DeviceName = h.deviceNameForIP(ip)
 	if h.telemetry != nil {
 		h.telemetry.PushQueryLog(item)
 	}

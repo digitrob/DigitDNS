@@ -97,6 +97,9 @@ type encClient struct {
 	// A plain small integer that names no subscriber and no address, so it is
 	// stored in the clear beside the quota counters. 0 reads as the default of 1.
 	MaxDevices int `json:"max_devices,omitempty"`
+
+	DeviceTracking string `json:"device_tracking,omitempty"`
+	DeviceNamesEnc string `json:"device_names_enc,omitempty"`
 }
 
 // plainToken returns the plaintext subscription token of a stored record,
@@ -196,6 +199,18 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 		}
 	}
 
+	deviceNamesEnc := ""
+	if len(c.DeviceNames) > 0 {
+		raw, err := json.Marshal(c.DeviceNames)
+		if err != nil {
+			return nil, fmt.Errorf("could not encode the device names of client %q: %w", c.ID, err)
+		}
+		deviceNamesEnc, err = db.cipher.EncryptString(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("could not encrypt the device names of client %q: %w", c.ID, err)
+		}
+	}
+
 	enc := encClient{
 		ID:                c.ID,
 		UUID:              c.UUID,
@@ -220,6 +235,8 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 		TrafficResetCount:     c.TrafficResetCount,
 		TrafficPrevCycleBytes: c.TrafficPrevCycleBytes,
 		MaxDevices:            c.MaxDevices,
+		DeviceTracking:        c.DeviceTracking,
+		DeviceNamesEnc:        deviceNamesEnc,
 	}
 
 	return json.Marshal(enc)
@@ -273,6 +290,16 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 		}
 	}
 
+	deviceNames := map[string]string{}
+	if enc.DeviceNamesEnc != "" {
+		if plain, err := db.cipher.DecryptString(enc.DeviceNamesEnc); err == nil {
+			_ = json.Unmarshal([]byte(plain), &deviceNames)
+		}
+	}
+	if len(deviceNames) == 0 {
+		deviceNames = nil
+	}
+
 	return &Client{
 		ID:               enc.ID,
 		UUID:             uuid,
@@ -296,6 +323,8 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 		TrafficResetCount:     enc.TrafficResetCount,
 		TrafficPrevCycleBytes: enc.TrafficPrevCycleBytes,
 		MaxDevices:            enc.MaxDevices,
+		DeviceTracking:        enc.DeviceTracking,
+		DeviceNames:           deviceNames,
 	}, nil
 }
 

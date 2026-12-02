@@ -11,6 +11,7 @@ import com.digitrob.digitdns.data.ConnectionStore
 import com.digitrob.digitdns.domain.model.Client
 import com.digitrob.digitdns.domain.model.ClientAction
 import com.digitrob.digitdns.domain.model.ClientExpiry
+import com.digitrob.digitdns.domain.model.HistoryRange
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,11 +19,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 import java.util.Locale
+
+/** Minimum time the pull-to-refresh indicator stays visible for a pull. */
+private const val MIN_REFRESH_INDICATOR_MS = 650L
 
 data class ClientsUiState(
     val clients: List<Client> = emptyList(),
@@ -41,6 +46,16 @@ data class ClientsUiState(
     val busyId: String? = null,
     /** A transient result of a quick action, shown as a toast over the list. */
     val message: String? = null,
+    /** Historical range whose per-account query counts the list shows. */
+    val queryRange: HistoryRange = HistoryRange.LAST_24H,
+    /** Query counts for [queryRange], keyed by client ID. */
+    val queryCounts: Map<String, Long> = emptyMap(),
+    /** LAN devices found for [queryRange], keyed by client ID. */
+    val deviceCounts: Map<String, Int> = emptyMap(),
+    /** True when the stored client leaderboard was clipped and some counts are approximate. */
+    val queryCountsApproximate: Boolean = false,
+    /** True when history is disabled, anonymised, or could not be read. */
+    val queryCountsUnavailable: Boolean = false,
 ) {
     /** The clients after the search box is applied. */
     val filtered: List<Client>
@@ -71,6 +86,13 @@ class ClientsViewModel @Inject constructor(
     /** The in-flight refresh, replaced when a newer one starts. */
     private var refreshJob: Job? = null
 
+    /**
+     * Identifies the current refresh. A cancelled job still runs its finally
+     * block; without this token it would clear the pull-to-refresh indicator
+     * belonging to the job that replaced it.
+     */
+    private var refreshGeneration = 0L
+
     init {
         refresh()
     }
@@ -84,40 +106,28 @@ class ClientsViewModel @Inject constructor(
      * screen look like it reloaded for no reason.
      */
     fun refresh(userInitiated: Boolean = false) {
+        // A silent tick must never cancel a pull the operator is holding. Let the
+        // user-initiated refresh own the indicator until it finishes.
+        if (!userInitiated && (_state.value.isRefreshing || _state.value.isLoading)) return
+        val generation = ++refreshGeneration
+        val startedAt = System.currentTimeMillis()
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     isLoading = it.clients.isEmpty(),
-                    isRefreshing = userInitiated && it.clients.isNotEmpty(),
+                    isRefreshing = userInitiated,
                 )
             }
             try {
-                coroutineScope {
-                    // The links are a convenience, not the list. Fetch them alongside
-                    // the list and paint the clients as soon as that first call lands;
-                    // waiting for config made every open a two-round-trip screen.
-                    val configDeferred = async { runCatching { configRepository.config() }.getOrNull() }
-                    val connectionDeferred = async { runCatching { connectionStore.active() }.getOrNull() }
-                    val snapshot = clientsRepository.listAll()
-                    _state.update {
-                        it.copy(
-                            clients = snapshot.clients,
-                            allowAll = snapshot.allowAll,
-                            isLoading = false,
-                            isRefreshing = false,
-                            error = null,
-                        )
-                    }
-                    val config = configDeferred.await()
-                    val connection = connectionDeferred.await()
-                    val origin = config?.subscriptionOrigin?.takeIf { it.isNotBlank() }
-                        ?: connection?.publicOrigin.orEmpty()
-                    val dnsAddress = config?.server?.publicIp
-                        ?.takeIf { it.isNotBlank() && it != "127.0.0.1" && it != "0.0.0.0" }
-                        ?: connection?.host.orEmpty()
-                    _state.update {
-                        it.copy(origin = origin, dnsAddress = dnsAddress)
+                loadClients(generation, _state.value.queryRange)
+                // A LAN-sized roster often answers in under a frame. Hold the
+                // indicator briefly so a pull reads as a refresh rather than a
+                // flicker; the spinner is genuinely animating during this window.
+                if (userInitiated && generation == refreshGeneration) {
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    if (elapsed < MIN_REFRESH_INDICATOR_MS) {
+                        delay(MIN_REFRESH_INDICATOR_MS - elapsed)
                     }
                 }
             } catch (e: ApiException) {
@@ -126,8 +136,107 @@ class ClientsViewModel @Inject constructor(
                 _state.update { it.copy(error = e.message ?: "Could not load users.") }
             } finally {
                 // Cancellation and both failure paths land here, so neither indicator
-                // can be left spinning after a refresh that did not finish.
-                _state.update { it.copy(isLoading = false, isRefreshing = false) }
+                // can be left spinning after a refresh that did not finish. Only the
+                // current generation may clear them: an older job's finally must not
+                // stop the indicator of the pull that replaced it.
+                if (generation == refreshGeneration) {
+                    _state.update { it.copy(isLoading = false, isRefreshing = false) }
+                }
+            }
+        }
+    }
+
+
+    private suspend fun loadClients(generation: Long, range: HistoryRange) {
+        // The visible list and its query counts are the refresh. The link origin
+        // and DNS address are secondary chrome; fetching them in the same scope
+        // made the indicator wait on two endpoints nobody was looking at.
+        val countsDeferred = viewModelScope.async {
+            runCatching { clientsRepository.queryCounts(range.wire) }.getOrNull()
+        }
+        try {
+            val snapshot = clientsRepository.listAll()
+            if (generation != refreshGeneration) return
+            _state.update {
+                it.copy(
+                    clients = snapshot.clients,
+                    allowAll = snapshot.allowAll,
+                    isLoading = false,
+                    error = null,
+                )
+            }
+            val counts = countsDeferred.await()
+            if (generation != refreshGeneration) return
+            if (_state.value.queryRange == range) {
+                _state.update {
+                    it.copy(
+                        queryCounts = counts?.counts ?: emptyMap(),
+                        deviceCounts = counts?.deviceCounts ?: emptyMap(),
+                        queryCountsApproximate = counts?.approximate ?: false,
+                        queryCountsUnavailable = counts == null || counts.unavailable,
+                    )
+                }
+            }
+        } finally {
+            countsDeferred.cancel()
+        }
+
+        // Populate the subscription links once the indicator has been released.
+        viewModelScope.launch {
+            val config = runCatching { configRepository.config() }.getOrNull()
+            val connection = runCatching { connectionStore.active() }.getOrNull()
+            if (generation != refreshGeneration) return@launch
+            val origin = config?.subscriptionOrigin?.takeIf { it.isNotBlank() }
+                ?: connection?.publicOrigin.orEmpty()
+            val dnsAddress = config?.server?.publicIp
+                ?.takeIf { it.isNotBlank() && it != "127.0.0.1" && it != "0.0.0.0" }
+                ?: connection?.host.orEmpty()
+            _state.update {
+                it.copy(origin = origin, dnsAddress = dnsAddress)
+            }
+        }
+    }
+
+    /**
+     * Switch the historical range whose per-account counts the list shows.
+     *
+     * Only the counts are fetched; the client snapshot already on screen stays,
+     * so the rows do not jump while the operator compares ranges.
+     */
+    fun setQueryRange(range: HistoryRange) {
+        if (_state.value.queryRange == range) return
+        _state.update {
+            it.copy(
+                queryRange = range,
+                queryCounts = emptyMap(),
+                deviceCounts = emptyMap(),
+                queryCountsApproximate = false,
+                queryCountsUnavailable = false,
+            )
+        }
+        viewModelScope.launch {
+            // A failed range request only means the counts cannot be shown. It
+            // must not surface as a client-level error: an older server answers
+            // /clients/query_counts through /clients/{id}, and its "no client
+            // with that id" is not an error the operator can act on.
+            val data = runCatching { clientsRepository.queryCounts(range.wire) }.getOrNull()
+            if (_state.value.queryRange != range) return@launch
+            _state.update {
+                if (data == null) {
+                    it.copy(
+                        queryCounts = emptyMap(),
+                        deviceCounts = emptyMap(),
+                        queryCountsApproximate = false,
+                        queryCountsUnavailable = true,
+                    )
+                } else {
+                    it.copy(
+                        queryCounts = data.counts,
+                        deviceCounts = data.deviceCounts,
+                        queryCountsApproximate = data.approximate,
+                        queryCountsUnavailable = data.unavailable,
+                    )
+                }
             }
         }
     }
