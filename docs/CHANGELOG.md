@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.19.2] — aligned roster status and a wider Auto Reset
+
+A small Users-page layout patch.
+
+### Changed
+- **Status pills align at the end of the User column.** The name still truncates, but every row's ACTIVE / EXPIRED / NO QUOTA / DISABLED pill now sits on the same right edge instead of immediately after the name.
+- **The Auto Reset selector is wider.** Traffic Limit and Auto Reset now share the row 2:3, so `Never (manual)`, `Daily`, `Weekly` and `Monthly` fit without clipping. Applied to both the edit form and the add form.
+
+### Android
+- `android-v5.19.2`, version code 613.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.19.1] — last seen that stays current
 
 A patch for the Users roster's last-seen field.

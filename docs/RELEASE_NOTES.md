@@ -1,20 +1,17 @@
-# DigitDNS v5.19.1 — last seen that stays current
+# DigitDNS v5.19.2 — aligned roster status and a wider Auto Reset
 
-A patch release for the Users roster.
+A small Users-page layout patch.
 
-## What was wrong
+## Status pills are aligned
 
-The query flush was already persisting `last_seen` every 30 seconds in v5.19.0, but the Users page rendered its relative label once and never refreshed. An account that came online could keep showing an old “2h ago” until the tab was reopened. The label also existed in two copies — the list row and the detail card — so they could drift.
+In the web Users table, the status pill now sits at the end of the User column instead of immediately after the name. The name still truncates, so a long subscriber name cannot push the pill or the action buttons out of place. Active, expired, no-quota and disabled rows now share one right edge.
 
-## What changed
+## Auto Reset has room
 
-- **One shared formatter.** The list and detail card now use the same rules: `Never` for the zero timestamp, `just now` under a minute, then minutes, hours and days. A future timestamp from clock skew is clamped to `just now`.
-- **Exact time in the tooltip.** Hovering the Last Seen value shows the full local timestamp behind the relative label.
-- **The list refreshes while it is open.** A silent 30-second poll runs only while the Clients tab is visible. It is skipped while a modal, the row ⋮ menu, or a search field is active, and it matches the 30-second query flush.
-- **Android refreshes while the screen is resumed.** The same 30-second cadence, without showing the pull-to-refresh indicator or interrupting a quick action.
+The Traffic Limit and Auto Reset fields now share their row 2:3 rather than half and half. `Never (manual)`, `Daily`, `Weekly` and `Monthly` fit without clipping. The wider field is applied to both the edit form and the add form.
 
 ## Upgrade
 
 - **Server:** pull the new image, or use **Settings → Server Update**.
-- **Android:** `android-v5.19.1`, version code 612.
+- **Android:** `android-v5.19.2`, version code 613.
 - No database schema migration is required.

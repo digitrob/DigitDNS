@@ -19142,7 +19142,7 @@ function renderClientsView(data) {
            inside min-w-0 so an unbreakable value cannot widen the table. -->
       <td class="clients-col-user py-2.5 px-3">
         <div class="clients-cell">
-          <div class="clients-cell-main flex items-center gap-2 min-w-0">
+          <div class="clients-cell-main flex items-center justify-between gap-2 min-w-0 w-full">
             <button type="button" class="client-open-btn min-w-0 max-w-full truncate text-start text-xs font-bold text-slate-100 hover:text-cyan-300 transition" data-id="${escapeHTML(c.id)}" title="Open ${escapeHTML(c.name)}">${escapeHTML(c.name)}</button>
             <span class="shrink-0">${statusBadge}</span>
           </div>

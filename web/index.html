@@ -369,13 +369,13 @@
             <input type="text" id="edit-client-name" required placeholder="e.g. customer-alex"
               class="panel-field w-full">
           </div>
-          <div class="grid grid-cols-2 gap-3.5">
-            <div>
+          <div class="grid grid-cols-5 gap-3.5">
+            <div class="col-span-2">
               <label for="edit-client-traffic" class="block text-[11px] font-semibold text-slate-400 mb-1">Traffic Limit (GB)</label>
               <input type="number" step="0.5" min="0" id="edit-client-traffic" placeholder="0 (0 = Unlimited)"
                 class="panel-field w-full font-mono">
             </div>
-            <div>
+            <div class="col-span-3">
               <label for="edit-client-traffic-cycle" class="block text-[11px] font-semibold text-slate-400 mb-1">Auto Reset</label>
               <select id="edit-client-traffic-cycle"
                 class="panel-field w-full">
@@ -616,13 +616,13 @@
             <input type="text" id="client-name-input" placeholder="e.g. Alex (PS5 &amp; Phone)" required
               class="panel-field w-full">
           </div>
-          <div class="grid grid-cols-2 gap-3.5">
-            <div>
+          <div class="grid grid-cols-5 gap-3.5">
+            <div class="col-span-2">
               <label for="client-traffic-input" class="block text-[11px] font-semibold text-slate-400 mb-1">Traffic Limit (GB)</label>
               <input type="number" step="0.5" min="0" id="client-traffic-input" placeholder="0 = Unlimited"
                 class="panel-field w-full font-mono">
             </div>
-            <div>
+            <div class="col-span-3">
               <label for="client-traffic-cycle" class="block text-[11px] font-semibold text-slate-400 mb-1">Auto Reset</label>
               <select id="client-traffic-cycle" class="panel-field w-full">
                 <option value="">Never (manual)</option>
