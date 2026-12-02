@@ -345,6 +345,7 @@ internal fun ClientForm(
             value = state.maxDevices,
             onValueChange = viewModel::onMaxDevicesChange,
             label = { Text(stringResource(R.string.client_max_devices)) },
+            placeholder = { Text("Unlimited") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
@@ -357,7 +358,7 @@ internal fun ClientForm(
     )
     if (state.isCreate) {
         Text(
-            "Blank limit = unlimited. Blank expiry = lifetime.",
+            "Blank traffic or device limit = unlimited. Blank expiry = lifetime.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

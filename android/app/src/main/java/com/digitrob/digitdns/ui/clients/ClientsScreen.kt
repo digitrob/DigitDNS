@@ -1,12 +1,8 @@
 package com.digitrob.digitdns.ui.clients
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,15 +19,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -62,7 +57,9 @@ import com.digitrob.digitdns.R
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.domain.model.Client
+import com.digitrob.digitdns.domain.model.relayRelativeAge
 import com.digitrob.digitdns.domain.model.ClientLinks
+import com.digitrob.digitdns.ui.components.DigitDnsDropdownMenu
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
@@ -75,6 +72,7 @@ import com.digitrob.digitdns.ui.components.StatusBadge
 import com.digitrob.digitdns.ui.components.clickableText
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.formatBytes
+import com.digitrob.digitdns.ui.formatCount
 import com.digitrob.digitdns.ui.formatDayDelta
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import kotlinx.coroutines.launch
@@ -83,9 +81,10 @@ import kotlinx.coroutines.launch
  * The client list: every subscriber, searchable, each showing the two things an
  * operator scans for — is it active, and how much quota is left.
  *
- * The quick actions (link, bot card, +30 days) live on the row, matching the web
- * card; the panel's three buttons are the reason an operator opens this screen at
- * all, and a popup for each one would put two taps where the panel has one.
+ * The quick actions (link, bot card, +30 days, lifetime) sit behind one ⋮ menu
+ * on the row, the same way the web table keeps the row compact and pushes the
+ * secondary actions into a popover. Tapping the row itself still opens the full
+ * detail dialog.
  */
 @Composable
 fun ClientsScreen(
@@ -147,6 +146,7 @@ fun ClientsScreen(
                         editingClientId = it
                     },
                     onRenew = viewModel::renew,
+                    onToggle = viewModel::toggle,
                     onMakeLifetime = viewModel::makeLifetime,
                     onDelete = viewModel::delete,
                     onCopy = copy,
@@ -228,6 +228,7 @@ private fun ClientsTopBar(
 /** The row callbacks grouped so the card's parameter list stays readable. */
 private data class ClientRowActions(
     val onOpen: () -> Unit,
+    val onToggle: () -> Unit,
     val onRenew: () -> Unit,
     val onMakeLifetime: () -> Unit,
     val onCopy: (String, String) -> Unit,
@@ -241,58 +242,21 @@ private fun ClientRow(
     busy: Boolean,
     actions: ClientRowActions,
 ) {
-    val colors = DigitDnsTheme.colors
     var showBotCard by remember { mutableStateOf(false) }
 
-    PanelCard(modifier = Modifier.fillMaxWidth().clickableText(actions.onOpen)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = client.name.ifBlank { client.id },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                StatusBadge(
-                    text = clientStatusLabel(client),
-                    color = clientStatusColor(client, colors),
-                )
-            }
-
-            val detail = buildString {
-                val used = formatBytes(client.trafficUsedBytes)
-                if (client.hasQuota) {
-                    val limitBytes = (client.trafficLimitGb * Client.BYTES_PER_GB).toLong()
-                    append("$used / ${formatBytes(limitBytes)}")
-                } else {
-                    append("$used used")
-                }
-                client.daysUntilExpiry?.let { append("  ·  expires ${formatDayDelta(it)}") }
-            }
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            if (client.hasQuota) {
-                QuotaBar(fraction = client.quotaFraction)
-            }
-
-            QuickActions(
+    PanelCard(
+        modifier = Modifier.fillMaxWidth().clickableText(actions.onOpen),
+        verticalPadding = 8.dp,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClientRowHeading(
                 client = client,
                 origin = origin,
                 busy = busy,
+                actions = actions,
                 onShowBotCard = { showBotCard = true },
-                onRenew = actions.onRenew,
-                onMakeLifetime = actions.onMakeLifetime,
-                onCopy = actions.onCopy,
             )
+            ClientRowSummary(client)
         }
     }
 
@@ -307,87 +271,132 @@ private fun ClientRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Name, status and the kebab menu — the top line of a roster row. */
 @Composable
-private fun QuickActions(
+private fun ClientRowHeading(
     client: Client,
     origin: String,
     busy: Boolean,
+    actions: ClientRowActions,
     onShowBotCard: () -> Unit,
-    onRenew: () -> Unit,
-    onMakeLifetime: () -> Unit,
-    onCopy: (String, String) -> Unit,
 ) {
-    val subscription = if (origin.isBlank()) "" else ClientLinks.subscriptionLink(origin, client)
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LinkChip(subscription = subscription, onCopy = onCopy)
-
-        AssistChip(
-            onClick = onShowBotCard,
-            enabled = origin.isNotBlank(),
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(stringResource(R.string.clients_bot), style = MaterialTheme.typography.labelSmall) },
+    val colors = DigitDnsTheme.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = client.name.ifBlank { client.id },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
-
-        AssistChip(
-            onClick = onRenew,
+        if (busy) {
+            Spacer(Modifier.width(6.dp))
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+        }
+        Spacer(Modifier.width(6.dp))
+        StatusBadge(
+            text = clientStatusLabel(client),
+            color = clientStatusColor(client, colors),
+        )
+        Spacer(Modifier.width(2.dp))
+        IconButton(
+            onClick = actions.onOpen,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                Icons.Filled.Edit,
+                contentDescription = "Edit user",
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(
+            onClick = actions.onToggle,
             enabled = !busy,
-            leadingIcon = {
-                if (busy) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                } else {
-                    Icon(Icons.Filled.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-            },
-            label = { Text(stringResource(R.string.clients_renew_30d), style = MaterialTheme.typography.labelSmall) },
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                if (client.enabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (client.enabled) "Disable user" else "Enable user",
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Spacer(Modifier.width(2.dp))
+        ClientRowMenu(
+            client = client,
+            origin = origin,
+            busy = busy,
+            actions = actions,
+            onShowBotCard = onShowBotCard,
         )
-
-        AssistChip(
-            onClick = onMakeLifetime,
-            enabled = !busy && client.expiresAt != null,
-            leadingIcon = {
-                Icon(
-                    Icons.Filled.AllInclusive,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            },
-            label = { Text(stringResource(R.string.clients_lifetime), style = MaterialTheme.typography.labelSmall) },
-        )
-
-        // Fills the end of the slideable row so the last chip never touches the border.
-        Spacer(Modifier.width(8.dp))
     }
 }
 
-/** The link chip and its popup; the popup owns no state outside this row. */
+/** The row menu: link, bot, +30 days and lifetime, plus the link preview popup. */
 @Composable
-private fun LinkChip(
-    subscription: String,
-    onCopy: (String, String) -> Unit,
+private fun ClientRowMenu(
+    client: Client,
+    origin: String,
+    busy: Boolean,
+    actions: ClientRowActions,
+    onShowBotCard: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
+    val subscription = if (origin.isBlank()) "" else ClientLinks.subscriptionLink(origin, client)
+
     Box {
-        AssistChip(
-            onClick = { showLink = true },
-            leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(stringResource(R.string.clients_link), style = MaterialTheme.typography.labelSmall) },
-        )
-        val colors = DigitDnsTheme.colors
-        DropdownMenu(
-            expanded = showLink,
-            onDismissRequest = { showLink = false },
-            modifier = Modifier
-                .background(colors.bgCard)
-                .border(1.dp, colors.borderColor, RoundedCornerShape(12.dp)),
+        IconButton(
+            onClick = { menuOpen = true },
+            modifier = Modifier.size(36.dp),
         ) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.clients_more_actions),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DigitDnsDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clients_link)) },
+                leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    showLink = true
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clients_bot)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) },
+                enabled = origin.isNotBlank(),
+                onClick = {
+                    menuOpen = false
+                    onShowBotCard()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clients_renew_30d)) },
+                leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                enabled = !busy,
+                onClick = {
+                    menuOpen = false
+                    actions.onRenew()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clients_lifetime)) },
+                leadingIcon = { Icon(Icons.Filled.AllInclusive, contentDescription = null) },
+                enabled = !busy && client.expiresAt != null,
+                onClick = {
+                    menuOpen = false
+                    actions.onMakeLifetime()
+                },
+            )
+        }
+        // The old Link chip's popup, now anchored to the same menu button: the
+        // full URL stays visible before copying because it is too long for a
+        // toast and the operator may want to read it.
+        DigitDnsDropdownMenu(expanded = showLink, onDismissRequest = { showLink = false }) {
             Text(
                 text = subscription.ifBlank { "Subscription origin is not configured." },
                 style = MaterialTheme.typography.bodySmall,
@@ -399,12 +408,56 @@ private fun LinkChip(
                     leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
                     onClick = {
                         showLink = false
-                        onCopy(subscription, "Subscription link")
+                        actions.onCopy(subscription, "Subscription link")
                     },
                 )
             }
         }
     }
+}
+
+/** Traffic and expiry, then queries and last seen, then the quota bar when capped. */
+@Composable
+private fun ClientRowSummary(client: Client) {
+    Text(
+        text = clientTrafficLine(client),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        text = clientActivityLine(client),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (client.hasQuota) {
+        QuotaBar(fraction = client.quotaFraction)
+    }
+}
+
+/** The traffic and expiry line: the two numbers a reseller scans the list for. */
+private fun clientTrafficLine(client: Client): String {
+    val used = formatBytes(client.trafficUsedBytes)
+    val traffic = if (client.hasQuota) {
+        val limitBytes = (client.trafficLimitGb * Client.BYTES_PER_GB).toLong()
+        "$used / ${formatBytes(limitBytes)}"
+    } else {
+        "$used used"
+    }
+    val expiry = client.daysUntilExpiry?.let { days ->
+        if (days >= 0) "expires ${formatDayDelta(days)}" else "expired ${formatDayDelta(days)}"
+    } ?: "Lifetime"
+    return "$traffic · $expiry"
+}
+
+/** The activity line: total queries and when the account was last seen. */
+private fun clientActivityLine(client: Client): String {
+    val queries = "${formatCount(client.totalQueries)} queries"
+    val seen = client.lastSeen?.let { "last seen ${relayRelativeAge(it.toString())}" } ?: "never seen"
+    return "$queries · $seen"
 }
 
 /** The bot provisioning text, shown whole: it is meant to be copied, not read in the app. */
@@ -478,6 +531,7 @@ private fun ClientList(
     state: ClientsUiState,
     onOpen: (String) -> Unit,
     onRenew: (Client, Int) -> Unit,
+    onToggle: (Client) -> Unit,
     onMakeLifetime: (Client) -> Unit,
     onDelete: (Client) -> Unit,
     onCopy: (String, String) -> Unit,
@@ -524,6 +578,7 @@ private fun ClientList(
                             busy = state.busyId == client.id,
                             actions = ClientRowActions(
                                 onOpen = { onOpen(client.id) },
+                                onToggle = { onToggle(client) },
                                 onRenew = { onRenew(client, 30) },
                                 onMakeLifetime = { onMakeLifetime(client) },
                                 onCopy = onCopy,

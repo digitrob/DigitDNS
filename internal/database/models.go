@@ -30,8 +30,8 @@ type Client struct {
 
 	// MaxDevices is how many source IPs this subscription may hold at once
 	// (v2.5). The registration path evicts the oldest bound address when a new
-	// one arrives past this limit. 0 means the default of one device; the
-	// service clamps operator input to 1..MaxDevicesCeiling.
+	// one arrives past a positive limit. -1 means unlimited, 0 is the legacy
+	// value for one device, and any positive integer is accepted.
 	MaxDevices int `json:"max_devices,omitempty"`
 
 	// RegisterSecret is the second credential the subscriber's IP-registration

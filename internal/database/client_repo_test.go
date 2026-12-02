@@ -787,6 +787,39 @@ func TestRegisterIPRefreshesAStaleLastSeen(t *testing.T) {
 	}
 }
 
+// A query flush is the only routine write an active subscriber produces. It has
+// to move LastSeen with the counter, or the dashboard reports the last IP change
+// as "last seen" and an online account looks hours stale.
+func TestAddClientQueriesRefreshesLastSeen(t *testing.T) {
+	db := clientsFixture(t)
+	stale := time.Now().Add(-2 * time.Hour).UTC()
+	if err := db.SaveClient(Client{
+		ID: "50", Name: "online", Token: "tok-50", Enabled: true,
+		LastSeen: stale,
+	}); err != nil {
+		t.Fatalf("SaveClient: %v", err)
+	}
+
+	unapplied, err := db.AddClientQueries(map[string]uint64{"50": 3})
+	if err != nil {
+		t.Fatalf("AddClientQueries: %v", err)
+	}
+	if len(unapplied) != 0 {
+		t.Fatalf("unapplied = %v, want none", unapplied)
+	}
+
+	got, err := db.GetClient("50")
+	if err != nil {
+		t.Fatalf("GetClient: %v", err)
+	}
+	if !got.LastSeen.After(stale) {
+		t.Fatalf("LastSeen stayed at %v, want it refreshed past %v", got.LastSeen, stale)
+	}
+	if got.TotalQueries != 3 {
+		t.Fatalf("TotalQueries = %d, want 3", got.TotalQueries)
+	}
+}
+
 // A flush persists every metered subscriber at once. Doing it one record at a
 // time meant one fsync per account, and quota enforcement read a stale total for
 // however long that took.

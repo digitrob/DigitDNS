@@ -194,6 +194,20 @@ class LiveQueryLogViewModel @Inject constructor(
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
+    /** Update the account label on rows already on screen after an assign/move. */
+    fun relabelClient(ip: String, name: String) {
+        if (ip.isBlank() || name.isBlank()) return
+        fun patch(list: List<QueryEvent>): List<QueryEvent> = list.map {
+            if (it.clientIp == ip) it.copy(accountName = name) else it
+        }
+        _state.update {
+            it.copy(
+                buffer = patch(it.buffer),
+                pausedBuffer = it.pausedBuffer?.let(::patch),
+            )
+        }
+    }
+
     /**
      * Re-anchor the feed to the live stream: adopt the current buffer and drop any
      * pause/frozen snapshot. The stream keeps running underneath, so a refresh is a

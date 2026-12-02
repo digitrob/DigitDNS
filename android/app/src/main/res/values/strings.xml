@@ -174,6 +174,7 @@
     <string name="clients_link">Link</string>
     <string name="clients_copy_link">Copy link</string>
     <string name="clients_telegram_card">Telegram bot card</string>
+    <string name="clients_more_actions">More actions</string>
 
     <!-- Client detail and editor. -->
     <string name="client_edit_uuid">Edit UUID</string>

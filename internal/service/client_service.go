@@ -840,7 +840,7 @@ func (s *ClientService) UpdateClient(id string, req UpdateClientRequest) (*datab
 			// registration. Operator CIDRs are exempt from the device count (v3.1.0)
 			// and are never trimmed — they name networks, not the subscriber's own
 			// devices, so one /24 cannot eat the whole allowance.
-			if len(hostAllowedIPs(client.AllowedIPs)) > client.MaxDevices {
+			if client.MaxDevices > 0 && len(hostAllowedIPs(client.AllowedIPs)) > client.MaxDevices {
 				client.AllowedIPs = trimHostIPs(client.AllowedIPs, client.MaxDevices)
 			}
 		}
@@ -930,6 +930,111 @@ func (s *ClientService) SetClientAllowedIPs(id string, ips []string) (*database.
 	}
 	s.reloadCache()
 	return out, nil
+}
+
+// ErrDeviceLimit reports that adding another host address would exceed the
+// account's MaxDevices cap. It is a conflict, not a bad request: the address is
+// valid, the plan is full.
+var ErrDeviceLimit = errors.New("client has reached its device limit")
+
+// IPConflictError reports an address already owned by another account. The
+// handler answers 409 with the current owner so the dashboard can offer a move
+// instead of silently duplicating the binding.
+type IPConflictError struct {
+	OwnerID   string
+	OwnerName string
+}
+
+func (e *IPConflictError) Error() string {
+	name := e.OwnerName
+	if name == "" {
+		name = e.OwnerID
+	}
+	return fmt.Sprintf("address is already assigned to %s", name)
+}
+
+// AssignClientIP appends rawIP to targetID's allowed addresses.
+//
+// move controls the duplicate case: with move=false an address owned by another
+// account is a conflict, and with move=true it is removed from that account and
+// appended to the target in the same bbolt transaction. An address already on
+// the target is a no-op. The device cap counts host addresses only, matching the
+// subscription registration path.
+func (s *ClientService) AssignClientIP(targetID, rawIP string, move bool) (*database.Client, *database.Client, error) {
+	ip, err := normalizeAllowedIP(rawIP)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ip == "" {
+		return nil, nil, ErrInvalidIP
+	}
+
+	// The in-memory index is the same one the resolver uses, so the owner this
+	// reports is the account that would answer the query right now.
+	s.mu.RLock()
+	owner, _ := s.matchLocked(ip)
+	s.mu.RUnlock()
+
+	ids := []string{targetID}
+	if owner != nil && owner.ID != targetID {
+		ids = append(ids, owner.ID)
+	}
+	updated, err := s.db.UpdateClients(ids, func(clients map[string]*database.Client) error {
+		target := clients[targetID]
+		if target == nil {
+			return database.ErrClientNotFound
+		}
+		var previous *database.Client
+		if owner != nil && owner.ID != targetID {
+			previous = clients[owner.ID]
+		}
+		if previous != nil {
+			if !move {
+				return &IPConflictError{OwnerID: previous.ID, OwnerName: previous.Name}
+			}
+			kept := make([]string, 0, len(previous.AllowedIPs))
+			removed := false
+			for _, existing := range previous.AllowedIPs {
+				if existing == ip {
+					removed = true
+					continue
+				}
+				kept = append(kept, existing)
+			}
+			if !removed {
+				// The previous account matched through a CIDR. Removing one host
+				// from that prefix is not an address-list edit, so refuse rather
+				// than leave the old account still matching after a "move".
+				return fmt.Errorf("address %s is covered by a CIDR on %s; edit that prefix first", ip, previous.Name)
+			}
+			previous.AllowedIPs = kept
+		}
+		for _, existing := range target.AllowedIPs {
+			if existing == ip {
+				return nil
+			}
+		}
+		if !isCIDRString(ip) {
+			limit := database.NormalizeMaxDevices(target.MaxDevices)
+			if limit > 0 && len(hostAllowedIPs(target.AllowedIPs)) >= limit {
+				return ErrDeviceLimit
+			}
+		}
+		target.AllowedIPs = append(target.AllowedIPs, ip)
+		target.LastSeen = time.Now()
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	s.reloadCache()
+
+	target := updated[targetID]
+	var previous *database.Client
+	if owner != nil && owner.ID != targetID {
+		previous = updated[owner.ID]
+	}
+	return target, previous, nil
 }
 
 // RemoveClientIP drops one address from the client's list.

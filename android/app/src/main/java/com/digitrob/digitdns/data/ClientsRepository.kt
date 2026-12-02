@@ -58,6 +58,14 @@ class ClientsRepository @Inject constructor(
     suspend fun delete(id: String) = api.delete(id)
 
     /**
+     * Append an address to a user, or move it from the account that currently
+     * owns it. The server performs the two-account move in one transaction.
+     */
+    suspend fun assignIp(id: String, ip: String, move: Boolean) {
+        api.action(id, "assign_ip", ClientActionBody(ip = ip, move = move))
+    }
+
+    /**
      * Run a client action and return whatever the server reported back. The
      * per-action response is small and differs by action, so it is returned whole
      * rather than flattened into a domain type — `regenerate-uuid` returns the new

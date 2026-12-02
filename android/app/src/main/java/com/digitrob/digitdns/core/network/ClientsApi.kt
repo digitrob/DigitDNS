@@ -128,6 +128,8 @@ data class ClientActionBody(
     @SerialName("extend_days") val extendDays: Int? = null,
     val enabled: Boolean? = null,
     val ip: String? = null,
+    /** assign_ip: move the address from its current owner instead of refusing. */
+    val move: Boolean? = null,
 )
 
 @Serializable

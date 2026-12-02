@@ -7012,3 +7012,41 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
   max-height: 60vh;
   overflow-y: auto;
 }
+
+/* ---- Users list ---------------------------------------------------------
+ * The subscriber roster uses the Domains table shape: a bounded scroll area
+ * with a sticky header, zebra rows and horizontal travel on a phone. The
+ * width floor leaves USER enough room for a name and status badge while the
+ * fixed right-hand columns keep TRAFFIC through ACTIONS aligned row to row. */
+.clients-scroll {
+  max-height: 70vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 0.75rem;
+  border: 1px solid rgb(var(--c-slate-800));
+  border-radius: 0.75rem;
+}
+.clients-table { min-width: 900px; }
+.clients-col-user { width: auto; }
+.clients-col-traffic { width: 9rem; }
+.clients-col-expiry { width: 11rem; }
+.clients-col-queries { width: 8rem; }
+.clients-col-seen { width: 6rem; }
+.clients-col-actions { width: 9.5rem; }
+/* Primary value on the row's vertical centre, secondary line directly below.
+ * The 1fr/auto/1fr grid keeps every cell's main line on the same y even when
+ * some cells have one line and others have two; the action buttons sit in that
+ * same row. */
+.clients-cell {
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  align-items: start;
+  min-height: 3rem;
+}
+.clients-cell-main { grid-row: 2; min-width: 0; }
+.clients-cell-sub { grid-row: 3; align-self: start; }
+.clients-table td {
+  vertical-align: middle;
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+}

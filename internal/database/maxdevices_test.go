@@ -23,7 +23,7 @@ func newMaxDevDB(t *testing.T) *DB {
 }
 
 func TestNormalizeMaxDevices(t *testing.T) {
-	cases := map[int]int{-3: 1, 0: 1, 1: 1, 3: 3, 5: 5, 6: 5, 99: 5}
+	cases := map[int]int{-3: 1, -1: -1, 0: 1, 1: 1, 3: 3, 5: 5, 6: 6, 99: 99}
 	for in, want := range cases {
 		if got := NormalizeMaxDevices(in); got != want {
 			t.Errorf("NormalizeMaxDevices(%d) = %d, want %d", in, got, want)
@@ -65,6 +65,25 @@ func TestRegisterIPMultiDeviceEviction(t *testing.T) {
 	}
 	if got.AllowedIPs[len(got.AllowedIPs)-1] != "4.4.4.4" {
 		t.Errorf("newest address is not last: %v", got.AllowedIPs)
+	}
+}
+
+// TestRegisterIPUnlimitedKeepsEveryAddress: -1 is the explicit unlimited value,
+// so re-registration never evicts an earlier host address.
+func TestRegisterIPUnlimitedKeepsEveryAddress(t *testing.T) {
+	db := newMaxDevDB(t)
+	c := Client{ID: "cu", Token: "tu", MaxDevices: MaxDevicesUnlimited, Enabled: true, RegisterSecret: "s"}
+	if err := db.SaveClient(c); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	for _, ip := range []string{"1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5", "6.6.6.6", "7.7.7.7"} {
+		if _, _, err := db.RegisterIPForClient("cu", ip); err != nil {
+			t.Fatalf("register %s: %v", ip, err)
+		}
+	}
+	got, _ := db.GetClient("cu")
+	if len(got.AllowedIPs) != 7 {
+		t.Fatalf("unlimited account kept %v, want 7 addresses", got.AllowedIPs)
 	}
 }
 

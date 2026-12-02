@@ -45,7 +45,7 @@ var safeAttrInterp = map[string]string{
 	"badgeClass":    "a CSS class name computed from a latency number",
 	"dotClass":      "a CSS class name computed from a latency number, in renderUpstreams",
 	"latTitle":      "one of two literals in renderUpstreams, chosen by whether the latency was measured",
-	"usedClass":     "a CSS class name computed from a traffic percentage, in the client card",
+	"usedClass":     "a CSS class name computed from a traffic percentage, in the client list row and detail card",
 	"actionCls":     "a CSS class name from renderCustomGroups' fixed proxy/direct/block colour map",
 	"tone":          "a CSS colour class chosen from a fixed map by the matched action, in testFilterRule",
 	"tone.icon":     "a Feather icon name, a literal in showDialog's tone table",
@@ -61,10 +61,14 @@ var safeAttrInterp = map[string]string{
 	"i":             "a loop index in the hour/minute pickers",
 	"d":             "a day number in the datepicker grid",
 	"c.enabled ? 'Disable Client' : 'Enable Client'":     "two literals",
+	"c.enabled ? 'Disable client' : 'Enable client'":     "two literals for the detail card's pause/play label",
 	"c.enabled ? 'pause' : 'play'":                       "two literals",
 	"r.success ? 'bg-emerald-400' : 'bg-red-400'":        "two literals",
 	"a.public_ipv6 ? 'text-cyan-300' : 'text-slate-500'": "a CSS class name chosen by whether the agent reported IPv6, in renderAgents",
 	"proxiedRelayFilter === value":                       "a boolean comparison for aria-selected in the relay filter menu, not stored text",
+	"rowClass":                                           "a CSS class name chosen by whether the row is the current user, in renderClientAssignList",
+	"iconClass":                                          "a CSS class name chosen by whether the row is the current user, in renderClientAssignList",
+	"summaryClass":                                       "a CSS class name chosen by whether the row is the current user, in renderClientAssignList",
 }
 
 // A quoted attribute is the easier half of this to get wrong, because breaking out of
@@ -122,7 +126,7 @@ func TestDashboardAttributeInterpolationsAreEscaped(t *testing.T) {
 // textContent, which the last test in this file is what pins down.
 var storedValueExprs = []string{
 	"c.name", "c.uuid", "c.id", // client record, operator free text
-	"currentIP", "dnsPrimaryIP", // addresses, including pre-validation records
+	"dnsPrimaryIP",             // addresses, including pre-validation records
 	"expText", "remainingText", // formatted from a stored expiry
 	"item",      // a blocklist / whitelist entry
 	"dom",       // a static record's domain

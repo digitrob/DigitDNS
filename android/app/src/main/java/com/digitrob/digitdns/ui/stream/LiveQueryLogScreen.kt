@@ -28,9 +28,15 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -82,6 +88,7 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -98,8 +105,12 @@ import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.RouteAction
 import com.digitrob.digitdns.ui.components.RouteActionMenu
 import com.digitrob.digitdns.ui.components.StatusBadge
+import com.digitrob.digitdns.ui.clients.ClientDetailViewModel
+import com.digitrob.digitdns.ui.clients.NewClientDialog
+import com.digitrob.digitdns.domain.model.Client
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
+import com.digitrob.digitdns.ui.theme.PanelMono
 import com.digitrob.digitdns.ui.theme.actionBadgeColor
 import com.digitrob.digitdns.ui.theme.protocolColor
 import com.digitrob.digitdns.ui.theme.protocolLabel
@@ -119,10 +130,16 @@ import com.digitrob.digitdns.ui.theme.protocolLabel
  * per-row menu applies the panel's quick actions (Proxy/Block/Direct/Remove).
  */
 @Composable
+@Suppress("LongMethod")
 fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val clientActions: LiveClientActionsViewModel = hiltViewModel()
+    val clientActionsState by clientActions.state.collectAsStateWithLifecycle()
+    var clientTarget by remember { mutableStateOf<LiveClientTarget?>(null) }
+    var assignTarget by remember { mutableStateOf<LiveClientTarget?>(null) }
+    var createClientIp by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -171,6 +188,12 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
         viewModel.consumeMessage()
     }
 
+    LaunchedEffect(clientActionsState.message) {
+        val message = clientActionsState.message ?: return@LaunchedEffect
+        snackbar.showPanelToast(message)
+        clientActions.dismissMessage()
+    }
+
     Scaffold(snackbarHost = { PanelSnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             PanelScreenHeader(
@@ -195,6 +218,7 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
                                     viewModel.applyQuickAction(event.domain, action, targets)
                                 },
                                 onCopyDomain = copyDomain,
+                                onOpenClient = { clientTarget = it },
                                 patterns = state.patterns,
                             )
                         }
@@ -202,6 +226,58 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
                 }
             }
         }
+    }
+
+    clientTarget?.let { target ->
+        ClientActionSheet(
+            target = target,
+            onDismiss = { clientTarget = null },
+            onCreate = {
+                createClientIp = target.ip
+                clientTarget = null
+            },
+            onAssign = {
+                assignTarget = target
+                clientTarget = null
+            },
+            onCopy = { ip ->
+                clipboard.setText(AnnotatedString(ip))
+                scope.launch { snackbar.showPanelToast("$ip copied.") }
+            },
+        )
+    }
+
+    assignTarget?.let { target ->
+        AssignClientSheet(
+            target = target,
+            clients = clientActionsState.clients,
+            loading = clientActionsState.loading,
+            assigning = clientActionsState.assigning,
+            error = clientActionsState.error,
+            onDismiss = {
+                assignTarget = null
+                clientActions.dismissMessage()
+            },
+            onAssign = { client, move ->
+                clientActions.assign(client.id, client.name, target.ip, move) {
+                    viewModel.relabelClient(target.ip, client.name)
+                    assignTarget = null
+                }
+            },
+        )
+    }
+
+    createClientIp?.let { ip ->
+        NewClientDialog(
+            origin = clientActionsState.origin,
+            initialIp = ip,
+            onDismiss = { createClientIp = null },
+            onCreated = {
+                createClientIp = null
+                clientActions.load()
+            },
+            viewModel = hiltViewModel(key = ClientDetailViewModel.CREATE_VIEWMODEL_KEY),
+        )
     }
 }
 
@@ -424,12 +500,13 @@ private fun EmptyState(state: LiveQueryLogUiState) {
 }
 
 @Composable
-@Suppress("LongMethod")
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 private fun QueryRow(
     event: QueryEvent,
     change: QueryActionChange?,
     onAction: (RouteAction, List<String>) -> Unit,
     onCopyDomain: (String) -> Unit,
+    onOpenClient: (LiveClientTarget) -> Unit,
     patterns: Set<String>,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -455,6 +532,17 @@ private fun QueryRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+            val registered = event.accountName.isNotBlank() &&
+                !event.accountName.equals("Public", ignoreCase = true)
+            val clientLine = when {
+                event.clientIp.isBlank() -> event.accountName.ifBlank { "unknown" }
+                registered -> "${event.accountName} · ${event.clientIp}"
+                else -> "${event.clientIp} · Unregistered"
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val copyLabel = stringResource(R.string.live_log_domain_copied)
                 val infoLabel = stringResource(R.string.live_log_info_desc)
@@ -495,7 +583,7 @@ private fun QueryRow(
                 val protocolTint = protocolColor(resolvedBy)
                 Text(
                     text = buildAnnotatedString {
-                        append(event.accountName.ifBlank { event.clientIp.ifBlank { "unknown" } })
+                        append(clientLine)
                         if (resolvedBy.isNotBlank()) {
                             append(" · ")
                             withStyle(SpanStyle(color = protocolTint, fontWeight = FontWeight.SemiBold)) {
@@ -514,6 +602,37 @@ private fun QueryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (event.clientIp.isNotBlank()) {
+                val clientDescription = if (registered) {
+                    "Manage client ${event.accountName.ifBlank { event.clientIp }} (${event.clientIp})"
+                } else {
+                    "Add client ${event.clientIp} to a user"
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onOpenClient(
+                                LiveClientTarget(
+                                    ip = event.clientIp,
+                                    name = event.accountName,
+                                    kind = if (registered) LiveClientKind.Registered else LiveClientKind.Unregistered,
+                                ),
+                            )
+                        }
+                        .semantics { contentDescription = clientDescription },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (registered) Icons.Filled.Person else Icons.Filled.PersonAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             }
 
             // Relay flag + status badge. The DNS detail opens from the domain text
@@ -657,4 +776,257 @@ private fun ActionBadge(
             Box(modifier = clickModifier.semantics { contentDescription = tooltip }) { badge() }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClientActionSheet(
+    target: LiveClientTarget,
+    onDismiss: () -> Unit,
+    onCreate: () -> Unit,
+    onAssign: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (target.kind == LiveClientKind.Registered) "Registered client" else "Unregistered client",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = target.ip,
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = PanelMono),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (target.kind == LiveClientKind.Registered) {
+                    "Assigned to ${target.name.ifBlank { "a user" }}"
+                } else {
+                    "No user owns this address yet."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (target.kind == LiveClientKind.Unregistered) {
+                Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create new user")
+                }
+            }
+            OutlinedButton(onClick = onAssign, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (target.kind == LiveClientKind.Registered) "Move to another user" else "Add to existing user")
+            }
+            TextButton(onClick = { onCopy(target.ip) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Copy IP")
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod")
+private fun AssignClientSheet(
+    target: LiveClientTarget,
+    clients: List<Client>,
+    loading: Boolean,
+    assigning: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onAssign: (Client, Boolean) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var pendingMove by remember { mutableStateOf<Client?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val move = target.kind == LiveClientKind.Registered
+    val filtered = remember(clients, query) {
+        val needle = query.trim().lowercase(Locale.US)
+        if (needle.isBlank()) {
+            clients
+        } else {
+            clients.filter { client ->
+                client.name.lowercase(Locale.US).contains(needle) ||
+                    client.id.lowercase(Locale.US).contains(needle) ||
+                    client.allowedIps.any { it.lowercase(Locale.US).contains(needle) }
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (move) "Move ${target.ip}" else "Add ${target.ip}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Choose an existing user.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search users") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            when {
+                loading -> Text("Loading users…", style = MaterialTheme.typography.bodySmall)
+                filtered.isEmpty() -> Text(
+                    text = if (clients.isEmpty()) "No users yet." else "No user matches that search.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(filtered, key = { it.id }) { client ->
+                        val current = move && client.name == target.name
+                        val border = if (current) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (current) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                )
+                                .border(1.dp, border, RoundedCornerShape(12.dp))
+                                .clickable(enabled = !current && !assigning) {
+                                    if (move) pendingMove = client else onAssign(client, false)
+                                }
+                                .padding(vertical = 8.dp, horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, border, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = if (current) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = client.name.ifBlank { client.id },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${client.id} · ${clientStateLabel(client)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            Text(
+                                text = clientDeviceSummary(client) + if (current) " · Current" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (current) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            error?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DigitDnsTheme.colors.danger,
+                )
+            }
+            if (assigning) {
+                Text(
+                    text = "Saving…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    pendingMove?.let { client ->
+        PanelDialog(
+            onDismissRequest = { pendingMove = null },
+            title = { Text("Move ${target.ip}?") },
+            text = {
+                Text(
+                    "Move ${target.ip} from ${target.name.ifBlank { "the current user" }} " +
+                        "to ${client.name.ifBlank { client.id }}? The old account loses this " +
+                        "address immediately and the new account starts being billed for its queries.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingMove = null
+                        onAssign(client, true)
+                    },
+                ) { Text("Move") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMove = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
+    }
+}
+
+private fun clientDeviceSummary(client: Client): String {
+    // CIDRs are network entries, not subscriber devices; the service excludes
+    // them from MaxDevices too.
+    val hosts = client.allowedIps.count { !it.contains('/') }
+    val max = client.maxDevices
+    val limit = when {
+        max < 0 -> "Unlimited"
+        max == 0 -> "Limit 1"
+        else -> "Limit $max"
+    }
+    return "$hosts devices · $limit"
+}
+
+private fun clientStateLabel(client: Client): String = when {
+    !client.enabled -> "Disabled"
+    client.quotaExceeded -> "No quota"
+    client.isExpired -> "Expired"
+    else -> "Active"
 }

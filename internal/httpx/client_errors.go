@@ -40,9 +40,14 @@ func ClientErrorStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, database.ErrClientNotFound):
 		return http.StatusNotFound
-	default:
-		return http.StatusInternalServerError
+	case errors.Is(err, service.ErrDeviceLimit):
+		return http.StatusConflict
 	}
+	var conflict *service.IPConflictError
+	if errors.As(err, &conflict) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
 }
 
 // WriteClientError is ClientErrorStatus plus the write, since no caller wants one

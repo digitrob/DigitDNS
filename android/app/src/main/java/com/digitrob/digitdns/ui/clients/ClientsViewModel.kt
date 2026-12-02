@@ -157,6 +157,36 @@ class ClientsViewModel @Inject constructor(
     }
 
     /**
+     * Enable or disable one client from the row's pause/play button.
+     *
+     * The mutation and the list refresh are the same shape as renew: one action,
+     * then a fresh snapshot so the status badge and the button icon flip together.
+     */
+    fun toggle(client: Client) {
+        if (_state.value.busyId != null) return
+        _state.update { it.copy(busyId = client.id, error = null) }
+        viewModelScope.launch {
+            try {
+                val enabled = !client.enabled
+                clientsRepository.runAction(client.id, ClientAction.Toggle(enabled))
+                val snapshot = clientsRepository.listAll()
+                _state.update {
+                    it.copy(
+                        clients = snapshot.clients,
+                        allowAll = snapshot.allowAll,
+                        busyId = null,
+                        message = "${client.name.ifBlank { client.id }} ${if (enabled) "enabled" else "disabled"}.",
+                    )
+                }
+            } catch (e: ApiException) {
+                _state.update { it.copy(busyId = null, error = e.userMessage) }
+            } catch (e: IOException) {
+                _state.update { it.copy(busyId = null, error = e.message ?: "Could not update the user.") }
+            }
+        }
+    }
+
+    /**
      * Clear the expiry on one client, the list's infinity quick action.
      *
      * The API has no "make lifetime" action: the zero timestamp on `expires_at` is the

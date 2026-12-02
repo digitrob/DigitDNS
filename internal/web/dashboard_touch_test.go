@@ -73,20 +73,17 @@ func TestDashboardHTMLCommentsCarryNoBacktick(t *testing.T) {
 // element could legitimately carry the fragment — but every one of these was a real
 // measured violation on the 360px panel, so a reappearance is worth stopping to look at.
 //
-// The Set IP Manually button is not listed. Its broken and fixed forms share the same
-// opening run of classes, so no fragment tells them apart; it is pinned positively by the
-// min-height assertion at the bottom of the test instead, which is the more exact check
-// anyway.
+// The Set IP Manually, UUID copy and whitelist remove controls were removed from the
+// subscriber list when its cards became table rows: those actions now live in the edit
+// dialog's inputs, so there is no small icon target left to guard.
 var touchTargetOffenders = map[string]string{
-	`copy-uuid-btn text-slate-400`:   "the UUID copy button measured 16x16 with p-0.5 around a 12px icon",
-	`remove-client-ip-btn hover:`:    "the whitelist × measured 6.6x16.5, sized by the glyph's own metrics",
 	`remove-upstream text-slate-500`: "the upstream delete measured 16x16, and deleted on a single tap",
 	`remove-record text-slate-500`:   "the static-record delete measured 22x22 with p-1 around a 14px icon",
 }
 
-// TestDashboardTouchTargetsKeepTheirFloor pins the six controls raised to 24px.
+// TestDashboardTouchTargetsKeepTheirFloor pins the remaining controls raised to 24px.
 //
-// It asserts the shape, not the size: a fixed w-6/h-6 box or an explicit min-height,
+// It asserts the shape, not the size: a fixed w-6/h-6 box,
 // rather than padding that happens to add up today. The distinction is the whole lesson —
 // `p-1.5` reaches 24px around a 12px icon and drops to 21px the moment someone swaps in a
 // 9px one, and nothing about the class name says so.
@@ -118,9 +115,7 @@ func TestDashboardTouchTargetsKeepTheirFloor(t *testing.T) {
 	// The one that reaches the floor by min-height rather than a fixed box, because its
 	// width comes from a text label.
 	if !strings.Contains(app, `min-h-[24px] px-1.5 -me-1.5`) {
-		t.Error("the Set IP Manually button no longer carries min-h-[24px] px-1.5 -me-1.5. The " +
-			"min-height is what lifts a 15px-tall 10px label to the WCAG floor, and the negative " +
-			"inline-end margin is what keeps the widened hit area from shifting the row.")
+		t.Error("the Set IP Manually button no longer carries min-h-[24px] px-1.5 -me-1.5.")
 	}
 }
 
@@ -159,48 +154,42 @@ func TestUpstreamRemovalIsConfirmed(t *testing.T) {
 	}
 }
 
-// TestClientCardHeaderKeepsItsActionsOnScreen pins the mobile layout of the client
-// card's action row.
+// TestClientListRowKeepsItsActionsOnScreen pins the table row that replaced the
+// subscriber cards.
 //
-// The card header is a flex row: the subscriber's name and their Code/Slug line on
-// one side, the edit/pause/delete buttons on the other. The Slug is a single
-// unbreakable 64-character token, so its min-content width (~345px at 10px mono)
-// is wider than the whole header on a 375px phone — and a flex item's minimum
-// width defaults to its min-content unless the item says min-w-0. Without that
-// one class the text block refused to shrink, the row overflowed the card, and
-// the three action buttons sat at x=385-476: fully off the right edge of the
-// screen, invisible and unreachable. The buttons looked "not displayed
-// properly" because they were not displayed at all.
-//
-// The fix is the same shape the UUID row below the header already used: the text
-// block may shrink (min-w-0 flex-1), its one unbreakable line truncates with the
-// full value kept on the title, and the button group may never be compressed
-// (shrink-0). All three have to hold together — any one missing and the row
-// overflows again.
-func TestClientCardHeaderKeepsItsActionsOnScreen(t *testing.T) {
+// A roster row is read left to right: the name may be a long operator-supplied
+// string, while the action cell is fixed-width and must stay on screen. That only
+// holds if the name truncates inside a shrinkable block and the action cell keeps
+// its own column instead of being pushed off by the name's min-content width.
+func TestClientListRowKeepsItsActionsOnScreen(t *testing.T) {
 	app := readAsset(t, "js/app.js")
+	html := readAsset(t, "index.html")
 
-	start := strings.Index(app, "<!-- Card Header -->")
-	end := strings.Index(app, "<!-- UUID Row -->")
+	start := strings.Index(app, "<!-- USER carries")
+	end := strings.Index(app, "listContainer.appendChild(row);")
 	if start < 0 || end < 0 || end <= start {
-		t.Fatal("could not slice the client card header out of js/app.js — the scan is broken")
+		t.Fatal("could not slice the client list row out of js/app.js — the scan is broken")
 	}
-	header := app[start:end]
+	row := app[start:end]
 
 	for _, want := range []struct{ src, why string }{
-		{`class="min-w-0 flex-1"`, "the name/slug block must be allowed to shrink below its " +
-			"min-content width — the 64-character Slug token alone is wider than the header on " +
-			"a 375px screen"},
-		{`font-mono mt-0.5 truncate`, "the Code/Slug line must truncate rather than set the " +
-			"row's minimum width to the unbreakable slug"},
-		{`flex items-center gap-1 shrink-0`, "the edit/pause/delete group must never be the " +
-			"thing the layout compresses — without shrink-0 it is pushed off-screen by the " +
-			"refusing-to-shrink text block"},
+		{`class="clients-col-user py-2.5 px-3"`, "the user column has to stay the flexible cell"},
+		{`min-w-0 max-w-full truncate`, "the name and ID/token lines must truncate rather than widen the " +
+			"table with an unbreakable value"},
+		{`class="clients-col-actions py-2.5 px-3"`, "actions need their own fixed column, or a " +
+			"long name pushes them off the table"},
+		{`flex items-center justify-center gap-1`, "the four action buttons share one centred, " +
+			"shrink-proof group inside that column"},
 	} {
-		if !strings.Contains(header, want.src) {
-			t.Errorf("the client card header does not carry %q — %s. That is how the three "+
-				"action buttons ended up at x=385-476 on a 375px screen: unreachable, and "+
-				"reported as icons that do not display.", want.src, want.why)
+		if !strings.Contains(row, want.src) {
+			t.Errorf("the client list row does not carry %q — %s.", want.src, want.why)
+		}
+	}
+
+	for _, want := range []string{`proxied-table clients-table`, `clients-col-user`, `clients-col-actions`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("web/index.html's subscriber table no longer carries %q. The column "+
+				"widths in style.css are keyed off these class names.", want)
 		}
 	}
 }

@@ -56,9 +56,9 @@ func fillClient(t *testing.T, c *Client) {
 			fv.SetUint(uint64(n) * 1_000)
 		case f.Type.Kind() == reflect.Int:
 			// MaxDevices is the first plain int on the record. Keep the value in
-			// the field's real range (1..MaxDevicesCeiling) so a round-trip that
+			// a normal positive value so a round-trip that
 			// clamps on read still equals what was written.
-			fv.SetInt(int64((n % MaxDevicesCeiling) + 1))
+			fv.SetInt(int64((n % 5) + 1))
 		case f.Type.Kind() == reflect.Float64:
 			fv.SetFloat(float64(n) + 0.25)
 		case f.Type.Kind() == reflect.Bool:

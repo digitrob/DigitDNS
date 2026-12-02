@@ -26,20 +26,31 @@ import (
 // state — or no state — on screen.
 
 // loadingBody returns the start of a container's body: everything between its opening tag's ">"
-// and the FIRST "</div>". For a container holding a nested placeholder that is a truncated body,
-// not the whole one — which is fine, because the only question asked of it is whether anything at
-// all renders there. Truncation can only make a non-empty body look shorter, never make an empty
-// one look filled, so the direction of any inaccuracy is a missed failure and not a false alarm.
+// and the FIRST matching closing tag. For a container holding a nested placeholder that is a
+// truncated body, not the whole one — which is fine, because the only question asked of it is
+// whether anything at all renders there. Truncation can only make a non-empty body look shorter,
+// never make an empty one look filled, so the direction of any inaccuracy is a missed failure and
+// not a false alarm.
+//
+// The container may be a <div> or the <tbody> the subscriber table uses; the tag is read from the
+// document rather than assumed, so moving a list between the two shapes does not disable the
+// check.
 func loadingBody(t *testing.T, html, id string) string {
 	t.Helper()
 
-	re := regexp.MustCompile(`(?s)<div\s[^>]*id="` + regexp.QuoteMeta(id) + `"[^>]*>(.*?)</div>`)
-	m := re.FindStringSubmatch(html)
-	if m == nil {
-		t.Fatalf("web/index.html has no <div id=%q>, so this test cannot check what it shows "+
-			"before its fetch lands", id)
+	openRe := regexp.MustCompile(`(?s)<([a-zA-Z]+)\s[^>]*id="` + regexp.QuoteMeta(id) + `"[^>]*>`)
+	loc := openRe.FindStringSubmatchIndex(html)
+	if loc == nil {
+		t.Fatalf("web/index.html has no element with id=%q, so this test cannot check what it "+
+			"shows before its fetch lands", id)
 	}
-	return m[1]
+	tag := html[loc[2]:loc[3]]
+	rest := html[loc[1]:]
+	closeAt := strings.Index(rest, "</"+tag+">")
+	if closeAt < 0 {
+		t.Fatalf("web/index.html's #%s <%s> is never closed", id, tag)
+	}
+	return rest[:closeAt]
 }
 
 // loadingCommentRe matches an HTML comment, which is what these containers used to hold in place

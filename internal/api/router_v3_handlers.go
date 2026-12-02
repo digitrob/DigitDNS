@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -565,6 +566,32 @@ func (a *API) v3ClientAction(w http.ResponseWriter, r *http.Request, clientID, a
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+	case "assign_ip":
+		var req struct {
+			IP   string `json:"ip"`
+			Move bool   `json:"move"`
+		}
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		target, previous, err := a.clients.AssignClientIP(clientID, req.IP, req.Move)
+		if err != nil {
+			var conflict *service.IPConflictError
+			if errors.As(err, &conflict) {
+				writeProblemAt(w, r, http.StatusConflict, "ip_conflict", conflict.Error())
+				return
+			}
+			httpx.WriteClientError(w, err)
+			return
+		}
+		out := map[string]any{
+			"success": true,
+			"client":  v3ViewToDTO(a.clients.ViewClient(target)),
+		}
+		if previous != nil && previous.ID != target.ID {
+			out["moved_from"] = v3ViewToDTO(a.clients.ViewClient(previous))
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	case "remove_ip":
 		var req struct {
 			IP string `json:"ip"`
@@ -599,7 +626,7 @@ func (a *API) v3ClientAction(w http.ResponseWriter, r *http.Request, clientID, a
 		_ = json.NewEncoder(w).Encode(map[string]any{"register_secret": secret})
 	default:
 		writeProblemAt(w, r, http.StatusNotFound, "unknown_action",
-			"actions are renew, toggle, add_ip, remove_ip, reset-traffic, regenerate-uuid, regenerate-register-secret")
+			"actions are renew, toggle, add_ip, assign_ip, remove_ip, reset-traffic, regenerate-uuid, regenerate-register-secret")
 	}
 }
 

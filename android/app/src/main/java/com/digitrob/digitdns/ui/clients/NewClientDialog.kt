@@ -49,6 +49,7 @@ fun NewClientDialog(
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
     viewModel: ClientDetailViewModel,
+    initialIp: String = "",
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
@@ -57,7 +58,7 @@ fun NewClientDialog(
     // The view model is scoped to the client list and outlives this popup; reset it
     // on every open so a previous client's values, error or "created" view cannot
     // flash on the next one.
-    LaunchedEffect(Unit) { viewModel.resetForNewClient() }
+    LaunchedEffect(Unit) { viewModel.resetForNewClient(initialIp) }
 
     // The success view is itself a dialog, so a screen-level toast would sit
     // behind it; each copy row marks itself instead.

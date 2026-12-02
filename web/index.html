@@ -393,8 +393,8 @@
           <div class="flex min-w-0 flex-col gap-3.5">
             <div class="grid grid-cols-2 gap-3.5">
               <div>
-                <label for="edit-client-max-devices" class="block text-[11px] font-semibold text-slate-400 mb-1">Max Devices (1–5)</label>
-                <input type="number" min="1" max="5" id="edit-client-max-devices" placeholder="1"
+                <label for="edit-client-max-devices" class="block text-[11px] font-semibold text-slate-400 mb-1">Max Devices</label>
+                <input type="number" min="1" id="edit-client-max-devices" placeholder="Unlimited" title="Blank = unlimited"
                   class="panel-field w-full font-mono">
               </div>
             </div>
@@ -556,6 +556,31 @@
     </div>
   </div>
 
+  <!-- USER DETAILS MODAL. Opened by clicking the user's name in the roster;
+       the row's pencil opens the editable form instead. The body is rebuilt from
+       clientsDataCache on every open, so it never shows a stale snapshot. -->
+  <div id="client-detail-modal" role="dialog" aria-modal="true" aria-labelledby="client-detail-title"
+    data-modal-close="client-detail-close"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel p-5 sm:p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-cyan-500/15 flex items-center justify-center text-cyan-300 border border-cyan-500/30">
+            <i data-feather="user" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 id="client-detail-title" class="text-sm font-bold text-white font-heading">User Details</h2>
+            <p class="text-[11px] text-slate-400">Account, address, traffic and quick actions</p>
+          </div>
+        </div>
+        <button id="client-detail-close" type="button" aria-label="Close user details" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="client-detail-body" class="mt-4"></div>
+    </div>
+  </div>
+
   <!-- ADD CLIENT / USER MODAL -->
   <div id="add-client-modal" role="dialog" aria-modal="true" aria-labelledby="add-client-title"
     data-modal-close="close-add-client-btn"
@@ -609,8 +634,8 @@
           </div>
           <div class="grid grid-cols-2 gap-3.5">
             <div>
-              <label for="client-max-devices" class="block text-[11px] font-semibold text-slate-400 mb-1">Max Devices (1–5)</label>
-              <input type="number" min="1" max="5" id="client-max-devices" placeholder="1"
+              <label for="client-max-devices" class="block text-[11px] font-semibold text-slate-400 mb-1">Max Devices</label>
+              <input type="number" min="1" id="client-max-devices" placeholder="Unlimited" title="Blank = unlimited"
                 class="panel-field w-full font-mono">
             </div>
           </div>
@@ -702,6 +727,56 @@
           Create client &amp; generate link
         </button>
       </form>
+    </div>
+  </div>
+
+  <!-- Client actions from a live-log row. The row's client cell keeps its
+       filter click; the small icon opens this two-action dialog. -->
+  <div id="client-ip-modal" role="dialog" aria-modal="true" aria-labelledby="client-ip-title"
+    data-modal-close="client-ip-close"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel p-6 w-full max-w-sm max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h2 id="client-ip-title" class="text-sm font-bold text-white font-heading">Client</h2>
+          <p id="client-ip-subtitle" class="text-[11px] text-slate-400 font-mono mt-0.5"></p>
+        </div>
+        <button id="client-ip-close" type="button" aria-label="Close client actions" class="text-slate-400 hover:text-white p-1">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="space-y-2">
+        <button id="client-ip-create-btn" type="button" class="panel-btn panel-btn-primary w-full">
+          <i data-feather="user-plus" class="w-4 h-4"></i> Create new user
+        </button>
+        <button id="client-ip-assign-btn" type="button" class="panel-btn panel-btn-neutral w-full">
+          <i data-feather="user-check" class="w-4 h-4"></i> Add to existing user
+        </button>
+        <button id="client-ip-copy-btn" type="button" class="panel-btn panel-btn-soft w-full">
+          <i data-feather="copy" class="w-4 h-4"></i> Copy IP
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Existing-user picker for the live-log client action. -->
+  <div id="client-assign-modal" role="dialog" aria-modal="true" aria-labelledby="client-assign-title"
+    data-modal-close="client-assign-close"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel p-6 w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h2 id="client-assign-title" class="text-sm font-bold text-white font-heading">Add IP to user</h2>
+          <p id="client-assign-subtitle" class="text-[11px] text-slate-400 font-mono mt-0.5"></p>
+        </div>
+        <button id="client-assign-close" type="button" aria-label="Close user picker" class="text-slate-400 hover:text-white p-1">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <input id="client-assign-search" type="text" placeholder="Search user name or ID…"
+        aria-label="Search users" class="panel-field w-full font-mono">
+      <div id="client-assign-list" class="space-y-2 max-h-80 overflow-y-auto pe-1"></div>
+      <p id="client-assign-status" class="text-[11px] text-slate-400"></p>
     </div>
   </div>
 
@@ -2486,18 +2561,51 @@
           </button>
         </div>
 
-        <!-- Clients Cards Container. The notice below is the state before loadClients has
-             answered; it carries .clients-placeholder because that is how loadClients tells a
-             grid of notices apart from a grid of subscriber cards when it decides whether a
-             reload may repaint. An empty grid here used to read as "your subscribers are
-             gone" — the one conclusion an operator would act on, and the one that was never
-             true. -->
-        <div id="clients-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="clients-placeholder col-span-1 md:col-span-2 glass-panel panel-card p-8 text-center text-slate-400">
-            <i data-feather="loader" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
-            <div class="font-bold text-slate-300 font-heading">Loading clients…</div>
-            <p class="text-xs text-slate-500 mt-1">Reading the subscriber list from the server.</p>
-          </div>
+        <!-- Clients list. A roster is read by scanning a column, not by opening
+             cards one at a time, so the page uses the same fixed-column table
+             shape as the Domains and Live-log views. The table scrolls inside
+             this wrapper (sticky header, horizontal travel on a phone) rather
+             than growing the page; .clients-placeholder is the empty-state
+             convention loadClients already uses to tell a notice from real rows. -->
+        <div class="clients-scroll">
+          <table class="proxied-table clients-table w-full text-start border-collapse text-xs font-mono">
+            <caption class="sr-only">Subscriber accounts</caption>
+            <thead class="bg-slate-950/80 sticky top-0 text-slate-400 border-b border-slate-800 z-10">
+              <tr>
+                <th class="clients-col-user py-2.5 px-3 text-start">USER</th>
+                <th class="clients-col-traffic py-2.5 px-3 text-center">TRAFFIC</th>
+                <th class="clients-col-expiry py-2.5 px-3 text-center">EXPIRY</th>
+                <th class="clients-col-queries py-2.5 px-3 text-center">QUERIES</th>
+                <th class="clients-col-seen py-2.5 px-3 text-center">LAST SEEN</th>
+                <th class="clients-col-actions py-2.5 px-3 text-center">ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody id="clients-list" class="divide-y divide-slate-800/50 text-slate-300">
+              <tr class="clients-placeholder">
+                <td colspan="6" class="p-8 text-center text-slate-400">
+                  <i data-feather="loader" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
+                  <div class="font-bold text-slate-300 font-heading">Loading clients…</div>
+                  <p class="text-xs text-slate-500 mt-1">Reading the subscriber list from the server.</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- One shared row menu for every user's ⋮ button. Fixed-position, like the
+             live-log quick-action menu, so the table's scroll container cannot clip
+             it. openClientRowMenu copies the row's datasets onto these items, which
+             keeps the existing copy/renew handlers working unchanged. -->
+        <div id="client-row-menu" role="menu" aria-label="User actions" class="stream-action-menu hidden">
+          <button type="button" class="stream-action-item" data-client-menu-action="reg-link" role="menuitem">
+            <i data-feather="link" class="stream-action-icon"></i><span>Registration link</span>
+          </button>
+          <button type="button" class="stream-action-item" data-client-menu-action="bot" role="menuitem">
+            <i data-feather="send" class="stream-action-icon"></i><span>Bot card</span>
+          </button>
+          <button type="button" class="stream-action-item" data-client-menu-action="renew" role="menuitem">
+            <i data-feather="clock" class="stream-action-icon"></i><span>+30 Days</span>
+          </button>
         </div>
 
       </section>

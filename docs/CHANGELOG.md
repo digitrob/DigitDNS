@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.19.0] — live-log client actions and a compact user roster
+
+The live log can now turn an observed address into a user, or move it between accounts, and the Users page is a scannable roster instead of a card grid.
+
+### Added
+- **Create or assign a user from the live log.** Every client row carries an action icon. An unregistered address offers **Create new user**, **Add to existing user** and **Copy IP**; a registered address offers **Move to another user** and **Copy IP**. Available on web and Android.
+- **`POST /api/clients/assign_ip`** and the v3 `assign_ip` action. The endpoint appends an address, moves it between accounts in one transaction when `move` is set, enforces the device limit, and refuses to move a host out of a CIDR. A duplicate binding returns `409`.
+- **User details card on web.** Clicking a user's name opens the full card with UUID, registered IPs and CIDRs, traffic, expiry, queries, last seen and the Reg Link / Bot Card / +30 Days actions. The pencil still opens the editable form.
+- **Android row actions.** Pencil opens the details dialog, pause/play enables or disables the account, and the ⋮ menu holds link, bot card, +30 days and lifetime.
+- **Unlimited device limits.** A blank Max Devices field stores `-1` and means no cap. Any positive integer is accepted, with no 1–5 ceiling. Legacy `0` still means one device.
+
+### Changed
+- **The Users page is a table on web.** Columns are User, Traffic, Expiry, Queries, Last Seen and Actions, with a bounded scroll area, sticky header and zebra rows matching the Domains and Live-log lists. Android uses compact highlighted rows with the same figures.
+- **Live-log client cells show both the account name and the IP.** Registered accounts use the `person` icon, unregistered addresses `person_add`.
+- **The roster's second line carries the user ID and UUID.**
+- **Traffic and expiry columns show their secondary value under the main figure**, and the query column is wide enough for millions.
+
+### Fixed
+- **Last seen now advances when queries are served.** Query flushes updated `total_queries` but never `last_seen`, so an online subscriber could still show the last IP registration or operator edit from hours earlier.
+- **The device picker no longer prints a misleading `127/5 devices`.** It counts host addresses only, ignores CIDRs, and labels `-1` as unlimited.
+
+### Android
+- `android-v5.19.0`, version code 611.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.18.0] — local DNS, CNAME rewrites and Android DNS Rules
 
 DNS Rewrites now cover the local-DNS use case instead of only address overrides.

@@ -608,9 +608,10 @@ async function clientAction(path, payload, successMsg, tone) {
       return false;
     }
     showToast(successMsg, tone || 'info');
-    // Only on success: nothing changed on a refusal, so the rows on screen are
-    // already correct and a reload would just hide the error toast behind a redraw.
-    loadClients();
+    // Wait for the snapshot so an open details card re-renders from the new
+    // record instead of showing the pre-action expiry/address for a beat.
+    await loadClients();
+    refreshOpenClientDetail();
     return true;
   } catch (err) {
     // fetch rejects only on a transport failure, so this is the daemon being gone or
@@ -1044,7 +1045,7 @@ function hideChangePwdModal() {
 // button whenever the modal is forced, and modalCloseControl below returns null for a hidden
 // control — so Escape is a no-op in exactly the mode where cancelling is not offered, and the
 // two can never drift apart.
-const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
+const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
 
 // Every one of these modals is shown and hidden by toggling .hidden, so reading the class is
 // both the truth and cheap enough for a keydown handler.
@@ -8860,6 +8861,10 @@ function protocolLabel(protocol) {
 // two <th> in index.html that do the same. The pair has to stay in sync: hide a header
 // without its cell and every column after it shifts one place left on a phone.
 function queryRowHTML(q) {
+  // Kept inside the row renderer so the dashboard tests can evaluate the
+  // function in isolation, without the rest of app.js.
+  const clientAddIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>';
+  const clientManageIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
   const domain = q.domain || '';
   const clientIP = q.client_ip || '';
   const accountName = q.account_name || 'Public';
@@ -8927,10 +8932,18 @@ function queryRowHTML(q) {
   // but on DoH it can originate from a forwarding header, and the row is written with
   // innerHTML — so the value is treated as data, not markup, rather than relying on
   // every producer upstream to have parsed it first.
-  let clientDisplay = `<div class="flex flex-col"><span class="text-cyan-400 font-bold font-mono text-xs leading-tight">${escapeHTML(accountName)}</span><span class="text-[10px] text-slate-400 font-mono">${escapeHTML(clientIP)}</span></div>`;
-  if (accountName === 'Public') {
-    clientDisplay = `<div class="flex flex-col"><span class="text-slate-300 font-mono text-xs leading-tight">${escapeHTML(clientIP)}</span><span class="text-[10px] text-slate-500 font-mono">Public / Direct</span></div>`;
-  }
+  const clientRegistered = !!accountName && accountName !== 'Public';
+  const clientText = clientRegistered
+    ? `<span class="text-cyan-400 font-bold font-mono text-xs leading-tight truncate">${escapeHTML(accountName)}</span><span class="text-[10px] text-slate-400 font-mono truncate">${escapeHTML(clientIP)}</span>`
+    : `<span class="text-slate-300 font-mono text-xs leading-tight truncate">${escapeHTML(clientIP)}</span><span class="text-[10px] text-slate-500 font-mono">Unregistered</span>`;
+  const clientActionLabel = clientRegistered
+    ? `Manage client ${escapeHTML(accountName)} (${escapeHTML(clientIP)})`
+    : `Add client ${escapeHTML(clientIP)} to a user`;
+  const clientRegisteredAttr = clientRegistered ? ' data-client-registered="true"' : ' data-client-registered="false"';
+  const clientAction = clientIP
+    ? `<button type="button" class="client-user-btn shrink-0 inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-client-ip="${escapeHTML(clientIP)}" data-client-name="${escapeHTML(accountName)}"${clientRegisteredAttr} aria-label="${escapeHTML(clientActionLabel)}" title="${escapeHTML(clientActionLabel)}">${clientRegistered ? clientManageIcon : clientAddIcon}</button>`
+    : '';
+  const clientDisplay = `<div class="flex items-center justify-between gap-2 min-w-0"><div class="flex flex-col min-w-0">${clientText}</div>${clientAction}</div>`;
 
   // Which resolver produced this answer. Empty for blocked/proxied/local and
   // "cache" for a RAM hit; shown under the domain so it is visible at every
@@ -9117,6 +9130,196 @@ function insertStreamQuery(q) {
   }
   tbody.insertBefore(newQueryRow(q), tbody.children[lo] || null);
   streamRendered.splice(lo, 0, q);
+}
+
+// ---- Live-log client actions -------------------------------------------------
+//
+// The client cell keeps its click-to-filter behaviour. The small icon inside it
+// opens a two-action dialog: create a user from the observed address, or append
+// the address to an existing user. A registered row offers a move instead, and
+// the service performs that move in one transaction.
+let clientIpAction = { ip: '', name: '', registered: false };
+
+function closeClientIpModal() {
+  document.getElementById('client-ip-modal')?.classList.add('hidden');
+}
+
+function closeClientAssignModal() {
+  document.getElementById('client-assign-modal')?.classList.add('hidden');
+}
+
+function openClientIpModal(button) {
+  const ip = String(button?.dataset.clientIp || '').trim();
+  if (!ip) return;
+  clientIpAction = {
+    ip,
+    name: String(button.dataset.clientName || '').trim(),
+    registered: button.dataset.clientRegistered === 'true',
+  };
+  const subtitle = document.getElementById('client-ip-subtitle');
+  if (subtitle) {
+    subtitle.textContent = clientIpAction.registered && clientIpAction.name
+      ? `${clientIpAction.name} · ${ip}`
+      : `${ip} · Unregistered`;
+  }
+  const createBtn = document.getElementById('client-ip-create-btn');
+  if (createBtn) createBtn.classList.toggle('hidden', clientIpAction.registered);
+  const assignBtn = document.getElementById('client-ip-assign-btn');
+  if (assignBtn) {
+    assignBtn.textContent = clientIpAction.registered ? 'Move to another user' : 'Add to existing user';
+  }
+  document.getElementById('client-ip-modal')?.classList.remove('hidden');
+}
+
+async function ensureClientsForAssign() {
+  if (clientsDataCache && Array.isArray(clientsDataCache.clients)) return true;
+  try {
+    const res = await fetch(api('/api/clients'), {
+      headers: { 'Authorization': `Bearer ${authToken}` },
+    });
+    if (!res.ok) return false;
+    clientsDataCache = await res.json();
+    return Array.isArray(clientsDataCache.clients);
+  } catch (e) {
+    return false;
+  }
+}
+
+function clientAssignStatus(c) {
+  if (c.enabled === false) return 'Disabled';
+  if (c.quota_exceeded === true) return 'No quota';
+  if (c.expires_at && c.expires_at !== '0001-01-01T00:00:00Z' && new Date(c.expires_at) < new Date()) return 'Expired';
+  return 'Active';
+}
+
+/** The uppercase status pill shared by the list row and the detail card. */
+function clientStatusBadgeHTML(c) {
+  const isExpired = c.expires_at && c.expires_at !== '0001-01-01T00:00:00Z' && new Date(c.expires_at) < new Date();
+  if (!c.enabled) return '<span class="badge badge-block">DISABLED</span>';
+  if (isExpired) return '<span class="badge badge-block">EXPIRED</span>';
+  if (c.quota_exceeded === true) return '<span class="badge badge-block">NO QUOTA</span>';
+  return '<span class="badge badge-direct">ACTIVE</span>';
+}
+
+async function renderClientAssignList() {
+  const list = document.getElementById('client-assign-list');
+  const status = document.getElementById('client-assign-status');
+  if (!list) return;
+  list.innerHTML = '<div class="text-xs text-slate-500 py-2">Loading users…</div>';
+  const ok = await ensureClientsForAssign();
+  if (!ok) {
+    list.innerHTML = '<div class="text-xs text-red-400 py-2">Could not read the user list.</div>';
+    return;
+  }
+  const queryEl = document.getElementById('client-assign-search');
+  const q = String(queryEl?.value || '').trim().toLowerCase();
+  const all = clientsDataCache?.clients || [];
+  const rows = all.filter((c) => {
+    if (!q) return true;
+    const name = String(c.name || '').toLowerCase();
+    const id = String(c.id || '').toLowerCase();
+    const ips = Array.isArray(c.allowed_ips) ? c.allowed_ips.join(' ').toLowerCase() : '';
+    return name.includes(q) || id.includes(q) || ips.includes(q);
+  });
+  if (rows.length === 0) {
+    list.innerHTML = `<div class="text-xs text-slate-500 py-2">${all.length ? 'No user matches that search.' : 'No users yet.'}</div>`;
+    return;
+  }
+  list.innerHTML = rows.map((c) => {
+    const current = clientIpAction.registered && String(c.name || '') === clientIpAction.name;
+    const hosts = Array.isArray(c.allowed_ips) ? c.allowed_ips.filter((ip) => !String(ip).includes('/')).length : 0;
+    const rawMax = Number(c.max_devices);
+    // -1 is the explicit unlimited value; 0 is a legacy record that still means one.
+    const maxLabel = rawMax === -1 ? 'Unlimited' : `Limit ${rawMax > 0 ? rawMax : 1}`;
+    const summary = `${hosts} devices · ${maxLabel}${current ? ' · Current' : ''}`;
+    const badge = clientAssignStatus(c);
+    const rowClass = current
+      ? 'bg-cyan-500/10 border-cyan-500/40'
+      : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800/70 hover:border-cyan-500/50';
+    const iconClass = current
+      ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+      : 'bg-slate-800 border-slate-700 text-slate-300 group-hover:text-cyan-300 group-hover:border-cyan-500/40';
+    const summaryClass = current ? 'text-cyan-300' : 'text-slate-400';
+    return `<button type="button" data-client-pick="1" class="group w-full flex items-center gap-3 p-3 rounded-xl border text-start transition ${rowClass}"
+      data-client-id="${escapeHTML(c.id || '')}" data-client-name="${escapeHTML(c.name || c.id || '')}" ${current ? 'disabled' : ''}>
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${iconClass}">
+        <i data-feather="user" class="w-4 h-4"></i>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-xs font-bold text-slate-200 truncate">${escapeHTML(c.name || c.id || 'user')}</span>
+        <span class="block text-[10px] text-slate-500 font-mono truncate">${escapeHTML(c.id || '')} · ${escapeHTML(badge)}</span>
+      </span>
+      <span class="text-[10px] ${summaryClass} font-mono shrink-0 text-end">${escapeHTML(summary)}</span>
+    </button>`;
+  }).join('');
+  if (status) status.textContent = '';
+  safeFeatherReplace(list);
+}
+
+async function openClientAssignPicker() {
+  const modal = document.getElementById('client-assign-modal');
+  if (!modal) return;
+  closeClientIpModal();
+  const title = document.getElementById('client-assign-title');
+  const subtitle = document.getElementById('client-assign-subtitle');
+  if (title) title.textContent = clientIpAction.registered ? 'Move IP to user' : 'Add IP to user';
+  if (subtitle) subtitle.textContent = `${clientIpAction.ip}${clientIpAction.registered && clientIpAction.name ? ' · currently ' + clientIpAction.name : ''}`;
+  const search = document.getElementById('client-assign-search');
+  if (search) search.value = '';
+  const status = document.getElementById('client-assign-status');
+  if (status) status.textContent = '';
+  modal.classList.remove('hidden');
+  await renderClientAssignList();
+}
+
+async function assignClientToUser(id, name) {
+  if (!id || !clientIpAction.ip) return;
+  if (clientIpAction.registered && clientIpAction.name === name) {
+    const status = document.getElementById('client-assign-status');
+    if (status) status.textContent = 'Already assigned to this user.';
+    return;
+  }
+  if (clientIpAction.registered) {
+    const ok = await confirmAction({
+      destructive: true,
+      title: `Move ${clientIpAction.ip}?`,
+      hint: 'THIS CHANGES THE ACCOUNT AND DEVICE ACCESS',
+      message: `Move ${clientIpAction.ip} from ${clientIpAction.name || 'the current user'} to ${name}?\n\nThe old account loses this address immediately and the new account starts being billed for its queries.`,
+      confirmText: 'MOVE',
+    });
+    if (!ok) return;
+  }
+  const status = document.getElementById('client-assign-status');
+  if (status) status.textContent = 'Saving…';
+  try {
+    const res = await fetch(api('/api/clients/assign_ip'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id, ip: clientIpAction.ip, move: clientIpAction.registered }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 409 && data.owner) {
+        if (status) status.textContent = `Already assigned to ${data.owner.name || data.owner.id}.`;
+      } else if (status) {
+        status.textContent = data.error || 'Could not assign that address.';
+      }
+      return;
+    }
+    const ip = clientIpAction.ip;
+    closeClientAssignModal();
+    closeClientIpModal();
+    showToast(`${ip} assigned to ${name}`, 'success');
+    // Reflect the new owner on rows already on screen; the next query would
+    // otherwise keep showing the old label until the buffer turns over.
+    streamBuffer.forEach((q) => {
+      if ((q.client_ip || '') === ip) q.account_name = name;
+    });
+    renderQueryStream();
+    loadClients();
+  } catch (e) {
+    if (status) status.textContent = 'Network error assigning that address.';
+  }
 }
 
 // ---- Live-log quick actions --------------------------------------------------
@@ -18191,6 +18394,14 @@ function initEventListeners() {
       openStreamActionMenu(badge);
       return;
     }
+    // The client-cell icon opens create/assign without changing the cell's
+    // click-to-filter shortcut.
+    const clientBtn = e.target.closest('.client-user-btn');
+    if (clientBtn) {
+      e.stopPropagation();
+      openClientIpModal(clientBtn);
+      return;
+    }
     // Domain and client cells are shortcuts into the search filter above. Checked
     // after the badge so the quick-action menu always wins where they overlap.
     const filterCell = e.target.closest('.stream-filter-cell');
@@ -18571,11 +18782,13 @@ function clientsPanelMessage(icon, title, body, titleClass = 'text-slate-300') {
   const listContainer = document.getElementById('clients-list');
   if (!listContainer) return;
   listContainer.innerHTML = `
-    <div class="clients-placeholder col-span-1 md:col-span-2 glass-panel panel-card p-8 text-center text-slate-400">
-      <i data-feather="${escapeHTML(icon)}" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
-      <div class="font-bold ${titleClass} font-heading">${title}</div>
-      <p class="text-xs text-slate-500 mt-1">${body}</p>
-    </div>
+    <tr class="clients-placeholder">
+      <td colspan="6" class="p-8 text-center text-slate-400">
+        <i data-feather="${escapeHTML(icon)}" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
+        <div class="font-bold ${titleClass} font-heading">${title}</div>
+        <p class="text-xs text-slate-500 mt-1">${body}</p>
+      </td>
+    </tr>
   `;
   safeFeatherReplace();
 }
@@ -18739,23 +18952,27 @@ function renderClientsView(data) {
 
   if (clients.length === 0) {
     // Both carry .clients-placeholder for the same reason clientsPanelMessage does: they are
-    // notices rather than subscriber cards, and loadClients uses that class to decide whether a
-    // reload should show its loading state or leave a populated grid alone.
+    // notices rather than subscriber rows, and loadClients uses that class to decide whether a
+    // reload should show its loading state or leave a populated table alone.
     listContainer.innerHTML = allClients.length === 0 ? `
-      <div class="clients-placeholder col-span-1 md:col-span-2 glass-panel panel-card p-8 text-center text-slate-400">
-        <i data-feather="users" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
-        <div class="font-bold text-slate-300 font-heading">No Users Yet</div>
-        <p class="text-xs text-slate-500 mt-1">Click "Add New User" above to create user accounts &amp; registration links.</p>
-      </div>
+      <tr class="clients-placeholder">
+        <td colspan="6" class="p-8 text-center text-slate-400">
+          <i data-feather="users" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
+          <div class="font-bold text-slate-300 font-heading">No Users Yet</div>
+          <p class="text-xs text-slate-500 mt-1">Click "Add New User" above to create user accounts &amp; registration links.</p>
+        </td>
+      </tr>
     ` : `
-      <div class="clients-placeholder col-span-1 md:col-span-2 glass-panel panel-card p-8 text-center text-slate-400">
-        <i data-feather="search" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
-        <div class="font-bold text-slate-300 font-heading">No Match</div>
-        <p class="text-xs text-slate-500 mt-1">None of your ${allClients.length} user(s) match &ldquo;${escapeHTML(searchVal)}&rdquo;. The search looks at the name, the ID and the registered IPs.</p>
-        <button class="clear-client-search-btn mt-3 text-[11px] font-bold text-cyan-400 border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 rounded-lg hover:bg-cyan-500/20 transition">
-          Clear search
-        </button>
-      </div>
+      <tr class="clients-placeholder">
+        <td colspan="6" class="p-8 text-center text-slate-400">
+          <i data-feather="search" class="w-8 h-8 mx-auto text-slate-600 mb-2"></i>
+          <div class="font-bold text-slate-300 font-heading">No Match</div>
+          <p class="text-xs text-slate-500 mt-1">None of your ${allClients.length} user(s) match &ldquo;${escapeHTML(searchVal)}&rdquo;. The search looks at the name, the ID and the registered IPs.</p>
+          <button class="clear-client-search-btn mt-3 text-[11px] font-bold text-cyan-400 border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 rounded-lg hover:bg-cyan-500/20 transition">
+            Clear search
+          </button>
+        </td>
+      </tr>
     `;
     safeFeatherReplace();
     return;
@@ -18822,6 +19039,12 @@ function renderClientsView(data) {
         remainingText = '(Expired)';
       }
     }
+    // A lifetime account has no remaining line. Rendering an empty one still
+    // reserves its line box, which pushed "Lifetime (No Expiry)" above the
+    // vertical centre the other single-line values sit on.
+    const remainingHtml = remainingText
+      ? `<div class="clients-cell-sub text-emerald-400 text-[10px] truncate">${escapeHTML(remainingText)}</div>`
+      : '';
 
     // Two addresses, two jobs (the operator's own algorithm, Phase B):
     //   /sub/<token> is the subscriber's page — the link you hand out, and it is
@@ -18832,43 +19055,8 @@ function renderClientsView(data) {
     // so the subscriber can actually move their binding.
     const subUrl = `${currentOrigin}/sub/${c.token}`;
     const regApiUrl = `${currentOrigin}/ip/${c.token}`;
-    // The first address on file, for pre-filling the "set IP" dialog. At most one is
-    // ever stored — see SetClientIP and registerIP, which both replace rather than
-    // append, because a subscriber is identified by the address they are on now.
-    const currentIP = (c.allowed_ips && c.allowed_ips.length > 0) ? c.allowed_ips[0] : '';
 
-    // Whitelisted IPs HTML tags.
-    //
-    // Every server-supplied value below goes through escapeHTML. This card is
-    // assigned with innerHTML, and a client's name, note and UUID are free text that
-    // the operator — or anything holding the API key, such as the Telegram
-    // provisioner — can set to whatever it likes. Records written before the address
-    // was validated may also hold arbitrary text where an IP belongs. Without
-    // escaping, one such value renders as live markup inside the authenticated panel,
-    // and a value in a double-quoted attribute does not even need a `<`: closing the
-    // quote is enough to add an event handler.
-    // The remove button is a `×` glyph, and a glyph is sized by its own font metrics:
-    // this one measured 6.6 x 16.5 CSS px on a phone. WCAG 2.2 SC 2.5.8 puts the floor
-    // for a touch target at 24 x 24, so it failed on the shorter axis by a factor of
-    // three and a half — and it is the control that un-whitelists a paying subscriber.
-    // A `w-6 h-6` inline-flex box is exactly 24 x 24 whatever the glyph inside does,
-    // because the size no longer comes from the text; `leading-none` keeps the `×`
-    // optically centred once the box stops hugging it. The chip grows to fit, which is
-    // the trade being made on purpose: one address chip per line on a 360px screen is
-    // better than a delete button nobody can hit without zooming.
-    let ipsHtml = '';
-    if (c.allowed_ips && c.allowed_ips.length > 0) {
-      ipsHtml = c.allowed_ips.map(ip => `
-        <span class="inline-flex items-center gap-1 ps-2 pe-0.5 py-0.5 rounded-md bg-slate-950 border border-cyan-500/30 text-[11px] font-mono text-cyan-300">
-          <span>${escapeHTML(ip)}</span>
-          <button class="remove-client-ip-btn inline-flex items-center justify-center w-6 h-6 rounded hover:text-red-400 hover:bg-red-500/10 transition leading-none" data-id="${escapeHTML(c.id)}" data-ip="${escapeHTML(ip)}" title="Remove IP" aria-label="Remove IP ${escapeHTML(ip)}">×</button>
-        </span>
-      `).join('');
-    } else {
-      ipsHtml = '<span class="text-slate-500 text-[11px] italic">No IPs registered yet (Share link below)</span>';
-    }
-
-    // Traffic. This card is what a reseller looks at to answer "how much of their plan
+    // Traffic. This list is what a reseller looks at to answer "how much of their plan
     // has this subscriber used", and until now it answered in megabytes only — a 40 GB
     // plan reported "41287.3 MB", which nobody can read against a limit in GB. It also
     // showed the used figure with no relation to the limit at all, so the one number
@@ -18881,11 +19069,13 @@ function renderClientsView(data) {
       : 0;
     const limitText = limitGB > 0 ? `${limitGB} GB` : 'Unlimited';
 
-    let usedText = `Used: ${formatBytes(usedBytes)}`;
+    let trafficMain = `${formatBytes(usedBytes)} used`;
+    let trafficSub = 'Unlimited';
     let usedClass = 'text-slate-500';
     if (limitGB > 0) {
       const pct = Math.min(999, Math.round((usedBytes / (limitGB * 1024 * 1024 * 1024)) * 100));
-      usedText = `Used: ${formatBytes(usedBytes)} · ${pct}%`;
+      trafficMain = `${formatBytes(usedBytes)} / ${limitText}`;
+      trafficSub = `${pct}% used`;
       // Amber is the warning a reseller can act on before the subscriber calls. Red is
       // not derived from that percentage: c.quota_exceeded is the daemon's own verdict,
       // the same one the resolver enforces with, and 100% here is a rounded figure that
@@ -18898,11 +19088,14 @@ function renderClientsView(data) {
     // not the answer an operator needs — "monthly" on an account anchored to the 31st
     // means the 28th in February — and working it out here would be a second
     // implementation of the clamped-month arithmetic that only the daemon can settle.
-    let cycleHtml = '';
+    // The reset date is a tooltip on the traffic figure rather than a third
+    // line: every metric cell then has the same two-line shape, so their main
+    // values can share one vertical centre.
+    let cycleTitle = '';
     if (c.next_traffic_reset) {
       const next = new Date(c.next_traffic_reset);
       if (!isNaN(next.getTime())) {
-        cycleHtml = `<div class="text-emerald-400/80 text-[9px] inline-flex items-center gap-1" title="Volume resets automatically (${escapeHTML(c.traffic_reset_cycle || '')})"><i data-feather="rotate-cw" class="w-2.5 h-2.5"></i>${escapeHTML(next.toLocaleDateString())}</div>`;
+        cycleTitle = `Volume resets ${next.toLocaleDateString()} (${c.traffic_reset_cycle || 'automatic'})`;
       }
     }
 
@@ -18928,127 +19121,341 @@ function renderClientsView(data) {
       }
     }
 
-    const card = document.createElement('div');
-    card.className = 'glass-panel panel-card p-4 sm:p-5 flex flex-col justify-between space-y-4 hover:border-cyan-500/40 transition';
-    card.innerHTML = `
-      <div>
-        <!-- Card Header -->
-        <!-- min-w-0/flex-1 on the text block and shrink-0 on the buttons are
-             load-bearing on a phone. The Slug is one unbreakable 64-character
-             token, so without min-w-0 it sets the block's minimum width at
-             ~345px — wider than the whole header on a 375px screen — and the
-             flex row pushed the edit/pause/delete group clean off the right
-             edge of the viewport, unreachable. The slug line truncates like
-             the UUID row below it does, with the full value kept on the title. -->
-        <div class="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-slate-800/80">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <h4 class="text-sm font-bold text-white font-heading">${escapeHTML(c.name)}</h4>
-              ${statusBadge}
-            </div>
-            <div class="text-[10px] text-slate-400 font-mono mt-0.5 truncate" title="User ID: ${escapeHTML(c.id)} · Subscription token: ${escapeHTML(c.token)}">
-              User ID: <span class="text-amber-300 font-bold">${escapeHTML(c.id)}</span> · Subscription token: <span class="text-slate-500">${escapeHTML(c.token)}</span>
-            </div>
+    const row = document.createElement('tr');
+    row.innerHTML = `
+      <!-- USER carries the name, status and the ID/token line. The name truncates
+           inside min-w-0 so an unbreakable value cannot widen the table. -->
+      <td class="clients-col-user py-2.5 px-3">
+        <div class="clients-cell">
+          <div class="clients-cell-main flex items-center gap-2 min-w-0">
+            <button type="button" class="client-open-btn min-w-0 max-w-full truncate text-start text-xs font-bold text-slate-100 hover:text-cyan-300 transition" data-id="${escapeHTML(c.id)}" title="Open ${escapeHTML(c.name)}">${escapeHTML(c.name)}</button>
+            <span class="shrink-0">${statusBadge}</span>
           </div>
-
-          <div class="flex items-center gap-1 shrink-0">
-            <button class="edit-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User">
-              <i data-feather="edit-2" class="w-3.5 h-3.5"></i>
-            </button>
-            <button class="toggle-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-cyan-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-enabled="${!c.enabled}" title="${c.enabled ? 'Disable Client' : 'Enable Client'}">
-              <i data-feather="${c.enabled ? 'pause' : 'play'}" class="w-3.5 h-3.5"></i>
-            </button>
-            <button class="delete-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" title="Delete Client">
-              <i data-feather="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
+          <div class="clients-cell-sub text-[10px] text-slate-500 font-mono truncate" title="ID: ${escapeHTML(c.id)} · UUID: ${escapeHTML(c.uuid)} · Token: ${escapeHTML(c.token)}">
+            ID: <span class="text-amber-300">${escapeHTML(c.id)}</span> · UUID: <span class="text-cyan-300">${escapeHTML(c.uuid || 'N/A')}</span>
           </div>
         </div>
+      </td>
+      <!-- TRAFFIC pairs the absolute figures with the percentage the server's own
+           verdict is based on. The reset date is a tooltip, not a third line, so
+           the main figures of every metric column share one vertical centre. -->
+      <td class="clients-col-traffic py-2.5 px-3 text-center">
+        <div class="clients-cell">
+          <div class="clients-cell-main text-slate-200 font-bold truncate" title="${escapeHTML(cycleTitle)}">${escapeHTML(trafficMain)}</div>
+          <div class="clients-cell-sub ${usedClass} text-[10px]">${escapeHTML(trafficSub)}</div>
+        </div>
+      </td>
+      <td class="clients-col-expiry py-2.5 px-3 text-center">
+        <div class="clients-cell">
+          <div class="clients-cell-main text-slate-200 font-bold truncate" title="${escapeHTML(expText)}">${escapeHTML(expShort)}</div>
+          ${remainingHtml}
+        </div>
+      </td>
+      <td class="clients-col-queries py-2.5 px-3 text-center text-cyan-300 font-bold">
+        <div class="clients-cell"><div class="clients-cell-main">${escapeHTML(queriesText)}</div></div>
+      </td>
+      <td class="clients-col-seen py-2.5 px-3 text-center text-slate-400">
+        <div class="clients-cell"><div class="clients-cell-main">${escapeHTML(lastSeenText)}</div></div>
+      </td>
+      <!-- The action cell is fixed-width and shrink-proof: edit, pause/delete and
+           the shared more-actions menu stay on screen at every viewport. -->
+      <td class="clients-col-actions py-2.5 px-3">
+        <div class="clients-cell">
+          <div class="clients-cell-main">
+            <div class="flex items-center justify-center gap-1">
+              <button class="edit-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User">
+                <i data-feather="edit-2" class="w-3.5 h-3.5"></i>
+              </button>
+              <button class="toggle-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-cyan-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-enabled="${!c.enabled}" title="${c.enabled ? 'Disable Client' : 'Enable Client'}">
+                <i data-feather="${c.enabled ? 'pause' : 'play'}" class="w-3.5 h-3.5"></i>
+              </button>
+              <button class="delete-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" title="Delete Client">
+                <i data-feather="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+              <button class="client-menu-btn p-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition"
+                data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" data-exp="${escapeHTML(expText)}"
+                data-url="${escapeHTML(subUrl)}" data-reg-url="${escapeHTML(regApiUrl)}"
+                data-secret="${escapeHTML(c.register_secret || '')}" data-ip="${escapeHTML(dnsPrimaryIP)}" data-uuid="${escapeHTML(c.uuid)}"
+                title="More actions" aria-label="More actions for ${escapeHTML(c.name)}" aria-haspopup="menu" aria-expanded="false">
+                <i data-feather="more-vertical" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </td>
+    `;
 
-        <!-- UUID Row -->
-        <!-- shrink-0 on the copy button is load-bearing next to the truncating UUID: the
-             row is justify-between with a flexible middle child, so without it the button
-             is the first thing the layout takes width from when a long UUID and a narrow
-             phone compete. A 6x6 box puts it at exactly the 24px WCAG 2.2 SC 2.5.8 floor,
-             up from the 16x16 that p-0.5 around a 12px icon produced — and this is the
-             control a reseller uses most, because the UUID is what goes into the
-             subscriber's config. -->
-        <div class="flex items-center justify-between text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80 mb-2.5">
-          <span class="text-slate-500 font-semibold">UUID:</span>
-          <span class="text-cyan-300 truncate max-w-[180px] sm:max-w-[210px] select-all" title="${escapeHTML(c.uuid)}">${escapeHTML(c.uuid) || 'N/A'}</span>
-          <button class="copy-uuid-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition ms-1" data-uuid="${escapeHTML(c.uuid)}" title="Copy UUID" aria-label="Copy UUID">
-            <i data-feather="copy" class="w-3 h-3"></i>
+    listContainer.appendChild(row);
+  });
+
+  safeFeatherReplace();
+}
+
+// One fixed-position menu serves every row's ⋮ button. The table lives inside a
+// scroll container, so an absolutely-positioned menu would be clipped at the
+// container edge; this copies the live-log menu's approach instead.
+let clientRowMenuTrigger = null;
+
+function openClientRowMenu(trigger) {
+  const menu = document.getElementById('client-row-menu');
+  if (!menu) return;
+  closeStreamActionMenu();
+  const pick = (selector, attrs) => {
+    const el = menu.querySelector(selector);
+    if (!el) return;
+    Object.entries(attrs).forEach(([key, value]) => { el.dataset[key] = value || ''; });
+  };
+  pick('[data-client-menu-action="reg-link"]', { url: trigger.dataset.url });
+  pick('[data-client-menu-action="bot"]', {
+    id: trigger.dataset.id,
+    name: trigger.dataset.name,
+    exp: trigger.dataset.exp,
+    url: trigger.dataset.url,
+    regUrl: trigger.dataset.regUrl,
+    secret: trigger.dataset.secret,
+    ip: trigger.dataset.ip,
+    uuid: trigger.dataset.uuid,
+  });
+  pick('[data-client-menu-action="renew"]', { id: trigger.dataset.id });
+
+  trigger.setAttribute('aria-expanded', 'true');
+  clientRowMenuTrigger = trigger;
+  menu.classList.remove('hidden');
+  // The menu is static markup; a cold load that never ran the global icon sweep
+  // would otherwise show three empty buttons. Scoped so opening a row does not
+  // walk every icon in the document.
+  safeFeatherReplace(menu);
+  positionStreamActionMenu(trigger, menu);
+}
+
+function closeClientRowMenu() {
+  const menu = document.getElementById('client-row-menu');
+  if (menu) menu.classList.add('hidden');
+  if (clientRowMenuTrigger) {
+    clientRowMenuTrigger.setAttribute('aria-expanded', 'false');
+    clientRowMenuTrigger = null;
+  }
+}
+
+// The user-details card that used to be the whole Users page. The list row is
+// the scan view; clicking a name opens this card, while the pencil opens the
+// editable form. Its controls reuse the same classes the row and old card use,
+// so the existing copy/IP/renew handlers keep working unchanged.
+let clientDetailId = null;
+
+function clientDetailClient() {
+  if (!clientDetailId || !clientsDataCache) return null;
+  return (clientsDataCache.clients || []).find((c) => c.id === clientDetailId) || null;
+}
+
+function openClientDetail(id) {
+  const modal = document.getElementById('client-detail-modal');
+  const body = document.getElementById('client-detail-body');
+  if (!modal || !body) return;
+  const c = (clientsDataCache?.clients || []).find((x) => x.id === id);
+  if (!c) {
+    showToast('That user is no longer in the list.', 'error');
+    return;
+  }
+  clientDetailId = id;
+  body.innerHTML = renderClientDetailCard(c);
+  modal.classList.remove('hidden');
+  safeFeatherReplace(body);
+}
+
+function closeClientDetail() {
+  const modal = document.getElementById('client-detail-modal');
+  if (modal) modal.classList.add('hidden');
+  clientDetailId = null;
+}
+
+function refreshOpenClientDetail() {
+  if (!clientDetailId) return;
+  const modal = document.getElementById('client-detail-modal');
+  const body = document.getElementById('client-detail-body');
+  if (!modal || !body || modal.classList.contains('hidden')) return;
+  const c = clientDetailClient();
+  if (!c) {
+    closeClientDetail();
+    return;
+  }
+  body.innerHTML = renderClientDetailCard(c);
+  safeFeatherReplace(body);
+}
+
+function renderClientDetailCard(c) {
+  const data = clientsDataCache || {};
+  const subOrigin = currentConfig?.subscription_origin || window.location.origin;
+  const currentOrigin = subOrigin || window.location.origin;
+  let dnsPrimaryIP = data.public_ip;
+  if (!dnsPrimaryIP || dnsPrimaryIP === '127.0.0.1' || dnsPrimaryIP === '0.0.0.0' || dnsPrimaryIP === 'localhost') {
+    if (window.location.hostname && window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost') {
+      dnsPrimaryIP = window.location.hostname;
+    } else {
+      dnsPrimaryIP = data.public_ip || '127.0.0.1';
+    }
+  }
+
+  const subUrl = `${currentOrigin}/sub/${c.token}`;
+  const regApiUrl = `${currentOrigin}/ip/${c.token}`;
+  const currentIP = (c.allowed_ips && c.allowed_ips.length > 0) ? c.allowed_ips[0] : '';
+  const statusBadge = clientStatusBadgeHTML(c);
+
+  let expText = 'Lifetime (No Expiry)';
+  let expShort = expText;
+  let remainingText = '';
+  if (c.expires_at && c.expires_at !== '0001-01-01T00:00:00Z') {
+    const expDate = new Date(c.expires_at);
+    expText = expDate.toLocaleDateString() + ' ' + expDate.toLocaleTimeString();
+    expShort = expDate.toLocaleDateString();
+    const diffMs = expDate - new Date();
+    if (diffMs > 0) {
+      const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+      const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      remainingText = `(${days}d ${hours}h remaining)`;
+    } else {
+      remainingText = '(Expired)';
+    }
+  }
+
+  const usedBytes = (typeof c.traffic_used_bytes === 'number' && isFinite(c.traffic_used_bytes) && c.traffic_used_bytes > 0)
+    ? c.traffic_used_bytes
+    : 0;
+  const limitGB = (typeof c.traffic_limit_gb === 'number' && isFinite(c.traffic_limit_gb) && c.traffic_limit_gb > 0)
+    ? c.traffic_limit_gb
+    : 0;
+  const limitText = limitGB > 0 ? `${limitGB} GB` : 'Unlimited';
+  let usedText = `Used: ${formatBytes(usedBytes)}`;
+  let usedClass = 'text-slate-500';
+  if (limitGB > 0) {
+    const pct = Math.min(999, Math.round((usedBytes / (limitGB * 1024 * 1024 * 1024)) * 100));
+    usedText = `Used: ${formatBytes(usedBytes)} · ${pct}%`;
+    if (pct >= 80) usedClass = 'text-amber-400 font-bold';
+    if (c.quota_exceeded === true) usedClass = 'text-red-400 font-bold';
+  }
+
+  let cycleHtml = '';
+  if (c.next_traffic_reset) {
+    const next = new Date(c.next_traffic_reset);
+    if (!isNaN(next.getTime())) {
+      cycleHtml = `<div class="text-emerald-400/80 text-[9px] inline-flex items-center gap-1" title="Volume resets automatically (${escapeHTML(c.traffic_reset_cycle || '')})"><i data-feather="rotate-cw" class="w-2.5 h-2.5"></i>${escapeHTML(next.toLocaleDateString())}</div>`;
+    }
+  }
+
+  let ipsHtml = '';
+  if (c.allowed_ips && c.allowed_ips.length > 0) {
+    ipsHtml = c.allowed_ips.map((ip) => `
+      <span class="inline-flex items-center gap-1 ps-2 pe-0.5 py-0.5 rounded-md bg-slate-950 border border-cyan-500/30 text-[11px] font-mono text-cyan-300">
+        <span>${escapeHTML(ip)}</span>
+        <button class="remove-client-ip-btn inline-flex items-center justify-center w-6 h-6 rounded hover:text-red-400 hover:bg-red-500/10 transition leading-none" data-id="${escapeHTML(c.id)}" data-ip="${escapeHTML(ip)}" title="Remove IP" aria-label="Remove IP ${escapeHTML(ip)}">×</button>
+      </span>
+    `).join('');
+  } else {
+    ipsHtml = '<span class="text-slate-500 text-[11px] italic">No IPs registered yet (Share the registration link below)</span>';
+  }
+
+  const queriesText = (typeof c.total_queries === 'number' && isFinite(c.total_queries))
+    ? c.total_queries.toLocaleString()
+    : '—';
+  let lastSeenText = 'Never';
+  if (c.last_seen && c.last_seen !== '0001-01-01T00:00:00Z') {
+    const seen = new Date(c.last_seen);
+    if (!isNaN(seen.getTime())) {
+      const ageMin = Math.floor((Date.now() - seen.getTime()) / 60000);
+      if (ageMin < 1) lastSeenText = 'just now';
+      else if (ageMin < 60) lastSeenText = `${ageMin}m ago`;
+      else if (ageMin < 1440) lastSeenText = `${Math.floor(ageMin / 60)}h ago`;
+      else lastSeenText = `${Math.floor(ageMin / 1440)}d ago`;
+    }
+  }
+
+  return `
+    <div class="space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3 class="text-base font-bold text-white font-heading">${escapeHTML(c.name)}</h3>
+            ${statusBadge}
+          </div>
+          <div class="text-[10px] text-slate-400 font-mono mt-0.5 truncate" title="User ID: ${escapeHTML(c.id)} · Subscription token: ${escapeHTML(c.token)}">
+            User ID: <span class="text-amber-300 font-bold">${escapeHTML(c.id)}</span> · Subscription token: <span class="text-slate-500">${escapeHTML(c.token)}</span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button class="edit-client-btn p-2 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User" aria-label="Edit user">
+            <i data-feather="edit-2" class="w-4 h-4"></i>
           </button>
-        </div>
-
-        ${c.default_egress ? `
-        <div class="flex items-center justify-between text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80 mb-2.5">
-          <span class="text-slate-500 font-semibold">DEFAULT EGRESS:</span>
-          <span class="text-emerald-300 truncate max-w-[220px]" title="${escapeHTML(egressValueLabel(c.default_egress))}">${escapeHTML(egressValueLabel(c.default_egress))}</span>
-        </div>` : ''}
-
-        <!-- Whitelisted IPs Row -->
-        <!-- The 10px label gave this button a 15px-tall hit area — wide enough to hit by
-             accident, short enough to miss on purpose. A 24px min-height reaches the
-             floor without moving the text, and the negative inline-end margin cancels the
-             new padding so the label still sits flush with the row's edge; the hit area
-             grows outward into the gutter rather than pushing the layout around. -->
-        <div class="space-y-1.5 mb-3">
-          <div class="flex items-center justify-between text-[11px]">
-            <span class="text-slate-400 font-semibold">Registered IPs & CIDRs:</span>
-            <button class="add-ip-prompt-btn text-cyan-400 hover:text-cyan-300 text-[10px] font-mono flex items-center justify-center gap-0.5 min-h-[24px] px-1.5 -me-1.5 rounded hover:bg-cyan-500/10 transition" data-id="${escapeHTML(c.id)}" data-ip="${escapeHTML(currentIP)}">
-              + Set IP Manually
-            </button>
-          </div>
-          <div class="client-ip-chips flex flex-wrap gap-1.5">
-            ${ipsHtml}
-          </div>
-        </div>
-
-        <!-- Expiration & Metrics -->
-        <div class="grid grid-cols-3 gap-2 text-[10px] font-mono bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80">
-          <div>
-            <span class="text-slate-500 uppercase">Plan Expiry</span>
-            <div class="text-slate-200 font-bold truncate" title="${escapeHTML(expText)}">${escapeHTML(expShort)}</div>
-            <div class="text-emerald-400 text-[9px]">${escapeHTML(remainingText)}</div>
-          </div>
-          <div>
-            <span class="text-slate-500 uppercase">Traffic Limit</span>
-            <div class="text-amber-300 font-bold">${limitText}</div>
-            <div class="${usedClass} text-[9px]">${usedText}</div>
-            ${cycleHtml}
-          </div>
-          <div>
-            <span class="text-slate-500 uppercase">Queries</span>
-            <div class="text-cyan-300 font-bold">${queriesText}</div>
-            <div class="text-slate-500 text-[9px]">Last seen: ${lastSeenText}</div>
-          </div>
+          <button class="toggle-client-btn p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-cyan-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-enabled="${!c.enabled}" title="${c.enabled ? 'Disable Client' : 'Enable Client'}" aria-label="${c.enabled ? 'Disable client' : 'Enable client'}">
+            <i data-feather="${c.enabled ? 'pause' : 'play'}" class="w-4 h-4"></i>
+          </button>
+          <button class="delete-client-btn p-2 rounded-lg bg-slate-900 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" title="Delete Client" aria-label="Delete client">
+            <i data-feather="trash-2" class="w-4 h-4"></i>
+          </button>
         </div>
       </div>
 
-      <!-- Quick Action Buttons -->
+      <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+        <span class="text-slate-500 font-semibold shrink-0">UUID:</span>
+        <span class="text-cyan-300 truncate select-all" title="${escapeHTML(c.uuid)}">${escapeHTML(c.uuid) || 'N/A'}</span>
+        <button class="copy-uuid-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-uuid="${escapeHTML(c.uuid)}" title="Copy UUID" aria-label="Copy UUID">
+          <i data-feather="copy" class="w-3 h-3"></i>
+        </button>
+      </div>
+
+      ${c.default_egress ? `
+      <div class="flex items-center justify-between text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+        <span class="text-slate-500 font-semibold">DEFAULT EGRESS:</span>
+        <span class="text-emerald-300 truncate max-w-[220px]" title="${escapeHTML(egressValueLabel(c.default_egress))}">${escapeHTML(egressValueLabel(c.default_egress))}</span>
+      </div>` : ''}
+
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400 font-semibold">Registered IPs &amp; CIDRs:</span>
+          <button class="add-ip-prompt-btn text-cyan-400 hover:text-cyan-300 text-[10px] font-mono flex items-center justify-center gap-0.5 min-h-[24px] px-1.5 -me-1.5 rounded hover:bg-cyan-500/10 transition" data-id="${escapeHTML(c.id)}" data-ip="${escapeHTML(currentIP)}">
+            + Set IP Manually
+          </button>
+        </div>
+        <div class="client-ip-chips flex flex-wrap gap-1.5">
+          ${ipsHtml}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-[10px] font-mono bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80">
+        <div>
+          <span class="text-slate-500 uppercase">Plan Expiry</span>
+          <div class="text-slate-200 font-bold truncate" title="${escapeHTML(expText)}">${escapeHTML(expShort)}</div>
+          <div class="text-emerald-400 text-[9px]">${escapeHTML(remainingText)}</div>
+        </div>
+        <div>
+          <span class="text-slate-500 uppercase">Traffic Limit</span>
+          <div class="text-amber-300 font-bold">${escapeHTML(limitText)}</div>
+          <div class="${usedClass} text-[9px]">${escapeHTML(usedText)}</div>
+          ${cycleHtml}
+        </div>
+        <div>
+          <span class="text-slate-500 uppercase">Queries</span>
+          <div class="text-cyan-300 font-bold">${escapeHTML(queriesText)}</div>
+          <div class="text-slate-500 text-[9px]">Last seen: ${escapeHTML(lastSeenText)}</div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-xs">
         <button class="copy-reg-link-btn py-1.5 px-2 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold font-heading flex items-center justify-center gap-1 transition truncate" data-url="${escapeHTML(subUrl)}">
           <i data-feather="link" class="w-3 h-3 flex-shrink-0"></i>
           <span>Reg Link</span>
         </button>
-
         <button class="copy-telegram-card-btn py-1.5 px-2 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[11px] font-bold font-heading flex items-center justify-center gap-1 transition truncate"
           data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" data-exp="${escapeHTML(expText)}" data-url="${escapeHTML(subUrl)}" data-reg-url="${escapeHTML(regApiUrl)}" data-secret="${escapeHTML(c.register_secret || '')}" data-ip="${escapeHTML(dnsPrimaryIP)}" data-uuid="${escapeHTML(c.uuid)}">
           <i data-feather="send" class="w-3 h-3 flex-shrink-0"></i>
           <span>Bot Card</span>
         </button>
-
         <button class="renew-client-btn py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-400 border border-slate-800 text-[11px] font-bold font-heading flex items-center justify-center gap-1 transition truncate" data-id="${escapeHTML(c.id)}">
           <i data-feather="clock" class="w-3 h-3 flex-shrink-0"></i>
           <span>+30 Days</span>
         </button>
       </div>
-    `;
-
-    listContainer.appendChild(card);
-  });
-
-  safeFeatherReplace();
+    </div>
+  `;
 }
 
 // Generate the Telegram provisioning card for a subscriber.
@@ -19109,6 +19516,38 @@ function initClientEventListeners() {
     closeBtn.onclick = () => addModal?.classList.add('hidden');
   }
 
+  // Open the same create form from a live-log client action, with the observed
+  // address already filled in. The full form stays available: a quick-create
+  // here would silently mint unlimited lifetime accounts.
+  window.openAddClientWithIP = (ip) => {
+    resetAddClientForm();
+    const ipInput = document.getElementById('client-initial-ip');
+    if (ipInput) ipInput.value = ip || '';
+    const nameInput = document.getElementById('client-name-input');
+    if (nameInput) nameInput.placeholder = ip ? `Client ${ip}` : 'e.g. Alex (PS5 & Phone)';
+    addModal?.classList.remove('hidden');
+  };
+
+  // Live-log client action dialog.
+  document.getElementById('client-ip-close')?.addEventListener('click', closeClientIpModal);
+  document.getElementById('client-detail-close')?.addEventListener('click', closeClientDetail);
+  document.getElementById('client-assign-close')?.addEventListener('click', closeClientAssignModal);
+  document.getElementById('client-ip-create-btn')?.addEventListener('click', () => {
+    const ip = clientIpAction.ip;
+    closeClientIpModal();
+    if (ip && typeof window.openAddClientWithIP === 'function') window.openAddClientWithIP(ip);
+  });
+  document.getElementById('client-ip-assign-btn')?.addEventListener('click', openClientAssignPicker);
+  document.getElementById('client-ip-copy-btn')?.addEventListener('click', (e) => {
+    copyText(clientIpAction.ip, e.currentTarget);
+  });
+  document.getElementById('client-assign-search')?.addEventListener('input', renderClientAssignList);
+  document.getElementById('client-assign-list')?.addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-client-pick]');
+    if (!pick || pick.disabled) return;
+    assignClientToUser(pick.dataset.clientId, pick.dataset.clientName || '');
+  });
+
   // Add Client Form Submit (Direct onsubmit handler with button debounce)
   const addForm = document.getElementById('add-client-form');
   if (addForm) {
@@ -19137,7 +19576,8 @@ function initClientEventListeners() {
       // with the wrong rules for the whole gap between the two writes.
       const trafficGB = parseFloat(document.getElementById('client-traffic-input')?.value) || 0;
       const cycle = document.getElementById('client-traffic-cycle')?.value || '';
-      const maxDevices = parseInt(document.getElementById('client-max-devices')?.value, 10) || 0;
+      const maxDevicesRaw = (document.getElementById('client-max-devices')?.value || '').trim();
+      const maxDevices = maxDevicesRaw ? Math.max(1, parseInt(maxDevicesRaw, 10) || 1) : -1;
 
       // The exact moment the picker answered, sent as RFC 3339 like the edit form
       // sends its expiry. An empty field is a lifetime plan and omits the key, which
@@ -19301,7 +19741,7 @@ function initClientEventListeners() {
   // Event Delegation for Client Action Buttons
   document.addEventListener('click', async (e) => {
     // 1. Copy Registration Link
-    const regBtn = e.target.closest('.copy-reg-link-btn');
+    const regBtn = e.target.closest('.copy-reg-link-btn, [data-client-menu-action="reg-link"]');
     if (regBtn) {
       const url = regBtn.dataset.url;
       copyText(url, regBtn);
@@ -19309,7 +19749,7 @@ function initClientEventListeners() {
     }
 
     // 2. Copy Telegram Bot Card
-    const cardBtn = e.target.closest('.copy-telegram-card-btn');
+    const cardBtn = e.target.closest('.copy-telegram-card-btn, [data-client-menu-action="bot"]');
     if (cardBtn) {
       const id = cardBtn.dataset.id;
       const exp = cardBtn.dataset.exp;
@@ -19324,7 +19764,7 @@ function initClientEventListeners() {
     }
 
     // 3. Renew Client (+30 Days)
-    const renewBtn = e.target.closest('.renew-client-btn');
+    const renewBtn = e.target.closest('.renew-client-btn, [data-client-menu-action="renew"]');
     if (renewBtn) {
       await clientAction(
         '/api/clients/renew',
@@ -20179,10 +20619,38 @@ function showToast(msg, type = 'info') {
     });
   }
 
+  // User-row ⋮ menu. One shared node is positioned under the pressed button;
+  // clicking the button again, clicking outside, scrolling or Escape closes it.
+  document.addEventListener('click', (e) => {
+    const trigger = e.target.closest('.client-menu-btn');
+    if (trigger) {
+      if (clientRowMenuTrigger === trigger) closeClientRowMenu();
+      else openClientRowMenu(trigger);
+      return;
+    }
+    if (!e.target.closest('#client-row-menu')) closeClientRowMenu();
+  });
+  document.getElementById('client-row-menu')?.addEventListener('click', (e) => {
+    if (e.target.closest('.stream-action-item')) closeClientRowMenu();
+  });
+  window.addEventListener('resize', closeClientRowMenu);
+  window.addEventListener('scroll', closeClientRowMenu, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeClientRowMenu();
+  });
+
   // Open Edit Client Modal from Card Click
   document.addEventListener('click', (e) => {
+    // The name opens the read-only/details card; the pencil opens the edit form.
+    const openBtn = e.target.closest('.client-open-btn');
+    if (openBtn) {
+      openClientDetail(openBtn.getAttribute('data-id'));
+      return;
+    }
+
     const editBtn = e.target.closest('.edit-client-btn');
     if (editBtn) {
+      closeClientDetail();
       const clientId = editBtn.getAttribute('data-id');
       if (!clientsDataCache || !clientsDataCache.clients) return;
       const client = clientsDataCache.clients.find(c => c.id === clientId);
@@ -20194,7 +20662,8 @@ function showToast(msg, type = 'info') {
       document.getElementById('edit-client-secret').value = client.register_secret || '';
       document.getElementById('edit-client-ip').value = (client.allowed_ips && client.allowed_ips.length > 0) ? client.allowed_ips.join(', ') : '';
       document.getElementById('edit-client-traffic').value = client.traffic_limit_gb || '';
-      document.getElementById('edit-client-max-devices').value = client.max_devices || '';
+      document.getElementById('edit-client-max-devices').value =
+        client.max_devices === -1 ? '' : (client.max_devices > 0 ? client.max_devices : 1);
       // The stored cycle, normalised to the empty option when the record predates
       // cycles or carries a name this build does not offer. A <select> handed an
       // unknown value silently shows its first option, so reopening the modal on such
@@ -20325,7 +20794,8 @@ function showToast(msg, type = 'info') {
         const ip = val('edit-client-ip').trim();
         const trafficGB = parseFloat(val('edit-client-traffic')) || 0;
         const cycle = val('edit-client-traffic-cycle');
-        const maxDevices = parseInt(val('edit-client-max-devices'), 10) || 0;
+        const maxDevicesRaw = val('edit-client-max-devices').trim();
+        const maxDevices = maxDevicesRaw ? Math.max(1, parseInt(maxDevicesRaw, 10) || 1) : -1;
         const expiryVal = val('edit-client-expiry');
         const note = val('edit-client-note').trim();
         const isEnabled = enabledCheckbox ? enabledCheckbox.checked : true;

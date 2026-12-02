@@ -1549,6 +1549,7 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/clients/add", ws.requireAuth(ws.agentMutation(ws.handleClientsAdd)))
 	mux.HandleFunc("/api/clients/delete", ws.requireAuth(ws.agentMutation(ws.handleClientsDelete)))
 	mux.HandleFunc("/api/clients/add_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsAddIP)))
+	mux.HandleFunc("/api/clients/assign_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsAssignIP)))
 	mux.HandleFunc("/api/clients/remove_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsRemoveIP)))
 	mux.HandleFunc("/api/clients/renew", ws.requireAuth(ws.agentMutation(ws.handleClientsRenew)))
 	mux.HandleFunc("/api/clients/toggle", ws.requireAuth(ws.agentMutation(ws.handleClientsToggle)))
@@ -3330,6 +3331,48 @@ func (ws *WebServer) handleClientsAddIP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]bool{"success": true})
+}
+
+// handleClientsAssignIP appends an observed address to a user, or moves it from
+// the account that currently owns it. It is the live log's create/assign path.
+// The service performs the two-account move in one bbolt transaction.
+func (ws *WebServer) handleClientsAssignIP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		httpx.WriteMethodNotAllowed(w, "POST")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		IP   string `json:"ip"`
+		Move bool   `json:"move"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" || req.IP == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Client ID and IP required")
+		return
+	}
+	target, previous, err := ws.clients.AssignClientIP(req.ID, req.IP, req.Move)
+	if err != nil {
+		var conflict *service.IPConflictError
+		if errors.As(err, &conflict) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": conflict.Error(),
+				"owner": map[string]string{"id": conflict.OwnerID, "name": conflict.OwnerName},
+			})
+			return
+		}
+		httpx.WriteClientError(w, err)
+		return
+	}
+	out := map[string]any{
+		"success": true,
+		"client":  ws.clients.ViewClient(target),
+	}
+	if previous != nil && previous.ID != target.ID {
+		out["moved_from"] = ws.clients.ViewClient(previous)
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (ws *WebServer) handleClientsRemoveIP(w http.ResponseWriter, r *http.Request) {

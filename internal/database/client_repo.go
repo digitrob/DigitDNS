@@ -504,6 +504,57 @@ func (db *DB) UpdateClient(id string, fn func(c *Client) error) (Client, error) 
 	return out, nil
 }
 
+// UpdateClients applies fn to several client records in one bbolt write
+// transaction. It exists for address moves, where removing the address from the
+// previous owner and appending it to the new owner must land together or not at
+// all: a partial write would leave two accounts claiming the same address.
+func (db *DB) UpdateClients(ids []string, fn func(map[string]*Client) error) (map[string]*Client, error) {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	out := make(map[string]*Client, len(unique))
+	err := db.bolt.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketClients)
+		if b == nil {
+			return ErrClientNotFound
+		}
+		for _, id := range unique {
+			raw := b.Get([]byte(id))
+			if raw == nil {
+				return ErrClientNotFound
+			}
+			c, err := db.unpackClient(raw)
+			if err != nil {
+				return err
+			}
+			out[id] = c
+		}
+		if fn != nil {
+			if err := fn(out); err != nil {
+				return err
+			}
+		}
+		for _, id := range unique {
+			if out[id] == nil {
+				return ErrClientNotFound
+			}
+			if err := putClientTx(db, b, out[id]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FindClientByToken finds a client by subscription token.
 //
 // The scan never decrypts: it compares the stored lookup fingerprint against the
@@ -700,21 +751,25 @@ func (db *DB) registerIP(client *Client, newIP string) (*Client, bool, error) {
 	return result, alreadyPresent, nil
 }
 
-// MaxDevicesCeiling is the largest simultaneous-device count an operator may set
-// (v2.5). Chosen small on purpose: the subscription is one household or one
-// reseller customer, not a public relay, and a low ceiling keeps the CGNAT-shared
-// address case (Mantis C-04) from being papered over with a huge limit.
-const MaxDevicesCeiling = 5
+// MaxDevicesUnlimited is the stored value for an account with no device cap.
+// Zero cannot carry that meaning: it is the zero value on records created
+// before the field existed, and those must keep behaving as one device.
+const MaxDevicesUnlimited = -1
 
-// NormalizeMaxDevices clamps a stored/typed value into 1..MaxDevicesCeiling. 0
-// (the zero value on an upgraded record) resolves to 1, preserving the old
-// single-address behaviour for accounts created before the field existed.
+// NormalizeMaxDevices validates a stored/typed device limit.
+//
+//	-1      unlimited
+//	 0      legacy record, one device
+//	> 0     that many devices; there is no ceiling
+//
+// Negative values other than -1 are treated as the legacy zero value rather
+// than stored as a meaningless cap.
 func NormalizeMaxDevices(n int) int {
+	if n == MaxDevicesUnlimited {
+		return MaxDevicesUnlimited
+	}
 	if n <= 0 {
 		return 1
-	}
-	if n > MaxDevicesCeiling {
-		return MaxDevicesCeiling
 	}
 	return n
 }
@@ -769,7 +824,8 @@ func putClientTx(db *DB, b *bolt.Bucket, c *Client) error {
 // exceeded (v2.5). Operator-added CIDRs (v3.1.0) are exempt from the cap and are
 // never evicted — a subscriber's own re-registration must not silently drop the
 // network range the operator attached. MaxDevices 0 reads as 1, so an upgraded
-// record with no value keeps the old single-address behaviour.
+// record with no value keeps the old single-address behaviour; -1 keeps every
+// host address.
 func applyDeviceBind(c *Client, newIP string, now time.Time) {
 	limit := NormalizeMaxDevices(c.MaxDevices)
 	keptCIDRs := make([]string, 0, len(c.AllowedIPs))
@@ -785,7 +841,7 @@ func applyDeviceBind(c *Client, newIP string, now time.Time) {
 		}
 	}
 	hosts = append(hosts, newIP)
-	if len(hosts) > limit {
+	if limit > 0 && len(hosts) > limit {
 		hosts = hosts[len(hosts)-limit:]
 	}
 	c.AllowedIPs = append(keptCIDRs, hosts...)
@@ -815,8 +871,13 @@ func (db *DB) AddClientTraffic(deltas map[string]uint64) (map[string]uint64, err
 // applies bytes: one transaction, a fresh read per record, and every unreadable or
 // missing account handed back so the caller can retry it.
 func (db *DB) AddClientQueries(deltas map[string]uint64) (map[string]uint64, error) {
+	now := time.Now().UTC()
 	return db.addClientCounters(deltas, func(c *Client, n uint64) {
 		c.TotalQueries += n
+		// Serving a query is the only observable activity that advances
+		// LastSeen. Without this the dashboard kept reporting the last IP
+		// registration or operator edit, so an online subscriber looked stale.
+		c.LastSeen = now
 	})
 }
 

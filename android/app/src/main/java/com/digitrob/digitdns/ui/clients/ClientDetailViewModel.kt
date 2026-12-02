@@ -150,7 +150,11 @@ class ClientDetailViewModel @Inject constructor(
                         trafficLimitGb = client.trafficLimitGb.takeIf { g -> g > 0 }?.toString().orEmpty(),
                         resetCycle = client.trafficResetCycle,
                         note = client.note,
-                        maxDevices = client.maxDevices.takeIf { d -> d > 0 }?.toString().orEmpty(),
+                        maxDevices = when {
+                            client.maxDevices < 0 -> ""
+                            client.maxDevices == 0 -> "1"
+                            else -> client.maxDevices.toString()
+                        },
                         defaultEgress = client.defaultEgress,
                         expiryField = expiryFieldValue(client.expiresAt),
                         isLoading = false,
@@ -194,12 +198,16 @@ class ClientDetailViewModel @Inject constructor(
      * the previous client's values, a stale error and a "saved" flag that was
      * still set.
      */
-    fun resetForNewClient() {
+    fun resetForNewClient(initialIp: String = "") {
         // This instance only ever backs the new-client popup, so it must always be
         // resettable: a leftover Edit state (or a stale saved/deleted flag) would
         // otherwise flash on the next open. The +30-day prefill matches the web
         // form; clearing it is how the operator asks for a lifetime account.
+        //
+        // initialIp is the live-log shortcut: the observed address is already in
+        // the form, but every plan field stays editable.
         _state.value = ClientDetailUiState(
+            allowedIps = initialIp.trim(),
             expiryField = expiryFieldValue(Instant.now().plus(DEFAULT_VALIDITY_DAYS, ChronoUnit.DAYS)),
             agents = _state.value.agents,
             egresses = _state.value.egresses,
@@ -248,7 +256,7 @@ class ClientDetailViewModel @Inject constructor(
                 trafficLimitGb = state.trafficLimitGb.toDoubleOrNull() ?: 0.0,
                 trafficResetCycle = state.resetCycle,
                 note = state.note.trim(),
-                maxDevices = state.maxDevices.toIntOrNull() ?: 0,
+                maxDevices = state.maxDevices.toIntOrNull() ?: -1,
                 defaultEgress = state.defaultEgress,
             ),
         )
@@ -277,7 +285,7 @@ class ClientDetailViewModel @Inject constructor(
                     .takeIf { it != original?.trafficLimitGb },
                 trafficResetCycle = state.resetCycle.takeIf { it != original?.trafficResetCycle },
                 note = state.note.trim().takeIf { it != original?.note },
-                maxDevices = (state.maxDevices.toIntOrNull() ?: 0)
+                maxDevices = (state.maxDevices.toIntOrNull() ?: -1)
                     .takeIf { it != original?.maxDevices },
                 defaultEgress = state.defaultEgress.takeIf { it != original?.defaultEgress },
             ),
