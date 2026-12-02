@@ -9201,6 +9201,30 @@ function clientStatusBadgeHTML(c) {
   return '<span class="badge badge-direct">ACTIVE</span>';
 }
 
+/**
+ * The roster's relative last-seen label. Kept in one place so the list row and
+ * the detail card cannot drift, and clamped at zero so a small clock skew between
+ * the server and the browser does not print a negative duration.
+ */
+function formatLastSeen(value, now = Date.now()) {
+  if (!value || value === '0001-01-01T00:00:00Z') return 'Never';
+  const seen = new Date(value);
+  if (isNaN(seen.getTime())) return 'Never';
+  const ageMin = Math.floor(Math.max(0, now - seen.getTime()) / 60000);
+  if (ageMin < 1) return 'just now';
+  if (ageMin < 60) return `${ageMin}m ago`;
+  if (ageMin < 1440) return `${Math.floor(ageMin / 60)}h ago`;
+  return `${Math.floor(ageMin / 1440)}d ago`;
+}
+
+/** The exact local timestamp behind the relative label, for the cell tooltip. */
+function lastSeenExact(value) {
+  if (!value || value === '0001-01-01T00:00:00Z') return 'Never seen';
+  const seen = new Date(value);
+  if (isNaN(seen.getTime())) return 'Never seen';
+  return `Last seen ${seen.toLocaleString()}`;
+}
+
 async function renderClientAssignList() {
   const list = document.getElementById('client-assign-list');
   const status = document.getElementById('client-assign-status');
@@ -19109,17 +19133,8 @@ function renderClientsView(data) {
     // right next to it already guarded for exactly this value. And the time was
     // rendered with toLocaleTimeString() alone, so "last seen 3:04 PM" was
     // indistinguishable between this afternoon and three weeks ago.
-    let lastSeenText = 'Never';
-    if (c.last_seen && c.last_seen !== '0001-01-01T00:00:00Z') {
-      const seen = new Date(c.last_seen);
-      if (!isNaN(seen.getTime())) {
-        const ageMin = Math.floor((Date.now() - seen.getTime()) / 60000);
-        if (ageMin < 1) lastSeenText = 'just now';
-        else if (ageMin < 60) lastSeenText = `${ageMin}m ago`;
-        else if (ageMin < 1440) lastSeenText = `${Math.floor(ageMin / 60)}h ago`;
-        else lastSeenText = `${Math.floor(ageMin / 1440)}d ago`;
-      }
-    }
+    const lastSeenText = formatLastSeen(c.last_seen);
+    const lastSeenTitle = lastSeenExact(c.last_seen);
 
     const row = document.createElement('tr');
     row.innerHTML = `
@@ -19155,7 +19170,7 @@ function renderClientsView(data) {
         <div class="clients-cell"><div class="clients-cell-main">${escapeHTML(queriesText)}</div></div>
       </td>
       <td class="clients-col-seen py-2.5 px-3 text-center text-slate-400">
-        <div class="clients-cell"><div class="clients-cell-main">${escapeHTML(lastSeenText)}</div></div>
+        <div class="clients-cell"><div class="clients-cell-main" title="${escapeHTML(lastSeenTitle)}">${escapeHTML(lastSeenText)}</div></div>
       </td>
       <!-- The action cell is fixed-width and shrink-proof: edit, pause/delete and
            the shared more-actions menu stay on screen at every viewport. -->
@@ -19357,17 +19372,8 @@ function renderClientDetailCard(c) {
   const queriesText = (typeof c.total_queries === 'number' && isFinite(c.total_queries))
     ? c.total_queries.toLocaleString()
     : '—';
-  let lastSeenText = 'Never';
-  if (c.last_seen && c.last_seen !== '0001-01-01T00:00:00Z') {
-    const seen = new Date(c.last_seen);
-    if (!isNaN(seen.getTime())) {
-      const ageMin = Math.floor((Date.now() - seen.getTime()) / 60000);
-      if (ageMin < 1) lastSeenText = 'just now';
-      else if (ageMin < 60) lastSeenText = `${ageMin}m ago`;
-      else if (ageMin < 1440) lastSeenText = `${Math.floor(ageMin / 60)}h ago`;
-      else lastSeenText = `${Math.floor(ageMin / 1440)}d ago`;
-    }
-  }
+  const lastSeenText = formatLastSeen(c.last_seen);
+  const lastSeenTitle = lastSeenExact(c.last_seen);
 
   return `
     <div class="space-y-4">
@@ -19435,7 +19441,7 @@ function renderClientDetailCard(c) {
         <div>
           <span class="text-slate-500 uppercase">Queries</span>
           <div class="text-cyan-300 font-bold">${escapeHTML(queriesText)}</div>
-          <div class="text-slate-500 text-[9px]">Last seen: ${escapeHTML(lastSeenText)}</div>
+          <div class="text-slate-500 text-[9px]" title="${escapeHTML(lastSeenTitle)}">Last seen: ${escapeHTML(lastSeenText)}</div>
         </div>
       </div>
 
@@ -19499,8 +19505,32 @@ ${secretLine}
 ${regApiUrl}`;
 }
 
+// The Users table is a snapshot: relative ages were only recomputed when the
+// tab was reopened. The query flush persists last_seen every 30 seconds, so a
+// matching poll keeps an online account from being painted as hours stale.
+let clientsAutoRefreshTimer = null;
+let clientsAutoRefreshBusy = false;
+
+function startClientsAutoRefresh() {
+  if (clientsAutoRefreshTimer) return;
+  clientsAutoRefreshTimer = setInterval(() => {
+    if (clientsAutoRefreshBusy || activeDashTab !== 'clients' || !authToken) return;
+    if (document.visibilityState !== 'visible') return;
+    const focused = document.activeElement;
+    if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA' || focused.tagName === 'SELECT')) return;
+    if (clientRowMenuTrigger) return;
+    for (const id of ['edit-client-modal', 'add-client-modal', 'client-detail-modal', 'client-ip-modal', 'client-assign-modal']) {
+      const modal = document.getElementById(id);
+      if (modal && !modal.classList.contains('hidden')) return;
+    }
+    clientsAutoRefreshBusy = true;
+    loadClients().finally(() => { clientsAutoRefreshBusy = false; });
+  }, 30000);
+}
+
 // Attach Client View Event Listeners
 function initClientEventListeners() {
+  startClientsAutoRefresh();
   // Add Client Modal handlers. The form is reset on every open, so a half-filled
   // create attempt abandoned with the × never seeds the next one.
   const addModal = document.getElementById('add-client-modal');

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.19.1] — last seen that stays current
+
+A patch for the Users roster's last-seen field.
+
+### Fixed
+- **Last seen now uses one tested formatter and stays current.** The list and detail card share the same relative label, treat the zero timestamp as `Never`, and clamp a future timestamp from clock skew to `just now`. The exact local time is available in the cell tooltip.
+- **The Users list refreshes while it is open.** A 30-second silent poll runs only while the Clients tab is visible, and is skipped while a modal, the row ⋮ menu, or a search field is active. This matches the 30-second query flush that persists `last_seen`, so an online subscriber no longer keeps showing an old relative time until the page is reloaded.
+- **Android refreshes the Clients screen while it is resumed.** Same 30-second cadence, without showing the pull-to-refresh indicator or interrupting an in-flight row action.
+
+### Android
+- `android-v5.19.1`, version code 612.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.19.0] — live-log client actions and a compact user roster
 
 The live log can now turn an observed address into a user, or move it between accounts, and the Users page is a scannable roster instead of a card grid.

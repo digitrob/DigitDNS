@@ -75,6 +75,7 @@ import com.digitrob.digitdns.ui.formatBytes
 import com.digitrob.digitdns.ui.formatCount
 import com.digitrob.digitdns.ui.formatDayDelta
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -113,9 +114,22 @@ fun ClientsScreen(
     // Refetch whenever the list comes back into view. The first resume follows the
     // ViewModel's own init refresh; running both would issue the same two calls twice.
     var firstResume by remember { mutableStateOf(true) }
+    var resumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
+        resumed = true
         if (firstResume) firstResume = false else viewModel.refresh()
-        onPauseOrDispose { }
+        onPauseOrDispose { resumed = false }
+    }
+
+    // Last seen is persisted by the 30-second query flush. A silent refresh while
+    // the screen is resumed keeps the relative label current without showing the
+    // pull-to-refresh indicator or interrupting an in-flight quick action.
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            if (viewModel.state.value.busyId == null) viewModel.refresh()
+        }
     }
 
     LaunchedEffect(state.message) {
