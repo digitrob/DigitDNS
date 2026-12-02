@@ -88,10 +88,8 @@ import com.digitrob.digitdns.ui.components.toDnsDetails
 import com.digitrob.digitdns.ui.components.PanelDialog
 import java.util.Locale
 import kotlinx.coroutines.launch
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -109,7 +107,6 @@ import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.RouteAction
 import com.digitrob.digitdns.ui.components.RouteActionMenu
 import com.digitrob.digitdns.ui.components.StatusBadge
-import com.digitrob.digitdns.ui.components.rememberStandardStatusPillWidth
 import com.digitrob.digitdns.ui.clients.ClientDetailViewModel
 import com.digitrob.digitdns.ui.clients.NewClientDialog
 import com.digitrob.digitdns.domain.model.Client
@@ -174,7 +171,6 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
     val visible = remember(state.source, state.actionFilter, state.search, state.sort) {
         state.visible
     }
-    val actionPillWidth = rememberStandardStatusPillWidth()
 
     // Live feed: keep the list pinned to the top as new entries arrive, but only
     // when the user is already at the top so reading older rows is not hijacked.
@@ -226,7 +222,6 @@ fun LiveQueryLogScreen(viewModel: LiveQueryLogViewModel = hiltViewModel()) {
                                 onCopyDomain = copyDomain,
                                 onOpenClient = { clientTarget = it },
                                 patterns = state.patterns,
-                                actionPillWidth = actionPillWidth,
                             )
                         }
                     }
@@ -506,19 +501,6 @@ private fun EmptyState(state: LiveQueryLogUiState) {
     }
 }
 
-/** The live-log pill is a status column, not a sentence: long relay actions get
- * a compact label so every pill stays close to the width of the Domains list
- * status badges. The full label remains in the tooltip/quick-action menu. */
-private fun liveActionLabel(action: String): String = when (action.uppercase(Locale.ROOT)) {
-    "PROXY_IPV6_SINK" -> "IPv6"
-    "PROXY_HTTPS_SINK" -> "HTTPS"
-    "PROXY_FAILED" -> "Failed"
-    "RATELIMIT" -> "Rate"
-    "SERVFAIL" -> "Fail"
-    "BLOCK" -> "Block"
-    else -> queryActionStyle(action).label
-}
-
 @Composable
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 private fun QueryRow(
@@ -528,7 +510,6 @@ private fun QueryRow(
     onCopyDomain: (String) -> Unit,
     onOpenClient: (LiveClientTarget) -> Unit,
     patterns: Set<String>,
-    actionPillWidth: Dp,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var relayOpen by remember(event.id) { mutableStateOf(false) }
@@ -666,7 +647,6 @@ private fun QueryRow(
                     domain = event.domain,
                     onClick = { menuOpen = true },
                     enabled = event.domain.isNotBlank(),
-                    width = actionPillWidth,
                 )
             }
             // The client pictogram gets its own trailing slot, outside both the
@@ -783,7 +763,6 @@ private fun ActionBadge(
     domain: String,
     onClick: () -> Unit,
     enabled: Boolean,
-    width: Dp,
 ) {
     val colors = DigitDnsTheme.colors
     val style = queryActionStyle(action)
@@ -796,12 +775,9 @@ private fun ActionBadge(
     }
     val badge: @Composable () -> Unit = {
         StatusBadge(
-            text = liveActionLabel(action),
+            text = style.label,
             color = badgeColor,
-            modifier = Modifier.width(width),
             textDecoration = decoration,
-            // Same chip typography as the Domains list: 10 sp, bold, tracked,
-            // and uppercase.
             uppercase = true,
         )
     }

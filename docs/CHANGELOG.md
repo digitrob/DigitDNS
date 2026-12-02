@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.20.1] — restored live-log status names and sizing
+
+A UI patch for the status pills introduced in v5.20.0.
+
+### Fixed
+- **Live-log status pills are back to their v5.18 names and natural width.** `PROXY HTTPS SINK`, `PROXY IPV6 SINK`, `PROXY FAILED`, `SERVFAIL`, `BLOCKED`, `RATE LIMITED`, `QUOTA`, `REWRITE`, `DIRECT`, `STALE` and `PROXY` no longer use the shortened fixed-width labels.
+- **Domain and custom-sinkhole status pills are back to `Blocked`** and the v5.18 label width.
+- **All Android status pills render in uppercase**, including the live-log connection pill.
+- Web already matched v5.18 for these names and widths; no web behaviour was changed.
+
+### Android
+- `android-v5.20.1`, version code 615.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.20.0] — LAN devices, ranged query windows and a faster roster
 
 The Users page now separates the account from the devices behind it, and the roster can show queries for a chosen historical window on the web and Android.
