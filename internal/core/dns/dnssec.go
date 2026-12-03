@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -155,9 +154,10 @@ func (h *Handler) validateUpstream(q dns.Question, resp *dns.Msg) dnssec.Result 
 	if result.Status == dnssec.Secure {
 		resp.AuthenticatedData = true
 	}
-	if result.Status == dnssec.Bogus {
-		log.Printf("[DNSSEC] Bogus answer for %s/%s from upstream: %s", q.Name, dns.TypeToString[q.Qtype], result.Reason)
-	}
+	// The caller logs only a verdict it is about to serve. A Bogus result that
+	// is retried on another resolver is an internal detail, not an incident: the
+	// client still receives a validated answer, and logging every broken upstream
+	// on every retry would recreate the log spam the retry exists to avoid.
 	return result
 }
 

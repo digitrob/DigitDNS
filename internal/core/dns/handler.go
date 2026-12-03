@@ -1669,6 +1669,7 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 				}
 			}
 			if result.Status == dnssec.Bogus {
+				log.Printf("[DNSSEC] Bogus answer for %s/%s from upstream %s: %s", q.Name, dns.TypeToString[q.Qtype], upstream, result.Reason)
 				m := new(dns.Msg)
 				m.SetRcode(r, dns.RcodeServerFailure)
 				attachBogusEDE(m, r)

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.21.4] — quiet DNSSEC retries
+
+### Changed
+- A Bogus verdict that is retried on another upstream is no longer written to the system log. Only a failure that actually reaches the client is logged, with the resolver and reason, so the log reflects incidents rather than recovery.
+- The v5.21.3 retry and the v5.21.2 empty-non-terminal proof are unchanged.
+
+### Android
+- `android-v5.21.4`, version code 620.
+- No Android behaviour changed; the APK version is aligned with the server release.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.21.3] — resilient DNSSEC denial proofs
 
 ### Fixed
