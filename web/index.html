@@ -3604,7 +3604,7 @@ async function onBuySubscription(ctx, username) {
           </div>
         </div>
 
-        <!-- DNS Transport Profiles: generate a macOS .mobileconfig for DoH or
+        <!-- DNS Transport Profiles: generate a macOS/iOS .mobileconfig for DoH or
              DoT from the live transport settings. Sits with Client Transports so
              an operator configures the endpoint here and exports the profile here. -->
         <div class="glass-panel panel-card p-5 sm:p-6 space-y-4 settings-wide" id="dns-profiles-card">
@@ -3612,7 +3612,7 @@ async function onBuySubscription(ctx, username) {
             <h3 class="panel-card-header">
               <i data-feather="download" class="w-4 h-4 text-purple-400"></i> DNS Transport Profiles
             </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">Generate a macOS configuration profile for a client device.</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">Generate a macOS or iOS configuration profile for a client device.</p>
           </div>
 
           <div class="flex flex-col sm:flex-row gap-3">
@@ -3639,7 +3639,7 @@ async function onBuySubscription(ctx, username) {
           </div>
 
           <p class="text-[11px] text-slate-500 leading-relaxed">
-            Save the file, open it on macOS, and approve it in System Settings → VPN &amp; Device Management.
+            Save the file, open it on macOS or iOS, and approve it in Settings → VPN &amp; Device Management (macOS: System Settings).
             Remove it there as well when it is no longer needed.
           </p>
         </div>

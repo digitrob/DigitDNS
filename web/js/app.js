@@ -22601,8 +22601,9 @@ document.addEventListener('keydown', (e) => {
     });
   }
 
-  // Apple's com.apple.dns.managed payload with DNSSettings is the encrypted-DNS
-  // form understood by macOS 12+; DNSProtocol selects HTTPS (DoH) or TLS (DoT).
+  // Apple's com.apple.dnsSettings.managed payload with DNSSettings is the
+  // encrypted-DNS form understood by macOS 11+ and iOS 14+; DNSProtocol selects
+  // HTTPS (DoH) or TLS (DoT).
   function buildMobileconfig(transport, endpoint) {
     const cfg = (window.__hdns && window.__hdns.getConfig && window.__hdns.getConfig()) || {};
     const host = profileHost(cfg);
@@ -22653,7 +22654,7 @@ ${serverKeys}
             <key>PayloadIdentifier</key>
             <string>${idPrefix}.dns</string>
             <key>PayloadType</key>
-            <string>com.apple.dns.managed</string>
+            <string>com.apple.dnsSettings.managed</string>
             <key>PayloadUUID</key>
             <string>${uuid()}</string>
             <key>PayloadVersion</key>

@@ -33,7 +33,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * The SettingsHub detail screen for exporting a macOS .mobileconfig profile.
+ * The SettingsHub detail screen for exporting a macOS/iOS .mobileconfig profile.
  *
  * It reuses ClientTransportsViewModel so the endpoint shown here is the one the
  * server is actually configured with (DoH/DoT host and ports), rather than a
@@ -106,7 +106,7 @@ private fun DnsProfilesContent(
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Generate a macOS configuration profile for a client device.",
+                    text = "Generate a macOS or iOS configuration profile for a client device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -146,8 +146,8 @@ private fun DnsProfilesContent(
                     Text(message, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    text = "Save the shared file, open it on macOS, and approve it in " +
-                        "System Settings → VPN & Device Management. Remove it there when it is no longer needed.",
+                    text = "Save the shared file, open it on macOS or iOS, and approve it in " +
+                        "Settings → VPN & Device Management. Remove it there when it is no longer needed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -174,8 +174,11 @@ private fun shareMobileconfig(context: Context, transport: String, host: String,
     }.getOrElse { e -> e.message ?: "Could not share the profile" }
 }
 
-/** Apple com.apple.dns.managed payload; DNSProtocol selects HTTPS (DoH) or TLS (DoT). */
-private fun buildMobileconfig(transport: String, host: String, endpoint: String): String {
+/**
+ * Apple's com.apple.dnsSettings.managed payload; DNSProtocol selects HTTPS (DoH)
+ * or TLS (DoT). Internal so the exact generated plist is covered by a unit test.
+ */
+internal fun buildMobileconfig(transport: String, host: String, endpoint: String): String {
     val protocol = if (transport == "doh") "HTTPS" else "TLS"
     val label = if (transport == "doh") "DoH" else "DoT"
     val idPrefix = "com.digitdns.profile.$transport"
@@ -214,7 +217,7 @@ $serverKeys
             <key>PayloadIdentifier</key>
             <string>$idPrefix.dns</string>
             <key>PayloadType</key>
-            <string>com.apple.dns.managed</string>
+            <string>com.apple.dnsSettings.managed</string>
             <key>PayloadUUID</key>
             <string>${UUID.randomUUID()}</string>
             <key>PayloadVersion</key>

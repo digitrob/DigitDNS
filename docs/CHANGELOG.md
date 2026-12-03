@@ -42,6 +42,21 @@ This release adds per-account and per-device ad-blocking policies, profile-local
 
 ---
 
+## 🏷️ [v5.21.1] — Apple DNS profiles install again
+
+### Fixed
+- **macOS and iOS `.mobileconfig` exports now use Apple's correct nested payload identifier**, `com.apple.dnsSettings.managed`. The previous `com.apple.dns.managed` value produced an “Unknown Payload” error on iOS even though the outer profile was valid.
+- Both the web dashboard and Android share the same corrected DoH/DoT generator.
+- Added regression tests for both transports and both exporters.
+
+### Android
+- `android-v5.21.1`, version code 617.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.20.1] — restored live-log status names and sizing
 
 A UI patch for the status pills introduced in v5.20.0.
