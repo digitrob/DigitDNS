@@ -213,6 +213,12 @@ type V3Backend interface {
 	FilterTest(r *http.Request) (map[string]any, error)
 	AddFilteringList(r *http.Request) (map[string]any, error)
 	FilteringListItem(r *http.Request, rest string) (map[string]any, error)
+	FilteringProfiles(r *http.Request) (map[string]any, error)
+	DeleteFilteringProfile(r *http.Request) (map[string]any, error)
+	ImportFilteringAllowlist(r *http.Request) (map[string]any, error)
+	DeleteFilteringAllowlist(r *http.Request) (map[string]any, error)
+	ToggleFilteringAllowlist(r *http.Request) (map[string]any, error)
+	FilterProfileExists(id string) bool
 }
 
 // SetV3Backend attaches the dashboard-coupled backend for the v3 routes. Called
@@ -297,6 +303,11 @@ func (a *API) RegisterRoutesV3(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/icons/search", a.SecurityMiddlewareV3(a.handleV3IconSearch))
 	mux.HandleFunc("/api/v3/filtering/lists", a.SecurityMiddlewareV3(a.handleV3FilteringLists))
 	mux.HandleFunc("/api/v3/filtering/lists/", a.SecurityMiddlewareV3(a.handleV3FilteringListItem))
+	mux.HandleFunc("/api/v3/filtering/profiles", a.SecurityMiddlewareV3(a.handleV3FilteringProfiles))
+	mux.HandleFunc("/api/v3/filtering/profiles/delete", a.SecurityMiddlewareV3(a.handleV3FilteringProfileDelete))
+	mux.HandleFunc("/api/v3/filtering/allowlist/import", a.SecurityMiddlewareV3(a.handleV3FilteringAllowlistImport))
+	mux.HandleFunc("/api/v3/filtering/allowlist/delete", a.SecurityMiddlewareV3(a.handleV3FilteringAllowlistDelete))
+	mux.HandleFunc("/api/v3/filtering/allowlist/toggle", a.SecurityMiddlewareV3(a.handleV3FilteringAllowlistToggle))
 
 	// Settings.
 	mux.HandleFunc("/api/v3/settings", a.SecurityMiddlewareV3(a.handleV3Settings))

@@ -19,6 +19,7 @@ import retrofit2.http.Query
  * compiled totals. Keeping one shape means the phone and the browser cannot show
  * different counts for the same install.
  */
+@Suppress("TooManyFunctions")
 interface FilteringApi {
 
     @GET("filtering")
@@ -60,6 +61,24 @@ interface FilteringApi {
 
     @POST("filtering/lists/{id}/update")
     suspend fun update(@Path("id") id: String): SimpleSuccess
+
+    @GET("filtering/profiles")
+    suspend fun profiles(): FilteringProfilesDto
+
+    @POST("filtering/profiles")
+    suspend fun saveProfile(@Body body: FilterProfileSaveRequest): FilterProfileSaveResponse
+
+    @POST("filtering/profiles/delete")
+    suspend fun deleteProfile(@Body body: FilterProfileIdRequest): SimpleSuccess
+
+    @POST("filtering/allowlist/import")
+    suspend fun importAllowlist(@Body body: AllowlistImportRequest): AllowlistImportResponse
+
+    @POST("filtering/allowlist/delete")
+    suspend fun deleteAllowlist(@Body body: AllowlistIdRequest): SimpleSuccess
+
+    @POST("filtering/allowlist/toggle")
+    suspend fun toggleAllowlist(@Body body: AllowlistToggleRequest): SimpleSuccess
 }
 
 @Serializable
@@ -72,6 +91,7 @@ data class FilteringStatusDto(
     @SerialName("total_rules") val totalRules: Int = 0,
     @SerialName("total_domains") val totalDomains: Int = 0,
     val updating: List<String> = emptyList(),
+    @SerialName("allowlist_sources") val allowlistSources: List<AllowlistSourceDto> = emptyList(),
 )
 
 @Serializable
@@ -178,6 +198,7 @@ data class FilterListAddRequest(
     val url: String = "",
     val homepage: String = "",
     val content: String = "",
+    @SerialName("profile_id") val profileId: String = "",
 )
 
 @Serializable
@@ -216,3 +237,90 @@ data class RuleMatchDto(
     val source: String = "",
     val priority: Int = 0,
 )
+
+
+/** One named filtering policy, as the web Filtering Profiles card shows it. */
+@Serializable
+data class FilterProfileDto(
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val enabled: Boolean = true,
+    @SerialName("allow_only") val allowOnly: Boolean = false,
+    @SerialName("list_ids") val listIds: List<String> = emptyList(),
+    val allowlist: List<String> = emptyList(),
+    val builtin: Boolean = false,
+    @SerialName("all_lists") val allLists: Boolean = false,
+    @SerialName("list_names") val listNames: List<String> = emptyList(),
+    @SerialName("assigned_users") val assignedUsers: Int = 0,
+    @SerialName("assigned_devices") val assignedDevices: Int = 0,
+    @SerialName("allowlist_sources") val allowlistSources: List<AllowlistSourceDto> = emptyList(),
+)
+
+/** One uploaded or URL-derived allowlist source. */
+@Serializable
+data class AllowlistSourceDto(
+    val id: String = "",
+    val owner: String = "",
+    val name: String = "",
+    val url: String = "",
+    val domains: List<String> = emptyList(),
+    val disabled: Boolean = false,
+)
+
+@Serializable
+data class FilteringProfilesDto(
+    val profiles: List<FilterProfileDto> = emptyList(),
+    val lists: List<FilterListDto> = emptyList(),
+    val presets: List<FilterPresetDto> = emptyList(),
+)
+
+/** Profile save body. [id] blank creates a custom profile. */
+@Serializable
+data class FilterProfileSaveRequest(
+    val id: String = "",
+    val name: String,
+    val description: String = "",
+    // No defaults: kotlinx omits defaulted members, and the server would decode
+    // a missing "enabled" as false, silently disabling a saved profile.
+    val enabled: Boolean,
+    @SerialName("allow_only") val allowOnly: Boolean,
+    @SerialName("list_ids") val listIds: List<String> = emptyList(),
+    @SerialName("preset_ids") val presetIds: List<String> = emptyList(),
+    val allowlist: List<String> = emptyList(),
+)
+
+@Serializable
+data class FilterProfileSaveResponse(
+    val profile: FilterProfileDto = FilterProfileDto(),
+    @SerialName("added_lists") val addedLists: List<FilterListDto> = emptyList(),
+)
+
+@Serializable
+data class FilterProfileIdRequest(val id: String)
+
+@Serializable
+data class AllowlistImportRequest(
+    @SerialName("profile_id") val profileId: String = "",
+    val name: String,
+    val url: String = "",
+    val content: String,
+)
+
+@Serializable
+data class AllowlistImportResponse(
+    val source: AllowlistSourceDto = AllowlistSourceDto(),
+    val stats: AllowlistStatsDto = AllowlistStatsDto(),
+)
+
+@Serializable
+data class AllowlistStatsDto(
+    val parsed: Int = 0,
+    val skipped: Int = 0,
+)
+
+@Serializable
+data class AllowlistIdRequest(val id: String)
+
+@Serializable
+data class AllowlistToggleRequest(val id: String, val enabled: Boolean)

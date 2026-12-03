@@ -40,6 +40,11 @@ type Client struct {
 	// the operator's friendly name; only explicitly named devices get an entry.
 	DeviceTracking string            `json:"device_tracking,omitempty"`
 	DeviceNames    map[string]string `json:"device_names,omitempty"`
+	// FilterProfileID is the account-level adblock policy. Empty means Default.
+	FilterProfileID string `json:"filter_profile_id,omitempty"`
+	// DeviceProfiles maps a LAN device IP to a FilterProfileID override. A
+	// missing or empty entry inherits FilterProfileID.
+	DeviceProfiles map[string]string `json:"device_profiles,omitempty"`
 
 	// RegisterSecret is the second credential the subscriber's IP-registration
 	// API (/ip/<token>) demands on top of the token in the path (v2.1.0 Phase B,

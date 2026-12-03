@@ -31,6 +31,7 @@ lint green.
 | UX pass 2 | Status-filtered Domains, pill-triggered menus, drag-reorder cards/upstreams, Diagnostics inline latency | ✅ |
 | UX pass 3 | Toggleable Domains chips (+ Direct), swipe Undo, pinned header/badge, compact Subscription/REST API, sort direction glyph | ✅ |
 | Ad Blocking | One blocklist roster, preset catalogue with counts, one-click install, enable/disable, trash delete, custom URL/file upload, policy editor | ✅ |
+| Filtering Profiles | Named policies, custom lists, presets, profile allowlists, allowlist-only mode, per-account and per-device assignment | ✅ |
 
 ### Navigation
 

@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.network.ClientCreateRequest
 import com.digitrob.digitdns.core.network.ClientUpdateRequest
+import com.digitrob.digitdns.core.network.FilterProfileDto
 import com.digitrob.digitdns.data.AgentsRepository
 import com.digitrob.digitdns.data.ClientsRepository
 import com.digitrob.digitdns.data.EgressesRepository
+import com.digitrob.digitdns.data.FilteringRepository
 import com.digitrob.digitdns.domain.model.Client
 import com.digitrob.digitdns.domain.model.EgressInfo
 import com.digitrob.digitdns.domain.model.RelayAgentInfo
@@ -46,6 +48,8 @@ data class ClientDetailUiState(
     val note: String = "",
     val maxDevices: String = "",
     val deviceTracking: String = "",
+    val filterProfileId: String = "default",
+    val filterProfiles: List<FilterProfileDto> = emptyList(),
     val defaultEgress: String = "",
     /** Exits the picker can offer, loaded with the form. */
     val agents: List<RelayAgentInfo> = emptyList(),
@@ -80,6 +84,7 @@ class ClientDetailViewModel @Inject constructor(
     private val repository: ClientsRepository,
     private val agentsRepository: AgentsRepository,
     private val egressesRepository: EgressesRepository,
+    private val filteringRepository: FilteringRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ClientDetailUiState())
@@ -87,6 +92,17 @@ class ClientDetailViewModel @Inject constructor(
 
     init {
         loadEgressOptions()
+        loadFilterProfiles()
+    }
+
+    /** Load the filtering profiles the account picker offers. */
+    fun loadFilterProfiles() {
+        viewModelScope.launch {
+            val profiles = runCatching { filteringRepository.profiles().profiles }.getOrNull()
+            if (profiles != null) {
+                _state.update { it.copy(filterProfiles = profiles) }
+            }
+        }
     }
 
     /** Reload the exits a client can be assigned. A newly added agent or egress
@@ -130,10 +146,12 @@ class ClientDetailViewModel @Inject constructor(
                 // a saved agent ID render as "(unavailable)".
                 agents = it.agents,
                 egresses = it.egresses,
+                filterProfiles = it.filterProfiles,
             )
         }
         load(id)
         loadEgressOptions()
+        loadFilterProfiles()
     }
 
     private fun load(id: String) {
@@ -157,6 +175,7 @@ class ClientDetailViewModel @Inject constructor(
                             else -> client.maxDevices.toString()
                         },
                         deviceTracking = client.deviceTracking,
+                        filterProfileId = client.filterProfileId.ifBlank { "default" },
                         defaultEgress = client.defaultEgress,
                         expiryField = expiryFieldValue(client.expiresAt),
                         isLoading = false,
@@ -190,6 +209,9 @@ class ClientDetailViewModel @Inject constructor(
     fun onDeviceTrackingChange(value: String) = _state.update {
         it.copy(deviceTracking = value, error = null)
     }
+    fun onFilterProfileChange(value: String) = _state.update {
+        it.copy(filterProfileId = value, error = null)
+    }
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
     /** The dialog owns the clipboard; the view model only carries the confirmation. */
@@ -216,6 +238,7 @@ class ClientDetailViewModel @Inject constructor(
             expiryField = expiryFieldValue(Instant.now().plus(DEFAULT_VALIDITY_DAYS, ChronoUnit.DAYS)),
             agents = _state.value.agents,
             egresses = _state.value.egresses,
+            filterProfiles = _state.value.filterProfiles,
         )
     }
 
@@ -263,6 +286,7 @@ class ClientDetailViewModel @Inject constructor(
                 note = state.note.trim(),
                 maxDevices = state.maxDevices.toIntOrNull() ?: -1,
                 deviceTracking = state.deviceTracking,
+                filterProfileId = state.filterProfileId.ifBlank { "default" },
                 defaultEgress = state.defaultEgress,
             ),
         )
@@ -294,6 +318,8 @@ class ClientDetailViewModel @Inject constructor(
                 maxDevices = (state.maxDevices.toIntOrNull() ?: -1)
                     .takeIf { it != original?.maxDevices },
                 deviceTracking = state.deviceTracking.takeIf { it != original?.deviceTracking },
+                filterProfileId = state.filterProfileId
+                    .takeIf { it != (original?.filterProfileId?.ifBlank { "default" } ?: "default") },
                 defaultEgress = state.defaultEgress.takeIf { it != original?.defaultEgress },
             ),
         )

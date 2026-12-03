@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Code
@@ -59,12 +60,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.digitrob.digitdns.R
 import com.digitrob.digitdns.ui.connect.ConnectScreen
 import com.digitrob.digitdns.ui.rules.AccessScreen
 import com.digitrob.digitdns.ui.rules.AdBlockingScreen
 import com.digitrob.digitdns.ui.rules.AdGuardUpstreamImportScreen
 import com.digitrob.digitdns.ui.rules.DnsRulesScreen
+import com.digitrob.digitdns.ui.rules.FilteringRulesScreen
+import com.digitrob.digitdns.ui.rules.FilteringRulesViewModel
 import com.digitrob.digitdns.ui.rules.GroupsScreen
 import com.digitrob.digitdns.ui.rules.MigrateScreen
 import com.digitrob.digitdns.ui.rules.PoliciesScreen
@@ -120,6 +124,12 @@ enum class SettingsSection(
     RelayAgents(R.string.settings_relay_agents, Icons.Filled.Speed, SettingsGroup.Server, "egress relay agents socks wireguard"),
 
     AdBlocking(R.string.settings_ad_blocking, Icons.Filled.Block, SettingsGroup.Policy, "ad blocking filters blocklist"),
+    FilteringRules(
+        R.string.settings_filtering_rules,
+        Icons.Filled.Shield,
+        SettingsGroup.Policy,
+        "filtering rules profiles profile allowlist user device adblock policy kids",
+    ),
     DnsRules(
         R.string.settings_dns_rules,
         Icons.Filled.Edit,
@@ -176,6 +186,7 @@ internal fun filterSettingsSections(query: String): List<SettingsSection> {
  * list. The selection is `rememberSaveable`, so leaving the tab and coming back
  * resumes the section, matching the per-tab state the bottom bar restores.
  */
+@Suppress("LongMethod")
 @Composable
 fun SettingsHubScreen(
     onLoggedOut: () -> Unit,
@@ -204,26 +215,27 @@ fun SettingsHubScreen(
     BackHandler(enabled = detailOpen) { detailOpen = false }
 
     if (detailOpen) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { detailOpen = false }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.settings_back),
-                    )
-                }
-                Text(
-                    text = stringResource(section.labelRes),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        if (section == SettingsSection.FilteringRules) {
+            val filteringViewModel: FilteringRulesViewModel = hiltViewModel()
+            Column(modifier = Modifier.fillMaxSize()) {
+                SettingsDetailHeader(
+                    title = stringResource(section.labelRes),
+                    onBack = { detailOpen = false },
+                    action = {
+                        IconButton(onClick = filteringViewModel::openNew) {
+                            Icon(Icons.Filled.Add, contentDescription = "New filtering profile")
+                        }
+                    },
                 )
+                FilteringRulesScreen(viewModel = filteringViewModel)
             }
+            return
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            SettingsDetailHeader(
+                title = stringResource(section.labelRes),
+                onBack = { detailOpen = false },
+            )
             SettingsSectionContent(section, onLoggedOut, onAddServer, onOpenSubscriber, onOpenRelayDomains)
         }
         return
@@ -301,6 +313,35 @@ private fun SettingsRow(section: SettingsSection, onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun SettingsDetailHeader(
+    title: String,
+    onBack: () -> Unit,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.settings_back),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        action?.invoke()
+    }
+}
+
 // A pure dispatch table: one branch per section, no nesting or conditions to untangle.
 // The complexity metric counts the branches, but there is nothing here to simplify —
 // splitting it would only scatter the section-to-screen mapping across the file.
@@ -321,6 +362,7 @@ private fun SettingsSectionContent(
         SettingsSection.Ipv6 -> Ipv6SettingsScreen()
         SettingsSection.History -> HistorySettingsScreen()
         SettingsSection.AdBlocking -> AdBlockingScreen()
+        SettingsSection.FilteringRules -> FilteringRulesScreen()
         SettingsSection.DnsRules -> DnsRulesScreen()
         SettingsSection.Import -> MigrateScreen()
         SettingsSection.AdGuardUpstreamImport -> AdGuardUpstreamImportScreen()

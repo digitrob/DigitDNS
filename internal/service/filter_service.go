@@ -43,6 +43,7 @@ type FilteringStatus struct {
 	TotalRules          int                        `json:"total_rules"`
 	TotalDomains        int                        `json:"total_domains"`
 	Updating            []string                   `json:"updating"`
+	AllowlistSources    []database.AllowlistSource `json:"allowlist_sources"`
 }
 
 // PresetSkip explains why a selected preset was not installed.
@@ -240,6 +241,7 @@ func (s *FilterService) Status() (FilteringStatus, error) {
 		counts = append(counts, count)
 	}
 	s.countMu.RUnlock()
+	allowSources, _ := s.db.ListAllowlistSources("")
 	return FilteringStatus{
 		Settings:            s.Settings(),
 		Lists:               lists,
@@ -249,6 +251,7 @@ func (s *FilterService) Status() (FilteringStatus, error) {
 		TotalRules:          int(s.rules.Load()),
 		TotalDomains:        int(s.domains.Load()),
 		Updating:            updating,
+		AllowlistSources:    allowSources,
 	}, nil
 }
 
@@ -261,6 +264,13 @@ func (s *FilterService) AddList(name, listURL, content string) (database.FilterL
 // installed-list row. Duplicate source URLs are rejected before a second copy is
 // downloaded.
 func (s *FilterService) AddListWithMeta(name, listURL, content, homepage, license, presetID string) (database.FilterList, error) {
+	return s.addListWithMeta(name, listURL, content, homepage, license, presetID, true)
+}
+
+// addListWithMeta is AddListWithMeta with control over Default membership. A
+// list installed from a filtering profile is enabled for that profile but not
+// for Default.
+func (s *FilterService) addListWithMeta(name, listURL, content, homepage, license, presetID string, enabledForDefault bool) (database.FilterList, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = strings.TrimSpace(listURL)
@@ -307,7 +317,7 @@ func (s *FilterService) AddListWithMeta(name, listURL, content, homepage, licens
 		Homepage:       homepage,
 		License:        strings.TrimSpace(license),
 		PresetID:       strings.TrimSpace(presetID),
-		Enabled:        true,
+		Enabled:        enabledForDefault,
 		Format:         "auto",
 		SourceUploaded: content != "",
 	}
@@ -475,6 +485,23 @@ func (s *FilterService) DeleteList(id string) error {
 		s.saveMu.Unlock()
 		return err
 	}
+	// A deleted list must not linger in a profile's selection. Remove the ID
+	// from every profile in one pass; assignments to deleted profiles already
+	// fall back to Default at query time.
+	if profiles, listErr := s.db.ListFilterProfiles(); listErr == nil {
+		for _, p := range profiles {
+			kept := p.ListIDs[:0]
+			for _, listID := range p.ListIDs {
+				if listID != id {
+					kept = append(kept, listID)
+				}
+			}
+			if len(kept) != len(p.ListIDs) {
+				p.ListIDs = kept
+				_ = s.db.SaveFilterProfile(p)
+			}
+		}
+	}
 	s.forgetParsed(id)
 	s.async(s.rebuild)
 	return nil
@@ -529,9 +556,10 @@ func (s *FilterService) RefreshAll() {
 			log.Printf("[Filters] refresh all: %v", err)
 			return
 		}
+		used := s.profileListIDs()
 		changed := false
 		for _, list := range lists {
-			if list.Enabled {
+			if list.Enabled || used[list.ID] {
 				if s.refreshOneInternal(list.ID, "", false) {
 					changed = true
 				}
@@ -552,6 +580,25 @@ func (s *FilterService) async(fn func()) {
 	}()
 }
 
+// profileListIDs returns the lists referenced by any enabled custom profile.
+// Those lists must keep refreshing even when they are not enabled for Default.
+func (s *FilterService) profileListIDs() map[string]bool {
+	used := map[string]bool{}
+	profiles, err := s.db.ListFilterProfiles()
+	if err != nil {
+		return used
+	}
+	for _, p := range profiles {
+		if !p.Enabled {
+			continue
+		}
+		for _, id := range p.ListIDs {
+			used[id] = true
+		}
+	}
+	return used
+}
+
 func (s *FilterService) refreshDue() {
 	lists, err := s.db.ListFilterLists()
 	if err != nil {
@@ -560,8 +607,9 @@ func (s *FilterService) refreshDue() {
 	interval := time.Duration(s.Settings().UpdateIntervalHours) * time.Hour
 	now := time.Now()
 	changed := false
+	used := s.profileListIDs()
 	for _, list := range lists {
-		if !list.Enabled || list.URL == "" {
+		if (!list.Enabled && !used[list.ID]) || list.URL == "" {
 			continue
 		}
 		if list.LastUpdated.IsZero() || now.Sub(list.LastUpdated) >= interval {
@@ -713,7 +761,7 @@ func (s *FilterService) rebuild() {
 	settings = settings.Normalize()
 	s.settings.Store(&settings)
 	if !settings.Enabled {
-		s.matcher.SetBlockIndex(nil)
+		s.matcher.SetFilterIndexes(nil, nil)
 		s.rules.Store(0)
 		s.domains.Store(0)
 		return
@@ -724,10 +772,8 @@ func (s *FilterService) rebuild() {
 		return
 	}
 	indices := make([]*blocklist.Index, 0, len(lists)+1)
+	listIndexes := make(map[string]*blocklist.Index, len(lists))
 	for _, list := range lists {
-		if !list.Enabled {
-			continue
-		}
 		text, err := s.db.GetFilterSource(list.ID)
 		if err != nil || strings.TrimSpace(text) == "" {
 			continue
@@ -737,8 +783,14 @@ func (s *FilterService) rebuild() {
 			parsed = s.parseList(list.Name, text, false)
 			s.rememberParsed(list.ID, parsed)
 		}
-		indices = append(indices, parsed.index)
+		// Every installed list is available to a filtering profile. Only lists
+		// enabled for Default join the merged default index.
+		listIndexes[list.ID] = parsed.index
+		if list.Enabled {
+			indices = append(indices, parsed.index)
+		}
 	}
+	var customRulesIndex *blocklist.Index
 	if trimmed := strings.TrimSpace(settings.CustomRules); trimmed != "" {
 		parsed, ok := s.parsedFor(customRulesCacheKey, trimmed)
 		if !ok {
@@ -746,19 +798,68 @@ func (s *FilterService) rebuild() {
 			s.rememberParsed(customRulesCacheKey, parsed)
 		}
 		indices = append(indices, parsed.index)
+		customRulesIndex = parsed.index
 	}
-	index := blocklist.Merge(indices, settings.Allowlist)
+	globalAllowDomains := append([]string(nil), settings.Allowlist...)
+	if sources, err := s.db.ListAllowlistSources(""); err == nil {
+		for _, source := range sources {
+			if source.Disabled {
+				continue
+			}
+			globalAllowDomains = append(globalAllowDomains, source.Domains...)
+		}
+	}
+	index := blocklist.Merge(indices, globalAllowDomains)
+	profiles := make(map[string]matcher.FilterProfileIndex)
+	// A no-filtering profile is explicit: it must not fall through to Default.
+	profiles[FilterProfileNoneID] = matcher.FilterProfileIndex{}
+	if stored, err := s.db.ListFilterProfiles(); err == nil {
+		for _, profile := range stored {
+			if !profile.Enabled {
+				continue
+			}
+			pi := matcher.FilterProfileIndex{AllowOnly: profile.AllowOnly}
+			// Allowlist-only is the whole policy: selected blocklists are kept on
+			// the profile for later, but they are not consulted or compiled here.
+			if !profile.AllowOnly {
+				if customRulesIndex != nil {
+					pi.Lists = append(pi.Lists, customRulesIndex)
+				}
+				for _, listID := range profile.ListIDs {
+					if idx := listIndexes[listID]; idx != nil {
+						pi.Lists = append(pi.Lists, idx)
+					}
+				}
+			}
+			profileAllow := append([]string(nil), profile.Allowlist...)
+			if sources, err := s.db.ListAllowlistSources(profile.ID); err == nil {
+				for _, source := range sources {
+					if source.Disabled {
+						continue
+					}
+					profileAllow = append(profileAllow, source.Domains...)
+				}
+			}
+			if len(globalAllowDomains) > 0 {
+				pi.Allow = append(pi.Allow, blocklist.Merge(nil, globalAllowDomains))
+			}
+			if len(profileAllow) > 0 {
+				pi.Allow = append(pi.Allow, blocklist.Merge(nil, profileAllow))
+			}
+			profiles[profile.ID] = pi
+		}
+	}
 	count := index.RuleCount()
 	domains := index.DomainCount()
 	if count == 0 {
 		// No rules means no extra lookup on the query path. Allowlist-only
 		// configurations also land here.
-		s.matcher.SetBlockIndex(nil)
+		s.matcher.SetFilterIndexes(nil, profiles)
 		s.rules.Store(0)
 		s.domains.Store(0)
 		return
 	}
-	s.matcher.SetBlockIndex(index)
+	s.matcher.SetFilterIndexes(index, profiles)
 	s.rules.Store(int64(count))
 	s.domains.Store(int64(domains))
 	log.Printf("[Filters] compiled %d lookup rules (%d exact + %d suffix + %d regex) / %d unique domains from %d list(s)",

@@ -215,3 +215,131 @@ class FilteringApiTest {
         assertEquals(80, result.matches[1].priority)
     }
 }
+
+/** Profiles, profile-only presets and allowlist sources share the v3 filtering surface. */
+class FilteringProfilesApiTest {
+    private lateinit var server: MockWebServer
+    private lateinit var repo: FilteringRepository
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+        val client = OkHttpClient.Builder().addInterceptor(ApiExceptionInterceptor(Reachability())).build()
+        val api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(FilteringApi::class.java)
+        repo = FilteringRepository(api)
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    @Test
+    fun profilesParseProfilesListsPresetsAndSources() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "profiles":[{
+                    "id":"fp_kids","name":"Kids","description":"Family policy",
+                    "enabled":true,"allow_only":true,"list_ids":["l1"],
+                    "allowlist":["school.example"],"builtin":false,
+                    "list_names":["Demo"],"assigned_users":2,"assigned_devices":1,
+                    "allowlist_sources":[{"id":"al_1","owner":"fp_kids","name":"School",
+                      "domains":["a.example","b.example"],"disabled":false}]
+                  }],
+                  "lists":[{"id":"l1","name":"Demo","enabled":true,"domain_count":3}],
+                  "presets":[{"id":"hagezi-pro","name":"HaGeZi Pro","group":"base"}]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val data = repo.profiles()
+
+        assertEquals("/filtering/profiles", server.takeRequest().path)
+        assertEquals("fp_kids", data.profiles.single().id)
+        assertEquals(true, data.profiles.single().allowOnly)
+        assertEquals("School", data.profiles.single().allowlistSources.single().name)
+        assertEquals(3, data.lists.single().domainCount)
+        assertEquals("hagezi-pro", data.presets.single().id)
+    }
+
+    @Test
+    fun saveProfileSendsListPresetAndAllowlistSelections() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"profile":{"id":"fp_kids","name":"Kids"},"added_lists":[]}""",
+            ),
+        )
+
+        repo.saveProfile(
+            FilterProfileSaveRequest(
+                id = "fp_kids",
+                name = "Kids",
+                description = "Family",
+                enabled = true,
+                allowOnly = false,
+                listIds = listOf("l1"),
+                presetIds = listOf("hagezi-pro"),
+                allowlist = listOf("school.example"),
+            ),
+        )
+
+        val request = server.takeRequest()
+        assertEquals("/filtering/profiles", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("\"id\":\"fp_kids\""))
+        assertTrue(body.contains("\"enabled\":true"))
+        assertTrue(body.contains("\"allow_only\":false"))
+        assertTrue(body.contains("\"list_ids\":[\"l1\"]"))
+        assertTrue(body.contains("\"preset_ids\":[\"hagezi-pro\"]"))
+        assertTrue(body.contains("\"allowlist\":[\"school.example\"]"))
+    }
+
+    @Test
+    fun allowlistImportToggleAndDeleteUseTheirRoutes() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"source":{"id":"al_1","name":"School"},"stats":{"parsed":2,"skipped":0}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"enabled":false}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"deleted":true}"""))
+
+        repo.importAllowlist("fp_kids", "School", "a.example\nb.example\n")
+        repo.setAllowlistEnabled("al_1", false)
+        repo.deleteAllowlist("al_1")
+
+        val imported = server.takeRequest()
+        assertEquals("/filtering/allowlist/import", imported.path)
+        val importedBody = imported.body.readUtf8()
+        assertTrue(importedBody.contains("\"profile_id\":\"fp_kids\""))
+        assertTrue(importedBody.contains("\"name\":\"School\""))
+
+        val toggled = server.takeRequest()
+        assertEquals("/filtering/allowlist/toggle", toggled.path)
+        assertEquals("""{"id":"al_1","enabled":false}""", toggled.body.readUtf8())
+
+        val deleted = server.takeRequest()
+        assertEquals("/filtering/allowlist/delete", deleted.path)
+        assertEquals("""{"id":"al_1"}""", deleted.body.readUtf8())
+    }
+
+    @Test
+    fun addListCanTargetAProfile() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"id":"new","name":"Uploaded"}"""),
+        )
+
+        repo.addList("Uploaded", "", "", "ads.example\n", profileId = "fp_kids")
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("\"profile_id\":\"fp_kids\""))
+    }
+}

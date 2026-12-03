@@ -43,7 +43,7 @@ If you have looked at Pi-hole or AdGuard Home, DigitDNS covers the same ground â
 It is a fork of [HyperDNS](https://github.com/IzumiRain/HyperDNS) by HyperRAIN, maintained by [Digitrob](https://github.com/digitrob), free and open source under AGPL-3.0. Use it only on servers and networks you are allowed to operate.
 
 > [!NOTE]
-> **v5.20.1 is out.** The v5.20 line adds per-account LAN device names, automatic or manual discovery, per-range query counts, friendly names in the live log on web and Android, and 1h/24h/7d/30d/90d query windows. v5.20.1 restores the v5.18 live-log status names and sizing, with uppercase pills. See the [changelog](docs/CHANGELOG.md) for every release.
+> **v5.21.0 is out.** Filtering profiles give different people and devices different ad-blocking policies from one server. Combine custom blocklists, presets and uploaded allowlists, switch a profile into allowlist-only mode, and assign policies per account or per LAN device on web and Android. See the [changelog](docs/CHANGELOG.md) for every release.
 
 ## Why people use it
 
@@ -87,6 +87,10 @@ The DNS sink sits in front of upstream resolution and answers blocked names befo
 - **Install in one click.** A recommended base is marked, each preset shows its description, licence, warning, homepage and complete raw file, and its domain count is scanned in the background before you commit.
 - **Custom lists.** Subscribe to any hosts or Adblock URL, or upload a local file. Downloads are capped at 64 MB, uploads at 16 MB, duplicate URLs are rejected and parsing runs off the DNS hot path.
 - **Policy you control.** Enable/disable blocking, choose `0.0.0.0`, `NXDOMAIN` or `REFUSED`, set the block TTL and update interval, and keep an always-allow list that wins over every blocklist.
+- **Filtering profiles.** Named policies assigned to an account or one LAN device. A device override wins over the account policy; an account policy wins over Default. A profile can combine custom blocklists, presets, a manual allowlist and uploaded allowlists.
+- **Allowlist-only mode.** Use a profile as a closed list: only enabled allowlists are reachable, while blocklists are ignored. Useful for children, guest networks and school devices.
+- **Uploaded allowlists.** Add TXT, hosts or AdGuard `@@` files globally under Always allow or inside one filtering profile. Every source can be enabled, disabled or deleted independently.
+- **Profile-only presets.** Install a preset for one profile without adding it to Default, so different people can have genuinely different policies.
 - **Active lists first.** Enabled lists are pinned to the top under an **ACTIVE** heading and removed from their catalogue groups, so what is actually blocking is the first thing you see.
 - **Per-list lifecycle.** Toggle without deleting, update one list or all lists, refresh on the configured schedule (default 24 hours, checked every 15 minutes), delete, and see unique domains, rules, allow/skipped entries and the last update.
 - **"Why was this blocked?"** The rule tester shows the action, the matching custom rule or blocklist source, the pattern and the egress, on web and Android.
@@ -138,7 +142,8 @@ Domains marked as proxied resolve to your server. The device opens TLS to the se
 
 > The panel labels these accounts **Users**; the API and database keep the `client` resource name, so existing integrations are unchanged.
 
-- **Per-user policy:** traffic quota, reset cycle, expiry, device limit, notes and policy set.
+- **Per-user policy:** traffic quota, reset cycle, expiry, device limit, notes, filtering profile and policy set.
+- **Per-device filtering:** each LAN device can inherit the user's filtering profile, use Default, use No filtering, or override it with a custom profile.
 - **Whitelist mode by default.** Unknown source addresses are refused. Public Mode is an explicit switch, and a server-wide resolver allowlist can serve anonymous ranges.
 - **Traffic metering** through the relay, persisted every 30 seconds, with quota and expiry enforcement.
 - **Registration secret** lets a subscriber rebind their IP without an admin. The provisioning card gives you a copy-ready subscription link for Telegram or your own bot.
@@ -161,9 +166,10 @@ The optional 90-day aggregate store answers "what did this server see last week?
 
 ### The Android app
 
-The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.20.1`) and is side-loaded; it is not on Play.
+The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.21.0`) and is side-loaded; it is not on Play.
 
-- **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, relay agents, **DNS Rules (Custom Blocklist and DNS Rewrites)** under Settings, diagnostics, certificates, settings and server switching.
+- **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, **Filtering Profiles**, relay agents, **DNS Rules (Custom Blocklist and DNS Rewrites)** under Settings, diagnostics, certificates, settings and server switching.
+- **Filtering profiles on Android:** a dedicated Settings page with profile editing, blocklist/preset picks, uploaded allowlists, allowlist-only mode, account assignment and per-device overrides.
 - **Client area:** account status, IP registration, traffic and expiry, every DNS endpoint, the setup guide for your device and saved subscriptions.
 - **Phone and tablet:** bottom navigation on phones, NavigationRail at 600 dp and above, and a layout that fits without scrolling.
 - **Biometric login:** require a fingerprint, face or device PIN to open the app, with device-PIN fallback and a sign-out escape.
@@ -242,7 +248,7 @@ The subscriber portal is a private link with the account status, every DNS endpo
 You need a Linux server (1 vCPU / 1 GB is enough for personal use), root access, and one hostname whose **A record points at the server**. The panel is HTTPS-only and obtains its own Let's Encrypt certificate, so the domain is not optional for a normal install.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.20.1/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.21.0/scripts/install.sh | sudo bash
 ```
 
 The installer sets up the service, firewall, certificate, admin password and a random panel port/path, then prints the login URL. Open it, sign in, and point a device at the server's IP on port 53 (UDP and TCP).
@@ -291,7 +297,7 @@ An agent needs a public IPv4, inbound TCP **80/443**, outbound HTTPS to the hub,
 Interactive (a terminal is present, so the first-run wizard runs before the service starts):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.20.1/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.21.0/scripts/install.sh | sudo bash
 ```
 
 The wizard asks for the administrator account, the panel port and exposure, and the upstream resolvers. Nothing is written until you confirm the review screen.
@@ -425,7 +431,7 @@ docker run ... ghcr.io/digitrob/digitdns:latest \
 | Tag | Meaning |
 | :--- | :--- |
 | `latest` | Latest stable release |
-| `5.20.1` | Current release |
+| `5.21.0` | Current release |
 | `edge` | Nightly build from `main` â€” not for production |
 
 Every release also has its own immutable `vX.Y.Z` tag. See the [releases page](https://github.com/digitrob/DigitDNS/releases) for the full list.
@@ -452,7 +458,7 @@ Release binaries are Linux amd64 and arm64. Checksums are published as `checksum
 
 ```bash
 curl -fsSL -o digitdns \
-  https://github.com/digitrob/DigitDNS/releases/download/v5.20.1/digitdns-linux-amd64
+  https://github.com/digitrob/DigitDNS/releases/download/v5.21.0/digitdns-linux-amd64
 chmod +x digitdns
 sudo install -m 0755 digitdns /opt/digitdns/digitdns
 ```

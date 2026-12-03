@@ -143,3 +143,63 @@ func TestGithubRawMirror(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowlistSourceToggleControlsAllowOnlyProfile(t *testing.T) {
+	db := openFilterTestDB(t)
+	m := matcher.NewMatcher()
+	f := NewFilterService(db, m)
+
+	profile := database.FilterProfile{ID: "kid", Name: "Kid", Enabled: true, AllowOnly: true}
+	if err := db.SaveFilterProfile(profile); err != nil {
+		t.Fatalf("save profile: %v", err)
+	}
+	source, _, err := f.AddAllowlistSource("kid", "School", "", "school.example\n")
+	if err != nil {
+		t.Fatalf("add allowlist source: %v", err)
+	}
+	f.rebuild()
+
+	if action, _, _ := m.MatchDetailLowerQForProfile("school.example", 1, "kid"); action != matcher.ActionDirect {
+		t.Fatalf("enabled allowlist did not allow school.example: %v", action)
+	}
+	if action, _, _ := m.MatchDetailLowerQForProfile("other.example", 1, "kid"); action != matcher.ActionBlock {
+		t.Fatalf("allow-only profile did not block other.example: %v", action)
+	}
+
+	if err := f.SetAllowlistSourceEnabled(source.ID, false); err != nil {
+		t.Fatalf("disable allowlist source: %v", err)
+	}
+	f.rebuild()
+	if action, _, _ := m.MatchDetailLowerQForProfile("school.example", 1, "kid"); action != matcher.ActionBlock {
+		t.Fatalf("disabled allowlist still allowed school.example: %v", action)
+	}
+
+	if err := f.SetAllowlistSourceEnabled(source.ID, true); err != nil {
+		t.Fatalf("enable allowlist source: %v", err)
+	}
+	f.rebuild()
+	if action, _, _ := m.MatchDetailLowerQForProfile("school.example", 1, "kid"); action != matcher.ActionDirect {
+		t.Fatalf("re-enabled allowlist did not allow school.example: %v", action)
+	}
+}
+
+func TestAddListForProfilePreservesAllowOnly(t *testing.T) {
+	db := openFilterTestDB(t)
+	m := matcher.NewMatcher()
+	f := NewFilterService(db, m)
+
+	profile := database.FilterProfile{ID: "kid", Name: "Kid", Enabled: true, AllowOnly: true}
+	if err := db.SaveFilterProfile(profile); err != nil {
+		t.Fatalf("save profile: %v", err)
+	}
+	if _, err := f.AddListForProfile("kid", "School", "", "school.example\n", ""); err != nil {
+		t.Fatalf("add list for profile: %v", err)
+	}
+	stored, err := db.GetFilterProfile("kid")
+	if err != nil || stored == nil {
+		t.Fatalf("reload profile: %v", err)
+	}
+	if !stored.AllowOnly {
+		t.Fatal("attaching a blocklist dropped allow_only")
+	}
+}

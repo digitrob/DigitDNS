@@ -795,6 +795,7 @@
     <string name="settings_ipv6">IPv6</string>
     <string name="settings_history">Traffic History</string>
     <string name="settings_ad_blocking">Ad Blocking</string>
+    <string name="settings_filtering_rules">Filtering Profiles</string>
     <string name="settings_import">Import Config</string>
     <string name="settings_adguard_upstream_import">AdGuard Upstream List Import</string>
     <string name="history_settings_title">Traffic History</string>

@@ -140,3 +140,70 @@ class ClientsApiTest {
         assertEquals("/clients/x/actions/regenerate-uuid", server.takeRequest().path)
     }
 }
+
+class ClientFilteringProfileApiTest {
+    private lateinit var server: MockWebServer
+    private lateinit var repo: ClientsRepository
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+        val client = OkHttpClient.Builder().addInterceptor(ApiExceptionInterceptor(Reachability())).build()
+        val api = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ClientsApi::class.java)
+        repo = ClientsRepository(api)
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    @Test
+    fun clientProfileAndDeviceOverrideRoundTrip() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"id":"c1","name":"Home","filter_profile_id":"fp_kids","device_profiles":{"192.168.1.5":"none"}}""",
+            ),
+        )
+        val client = repo.get("c1")
+        assertEquals("fp_kids", client.filterProfileId)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
+        repo.setDeviceProfile("c1", "192.168.1.5", "fp_kids")
+        val request = server.takeRequest()
+        assertEquals("/clients/c1/devices/profile", request.path)
+        assertEquals("""{"ip":"192.168.1.5","profile":"fp_kids"}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun createAndPatchCarryTheAccountProfile() = runTest {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"id":"c1","name":"Home","filter_profile_id":"fp_kids"}"""))
+        repo.create(ClientCreateRequest(name = "Home", filterProfileId = "fp_kids"))
+        assertTrue(server.takeRequest().body.readUtf8().contains("\"filter_profile_id\":\"fp_kids\""))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id":"c1","name":"Home","filter_profile_id":"none"}"""))
+        repo.update("c1", ClientUpdateRequest(filterProfileId = "none"))
+        assertEquals(
+            """{"filter_profile_id":"none"}""",
+            server.takeRequest().body.readUtf8(),
+        )
+    }
+
+    @Test
+    fun devicesParseTheProfileOverride() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"id":"c1","name":"Home","range":"24h","tracking":"auto","eligible":true,
+                    "devices":[{"ip":"192.168.1.5","name":"Tablet","queries":4,"profile":"fp_kids"}]}""",
+            ),
+        )
+        val devices = repo.devices("c1", "24h")
+        assertEquals("fp_kids", devices.devices.single().profile)
+    }
+}

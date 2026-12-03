@@ -297,6 +297,8 @@ type v3ClientDTO struct {
 	DeviceTrackingMode string            `json:"device_tracking_mode"`
 	DeviceEligible     bool              `json:"device_eligible"`
 	DeviceNames        map[string]string `json:"device_names,omitempty"`
+	DeviceProfiles     map[string]string `json:"device_profiles,omitempty"`
+	FilterProfileID    string            `json:"filter_profile_id,omitempty"`
 	DefaultEgress      string            `json:"default_egress,omitempty"`
 	RegisterSecret     string            `json:"register_secret,omitempty"`
 	TotalQueries       uint64            `json:"total_queries"`
@@ -323,6 +325,8 @@ func v3ViewToDTO(c service.ClientView) v3ClientDTO {
 		DeviceTrackingMode: c.DeviceTrackingMode,
 		DeviceEligible:     c.DeviceEligible,
 		DeviceNames:        c.DeviceNames,
+		DeviceProfiles:     c.DeviceProfiles,
+		FilterProfileID:    c.FilterProfileID,
 		DefaultEgress:      c.DefaultEgress,
 		RegisterSecret:     c.RegisterSecret,
 		TotalQueries:       c.TotalQueries,
@@ -431,12 +435,18 @@ func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
 			Note            string     `json:"note"`
 			MaxDevices      int        `json:"max_devices"`
 			DeviceTracking  string     `json:"device_tracking"`
+			FilterProfileID string     `json:"filter_profile_id"`
 		}
 		if !decodeStrict(w, r, &req) {
 			return
 		}
 		if strings.TrimSpace(req.DisplayName) == "" {
 			writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "name is required")
+			return
+		}
+		if trimmed := strings.TrimSpace(req.FilterProfileID); trimmed != "" &&
+			a.v3Backend != nil && !a.v3Backend.FilterProfileExists(trimmed) {
+			writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "Filtering profile not found")
 			return
 		}
 		// API 3.1: an absolute expiry wins over validity_days, mirroring the
@@ -457,6 +467,7 @@ func (a *API) handleV3Clients(w http.ResponseWriter, r *http.Request) {
 			CustomPolicies:    req.PolicyIDs,
 			MaxDevices:        req.MaxDevices,
 			DeviceTracking:    req.DeviceTracking,
+			FilterProfileID:   req.FilterProfileID,
 			DefaultEgress:     req.DefaultEgress,
 		})
 		if err != nil {
@@ -540,12 +551,46 @@ func (a *API) handleV3ClientDeviceName(w http.ResponseWriter, r *http.Request, c
 	})
 }
 
+// handleV3ClientDeviceProfile sets or clears one LAN device's filtering-profile
+// override. Empty profile restores inheritance from the account.
+func (a *API) handleV3ClientDeviceProfile(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	var req struct {
+		IP      string `json:"ip"`
+		Profile string `json:"profile"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	if trimmed := strings.TrimSpace(req.Profile); trimmed != "" &&
+		a.v3Backend != nil && !a.v3Backend.FilterProfileExists(trimmed) {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "Filtering profile not found")
+		return
+	}
+	client, err := a.clients.SetDeviceProfile(clientID, req.IP, req.Profile)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"client":  v3ViewToDTO(a.clients.ViewClient(client)),
+	})
+}
+
 func (a *API) handleV3ClientItem(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v3/clients/")
 	rest = strings.TrimSpace(strings.TrimSuffix(rest, "/"))
 
 	if clientID, ok := strings.CutSuffix(rest, "/devices/name"); ok {
 		a.handleV3ClientDeviceName(w, r, clientID)
+		return
+	}
+	if clientID, ok := strings.CutSuffix(rest, "/devices/profile"); ok {
+		a.handleV3ClientDeviceProfile(w, r, clientID)
 		return
 	}
 	if clientID, ok := strings.CutSuffix(rest, "/devices"); ok {
@@ -575,6 +620,11 @@ func (a *API) handleV3ClientItem(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPatch, http.MethodPut:
 		var req v3PatchRequest
 		if !decodeStrict(w, r, &req) {
+			return
+		}
+		if req.FilterProfileID != nil && a.v3Backend != nil &&
+			!a.v3Backend.FilterProfileExists(*req.FilterProfileID) {
+			writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", "Filtering profile not found")
 			return
 		}
 		updated, err := a.clients.UpdateClient(id, req.toService())
@@ -616,6 +666,7 @@ type v3PatchRequest struct {
 	ExpiresAt       *time.Time `json:"expires_at"`
 	MaxDevices      *int       `json:"max_devices"`
 	DeviceTracking  *string    `json:"device_tracking"`
+	FilterProfileID *string    `json:"filter_profile_id"`
 	DefaultEgress   *string    `json:"default_egress"`
 }
 
@@ -653,6 +704,9 @@ func (p v3PatchRequest) toService() service.UpdateClientRequest {
 	}
 	if p.DeviceTracking != nil {
 		req.DeviceTracking = p.DeviceTracking
+	}
+	if p.FilterProfileID != nil {
+		req.FilterProfileID = p.FilterProfileID
 	}
 	if p.DefaultEgress != nil {
 		req.DefaultEgress = p.DefaultEgress

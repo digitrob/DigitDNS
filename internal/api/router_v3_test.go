@@ -1188,6 +1188,22 @@ func (f *fakeV3Backend) AddFilteringList(r *http.Request) (map[string]any, error
 func (f *fakeV3Backend) FilteringListItem(r *http.Request, rest string) (map[string]any, error) {
 	return map[string]any{"success": true, "rest": rest, "method": r.Method}, nil
 }
+func (f *fakeV3Backend) FilteringProfiles(r *http.Request) (map[string]any, error) {
+	return map[string]any{"profiles": []any{}, "lists": []any{}, "presets": []any{}}, nil
+}
+func (f *fakeV3Backend) DeleteFilteringProfile(r *http.Request) (map[string]any, error) {
+	return map[string]any{"deleted": true}, nil
+}
+func (f *fakeV3Backend) ImportFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	return map[string]any{"source": map[string]any{"id": "al_test"}}, nil
+}
+func (f *fakeV3Backend) DeleteFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	return map[string]any{"deleted": true}, nil
+}
+func (f *fakeV3Backend) ToggleFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	return map[string]any{"enabled": true}, nil
+}
+func (f *fakeV3Backend) FilterProfileExists(id string) bool { return true }
 
 func TestV3ClientDTOIncludesDefaultEgress(t *testing.T) {
 	dto := v3ViewToDTO(service.ClientView{Client: database.Client{
@@ -1222,9 +1238,18 @@ func TestV3_ClientDevicesListAndRename(t *testing.T) {
 		t.Fatalf("rename device = %d — %s", w.Code, w.Body.String())
 	}
 
+	w = v3Request(mux, http.MethodPost, "/api/v3/clients/"+client.ID+"/devices/profile", key,
+		map[string]any{"ip": "192.168.90.19", "profile": "none"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("device profile = %d — %s", w.Code, w.Body.String())
+	}
+
 	w = v3Request(mux, http.MethodGet, "/api/v3/clients/"+client.ID+"/devices?range=24h", key, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("devices = %d — %s", w.Code, w.Body.String())
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"profile":"none"`)) {
+		t.Fatalf("device profile missing from roster: %s", w.Body.String())
 	}
 	var body struct {
 		Eligible bool   `json:"eligible"`

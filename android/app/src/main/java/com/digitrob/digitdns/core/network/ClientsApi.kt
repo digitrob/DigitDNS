@@ -69,6 +69,13 @@ interface ClientsApi {
         @Path("id") id: String,
         @Body body: DeviceNameRequest,
     ): DeviceNameResponse
+
+    /** Set or clear one LAN device's filtering-profile override. */
+    @POST("clients/{id}/devices/profile")
+    suspend fun setDeviceProfile(
+        @Path("id") id: String,
+        @Body body: DeviceProfileRequest,
+    ): DeviceProfileResponse
 }
 
 @Serializable
@@ -91,6 +98,8 @@ data class ClientDto(
     @SerialName("device_tracking_mode") val deviceTrackingMode: String = "",
     @SerialName("device_eligible") val deviceEligible: Boolean = false,
     @SerialName("device_names") val deviceNames: Map<String, String> = emptyMap(),
+    @SerialName("device_profiles") val deviceProfiles: Map<String, String> = emptyMap(),
+    @SerialName("filter_profile_id") val filterProfileId: String = "",
     @SerialName("default_egress") val defaultEgress: String = "",
     @SerialName("register_secret") val registerSecret: String = "",
     @SerialName("total_queries") val totalQueries: Long = 0,
@@ -118,6 +127,7 @@ data class ClientCreateRequest(
     val note: String = "",
     @SerialName("max_devices") val maxDevices: Int = 0,
     @SerialName("device_tracking") val deviceTracking: String = "",
+    @SerialName("filter_profile_id") val filterProfileId: String = "",
     @SerialName("default_egress") val defaultEgress: String = "",
 )
 
@@ -142,6 +152,7 @@ data class ClientUpdateRequest(
     @SerialName("validity_days_add") val validityDaysAdd: Int? = null,
     @SerialName("max_devices") val maxDevices: Int? = null,
     @SerialName("device_tracking") val deviceTracking: String? = null,
+    @SerialName("filter_profile_id") val filterProfileId: String? = null,
     @SerialName("default_egress") val defaultEgress: String? = null,
 )
 
@@ -179,6 +190,7 @@ data class ClientDeviceDto(
     val ip: String = "",
     val name: String = "",
     val queries: Long = 0,
+    val profile: String = "",
 )
 
 /** The LAN-device roster for one account and range. */
@@ -204,5 +216,16 @@ data class DeviceNameRequest(
 
 @Serializable
 data class DeviceNameResponse(
+    val success: Boolean = false,
+)
+
+@Serializable
+data class DeviceProfileRequest(
+    val ip: String,
+    val profile: String,
+)
+
+@Serializable
+data class DeviceProfileResponse(
     val success: Boolean = false,
 )

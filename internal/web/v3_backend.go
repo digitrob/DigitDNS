@@ -1037,6 +1037,46 @@ func (b *v3Backend) FilteringListItem(r *http.Request, rest string) (map[string]
 	return b.delegateRequest(r2, b.ws.handleFilterListItem)
 }
 
+func (b *v3Backend) FilteringProfiles(r *http.Request) (map[string]any, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/api/filtering/profiles"
+	return b.delegateRequest(r2, b.ws.handleFilterProfiles)
+}
+
+func (b *v3Backend) DeleteFilteringProfile(r *http.Request) (map[string]any, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/api/filtering/profiles/delete"
+	return b.delegateRequest(r2, b.ws.handleFilterProfileDelete)
+}
+
+func (b *v3Backend) ImportFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/api/filtering/allowlist/import"
+	return b.delegateRequest(r2, b.ws.handleAllowlistImport)
+}
+
+func (b *v3Backend) DeleteFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/api/filtering/allowlist/delete"
+	return b.delegateRequest(r2, b.ws.handleAllowlistSourceDelete)
+}
+
+func (b *v3Backend) ToggleFilteringAllowlist(r *http.Request) (map[string]any, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/api/filtering/allowlist/toggle"
+	return b.delegateRequest(r2, b.ws.handleAllowlistSourceToggle)
+}
+
+// FilterProfileExists lets the v3 client surface validate an assignment before
+// writing it, matching the dashboard handlers.
+func (b *v3Backend) FilterProfileExists(id string) bool {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return true
+	}
+	return b.ws.filters != nil && b.ws.filters.FilterProfileExists(trimmed)
+}
+
 // delegateRequest runs a dashboard handler on the v3 caller's request and returns
 // its parsed JSON. The request body is not pre-read, which is what lets a large
 // uploaded blocklist reach the handler's own 20 MB limit.

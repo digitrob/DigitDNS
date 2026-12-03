@@ -135,6 +135,9 @@ type ClientDevice struct {
 	IP      string `json:"ip"`
 	Name    string `json:"name"`
 	Queries uint64 `json:"queries"`
+	// Profile is the LAN device's filtering-profile override; empty inherits the
+	// account's FilterProfileID.
+	Profile string `json:"profile,omitempty"`
 }
 
 // ClientDeviceList is the resolved LAN roster for one account and one range.
@@ -169,6 +172,7 @@ func (s *ClientService) DescribeClientDevices(c *database.Client, top aggregate.
 		return out
 	}
 	names := c.DeviceNames
+	profiles := c.DeviceProfiles
 	observed := map[string]uint64{}
 	if !unavailable {
 		for _, item := range top.Items {
@@ -184,17 +188,17 @@ func (s *ClientService) DescribeClientDevices(c *database.Client, top aggregate.
 	if out.Tracking == DeviceTrackingAuto {
 		for ip, count := range observed {
 			if _, named := names[ip]; !named {
-				out.Devices = append(out.Devices, ClientDevice{IP: ip, Queries: count})
+				out.Devices = append(out.Devices, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip]})
 			}
 		}
 	}
 	for ip, name := range names {
-		out.Devices = append(out.Devices, ClientDevice{IP: ip, Name: name, Queries: observed[ip]})
+		out.Devices = append(out.Devices, ClientDevice{IP: ip, Name: name, Queries: observed[ip], Profile: profiles[ip]})
 	}
 	if out.Tracking == DeviceTrackingManual {
 		for ip, count := range observed {
 			if _, named := names[ip]; !named {
-				out.Seen = append(out.Seen, ClientDevice{IP: ip, Queries: count})
+				out.Seen = append(out.Seen, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip]})
 			}
 		}
 	}
@@ -254,6 +258,42 @@ func (s *ClientService) DeviceCountsByClient(top aggregate.Top) map[string]int {
 		counts[owner.ID]++
 	}
 	return counts
+}
+
+// SetDeviceProfile assigns or clears a filtering-profile override for one LAN
+// device. Empty profile restores inheritance from the account.
+func (s *ClientService) SetDeviceProfile(id, ip, profile string) (*database.Client, error) {
+	ip = strings.TrimSpace(ip)
+	if net.ParseIP(ip) == nil || strings.Contains(ip, "/") {
+		return nil, fmt.Errorf("device address must be a host IP")
+	}
+	profile = strings.TrimSpace(profile)
+	var out *database.Client
+	_, err := s.db.UpdateClient(id, func(c *database.Client) error {
+		out = c
+		if !deviceCovered(c.AllowedIPs, ip) {
+			return fmt.Errorf("device %s is not covered by this account's allowed ranges", ip)
+		}
+		if profile == "" {
+			if c.DeviceProfiles != nil {
+				delete(c.DeviceProfiles, ip)
+				if len(c.DeviceProfiles) == 0 {
+					c.DeviceProfiles = nil
+				}
+			}
+			return nil
+		}
+		if c.DeviceProfiles == nil {
+			c.DeviceProfiles = map[string]string{}
+		}
+		c.DeviceProfiles[ip] = profile
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reloadCache()
+	return out, nil
 }
 
 func deviceCovered(allowed []string, ip string) bool {

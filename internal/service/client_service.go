@@ -120,19 +120,20 @@ func trimHostIPs(ips []string, limit int) []string {
 }
 
 type UpdateClientRequest struct {
-	Name           *string    `json:"name"`
-	UUID           *string    `json:"uuid"`
-	AllowedIP      *string    `json:"allowed_ip"`
-	AllowedIPs     *[]string  `json:"allowed_ips"`
-	TrafficLimitGB *float64   `json:"traffic_limit_gb"`
-	ExpiresAt      *time.Time `json:"expires_at"`
-	DaysToAdd      *int       `json:"days_to_add"`
-	Enabled        *bool      `json:"enabled"`
-	Note           *string    `json:"note"`
-	CustomPolicies *[]string  `json:"custom_policies"`
-	MaxDevices     *int       `json:"max_devices"`
-	DefaultEgress  *string    `json:"default_egress"`
-	DeviceTracking *string    `json:"device_tracking"`
+	Name            *string    `json:"name"`
+	UUID            *string    `json:"uuid"`
+	AllowedIP       *string    `json:"allowed_ip"`
+	AllowedIPs      *[]string  `json:"allowed_ips"`
+	TrafficLimitGB  *float64   `json:"traffic_limit_gb"`
+	ExpiresAt       *time.Time `json:"expires_at"`
+	DaysToAdd       *int       `json:"days_to_add"`
+	Enabled         *bool      `json:"enabled"`
+	Note            *string    `json:"note"`
+	CustomPolicies  *[]string  `json:"custom_policies"`
+	MaxDevices      *int       `json:"max_devices"`
+	DefaultEgress   *string    `json:"default_egress"`
+	DeviceTracking  *string    `json:"device_tracking"`
+	FilterProfileID *string    `json:"filter_profile_id"`
 
 	// TrafficResetCycle is "", "daily", "weekly" or "monthly". Switching a cycle on
 	// anchors it at the moment of the request, so the first rollover is a whole
@@ -619,11 +620,12 @@ type CreateClientRequest struct {
 	TrafficLimitGB    float64
 	TrafficResetCycle string
 
-	Note           string
-	CustomPolicies []string
-	MaxDevices     int
-	DefaultEgress  string
-	DeviceTracking string
+	Note            string
+	CustomPolicies  []string
+	MaxDevices      int
+	DefaultEgress   string
+	DeviceTracking  string
+	FilterProfileID string
 }
 
 // ProvisionClient creates a subscriber account from a full plan in a single write.
@@ -712,20 +714,21 @@ func (s *ClientService) ProvisionClient(req CreateClientRequest) (*database.Clie
 	}
 
 	client := database.Client{
-		ID:             id,
-		UUID:           database.GenerateUUID(),
-		Name:           req.Name,
-		Token:          token,
-		AllowedIPs:     ips,
-		TrafficLimitGB: req.TrafficLimitGB,
-		ExpiresAt:      expiresAt,
-		CreatedAt:      now,
-		Enabled:        true,
-		Note:           req.Note,
-		CustomPolicies: policies,
-		MaxDevices:     database.NormalizeMaxDevices(req.MaxDevices),
-		DefaultEgress:  strings.TrimSpace(req.DefaultEgress),
-		DeviceTracking: func() string { mode, _ := NormalizeDeviceTracking(req.DeviceTracking); return mode }(),
+		ID:              id,
+		UUID:            database.GenerateUUID(),
+		Name:            req.Name,
+		Token:           token,
+		AllowedIPs:      ips,
+		TrafficLimitGB:  req.TrafficLimitGB,
+		ExpiresAt:       expiresAt,
+		CreatedAt:       now,
+		Enabled:         true,
+		Note:            req.Note,
+		CustomPolicies:  policies,
+		MaxDevices:      database.NormalizeMaxDevices(req.MaxDevices),
+		DefaultEgress:   strings.TrimSpace(req.DefaultEgress),
+		DeviceTracking:  func() string { mode, _ := NormalizeDeviceTracking(req.DeviceTracking); return mode }(),
+		FilterProfileID: strings.TrimSpace(req.FilterProfileID),
 
 		RegisterSecret: registerSecret,
 
@@ -840,6 +843,9 @@ func (s *ClientService) UpdateClient(id string, req UpdateClientRequest) (*datab
 				return fmt.Errorf("device_tracking must be off, auto or manual")
 			}
 			client.DeviceTracking = mode
+		}
+		if req.FilterProfileID != nil {
+			client.FilterProfileID = strings.TrimSpace(*req.FilterProfileID)
 		}
 		if req.MaxDevices != nil {
 			// Clamp on write so a stored record is always in range; the registration

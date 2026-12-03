@@ -197,15 +197,25 @@ func (rs *ruleSet) size() int {
 // under mu and publish a whole new snapshot, so the query path never takes a
 // lock: it loads the current pointer once and works from it.
 type matcherSnapshot struct {
-	direct        *ruleSet
-	realtime      *ruleSet
-	blocked       *ruleSet
-	proxied       *ruleSet
-	manualDirect  *ruleSet
-	manualBlocked *ruleSet
-	manualProxied *ruleSet
-	customRecords map[string]string // domain -> IP override
-	blockIndex    *blocklist.Index
+	direct         *ruleSet
+	realtime       *ruleSet
+	blocked        *ruleSet
+	proxied        *ruleSet
+	manualDirect   *ruleSet
+	manualBlocked  *ruleSet
+	manualProxied  *ruleSet
+	customRecords  map[string]string // domain -> IP override
+	blockIndex     *blocklist.Index
+	filterProfiles map[string]FilterProfileIndex
+}
+
+// FilterProfileIndex is one non-default filtering policy: the per-list indexes
+// it consults plus its allow indexes. The Default profile keeps using the single
+// merged blockIndex, so existing installs pay exactly what they did before.
+type FilterProfileIndex struct {
+	Lists     []*blocklist.Index
+	Allow     []*blocklist.Index
+	AllowOnly bool
 }
 
 // Matcher resolves a domain to an action against four indexed rule sets. Reads
@@ -239,8 +249,10 @@ type Matcher struct {
 
 	// blockIndex is the compiled adblock-list snapshot. It is immutable and
 	// swapped whole by the filter service, so the read path never waits on a
-	// download or a parse.
-	blockIndex *blocklist.Index
+	// download or a parse. filterProfiles holds the non-default policies, which
+	// share the same per-list indexes rather than duplicating merged maps.
+	blockIndex     *blocklist.Index
+	filterProfiles map[string]FilterProfileIndex
 
 	// verdicts caches matchDetailLower per published snapshot.
 	verdicts atomic.Pointer[matcherVerdicts]
@@ -269,8 +281,9 @@ type matcherVerdicts struct {
 // verdict for one name differ between A and HTTPS, so a name-only key would
 // serve the wrong action to one of them.
 type verdictKey struct {
-	name  string
-	qtype uint16
+	name    string
+	qtype   uint16
+	profile string
 }
 
 func (m *Matcher) verdictsFor(snap *matcherSnapshot) *matcherVerdicts {
@@ -282,14 +295,14 @@ func (m *Matcher) verdictsFor(snap *matcherSnapshot) *matcherVerdicts {
 	return next
 }
 
-func (c *matcherVerdicts) get(d string, qtype uint16) (matcherVerdict, bool) {
+func (c *matcherVerdicts) get(d string, qtype uint16, profile string) (matcherVerdict, bool) {
 	c.mu.RLock()
-	v, ok := c.entries[verdictKey{name: d, qtype: qtype}]
+	v, ok := c.entries[verdictKey{name: d, qtype: qtype, profile: profile}]
 	c.mu.RUnlock()
 	return v, ok
 }
 
-func (c *matcherVerdicts) put(d string, qtype uint16, v matcherVerdict) {
+func (c *matcherVerdicts) put(d string, qtype uint16, profile string, v matcherVerdict) {
 	c.mu.Lock()
 	if len(c.entries) >= matcherVerdictCap {
 		c.entries = make(map[verdictKey]matcherVerdict, 256)
@@ -353,15 +366,16 @@ func (m *Matcher) rebuildLocked() {
 // every writer replaces them with a new value rather than mutating them.
 func (m *Matcher) publishLocked() {
 	m.snapshot.Store(&matcherSnapshot{
-		direct:        m.direct,
-		realtime:      m.realtime,
-		blocked:       m.blocked,
-		proxied:       m.proxied,
-		manualDirect:  m.manualDirect,
-		manualBlocked: m.manualBlocked,
-		manualProxied: m.manualProxied,
-		customRecords: m.customRecords,
-		blockIndex:    m.blockIndex,
+		direct:         m.direct,
+		realtime:       m.realtime,
+		blocked:        m.blocked,
+		proxied:        m.proxied,
+		manualDirect:   m.manualDirect,
+		manualBlocked:  m.manualBlocked,
+		manualProxied:  m.manualProxied,
+		customRecords:  m.customRecords,
+		blockIndex:     m.blockIndex,
+		filterProfiles: m.filterProfiles,
 	})
 }
 
@@ -515,6 +529,13 @@ func (m *Matcher) MatchDetailLowerQ(d string, qtype uint16) (Action, string, str
 	return m.matchDetailLower(d, qtype)
 }
 
+// MatchDetailLowerQForProfile resolves one name for a specific filtering
+// profile. Empty or "default" uses the existing merged index; unknown ids fall
+// back to Default so a deleted profile cannot disable a client's protection.
+func (m *Matcher) MatchDetailLowerQForProfile(d string, qtype uint16, profile string) (Action, string, string) {
+	return m.matchDetailLowerFor(d, qtype, strings.TrimSpace(profile))
+}
+
 // ManualMatch reports the live-log decision for a domain, if any. The resolver
 // consults it before custom records so a manual decision cannot be shadowed by an
 // A/CNAME override; matchDetailLower and Explain consult it first as well.
@@ -594,35 +615,94 @@ func (s *matcherSnapshot) lookupManual(d string) (Action, string, string, bool) 
 }
 
 func (m *Matcher) matchDetailLower(d string, qtype uint16) (Action, string, string) {
+	return m.matchDetailLowerFor(d, qtype, "")
+}
+
+func (m *Matcher) matchDetailLowerFor(d string, qtype uint16, profile string) (Action, string, string) {
 	if d == "" {
 		return ActionDirect, "Direct", ""
 	}
-
 	snap := m.snapshot.Load()
 	if snap == nil {
 		return ActionDirect, "Direct", ""
 	}
-
-	// The verdict for a name is deterministic for a published snapshot, and a
-	// snapshot is replaced whole on every rule or list change. Caching the final
-	// answer therefore skips the blocklist suffix walk for repeat traffic without
-	// ever serving a stale policy: the cache is keyed by the snapshot pointer.
 	cache := m.verdictsFor(snap)
-	if verdict, ok := cache.get(d, qtype); ok {
-		return verdict.action, verdict.rule, verdict.pattern
+	if v, ok := cache.get(d, qtype, profile); ok {
+		return v.action, v.rule, v.pattern
 	}
-	action, rule, pattern := matchDetailSnap(snap, d, qtype)
-	cache.put(d, qtype, matcherVerdict{action: action, rule: rule, pattern: pattern})
+	action, rule, pattern := matchDetailSnap(snap, d, qtype, profile)
+	cache.put(d, qtype, profile, matcherVerdict{action: action, rule: rule, pattern: pattern})
 	return action, rule, pattern
 }
 
+// blockMatch consults the effective profile. Default keeps the single merged
+// index; a non-default profile checks its allow indexes, then each selected list.
+func (snap *matcherSnapshot) blockMatch(profile, d string, qtype uint16) (bool, string, string) {
+	if profile == "" || profile == "default" {
+		if snap.blockIndex == nil {
+			return false, "", ""
+		}
+		return snap.blockIndex.MatchNormalizedQ(d, qtype)
+	}
+	p, ok := snap.filterProfiles[profile]
+	if !ok {
+		if snap.blockIndex == nil {
+			return false, "", ""
+		}
+		return snap.blockIndex.MatchNormalizedQ(d, qtype)
+	}
+	for _, allow := range p.Allow {
+		if _, _, matched := allow.AllowMatchNormalizedQ(d, qtype); matched {
+			return false, "", ""
+		}
+	}
+	for _, list := range p.Lists {
+		if _, _, matched := list.AllowMatchNormalizedQ(d, qtype); matched {
+			return false, "", ""
+		}
+		if blocked, source, pattern := list.BlockMatchNormalizedQ(d, qtype); blocked {
+			return true, source, pattern
+		}
+	}
+	return false, "", ""
+}
+
+// allowOnlyDecision reports whether a profile is in allowlist-only mode and,
+// when it is, whether this name is allowed. An unknown or Default profile is
+// never closed.
+func (snap *matcherSnapshot) allowOnlyDecision(profile, d string, qtype uint16) (closed, allowed bool) {
+	if profile == "" || profile == "default" {
+		return false, false
+	}
+	p, ok := snap.filterProfiles[profile]
+	if !ok || !p.AllowOnly {
+		return false, false
+	}
+	for _, allow := range p.Allow {
+		if _, _, matched := allow.AllowMatchNormalizedQ(d, qtype); matched {
+			return true, true
+		}
+	}
+	return true, false
+}
+
 // matchDetailSnap is the uncached precedence walk.
-func matchDetailSnap(snap *matcherSnapshot, d string, qtype uint16) (Action, string, string) {
+func matchDetailSnap(snap *matcherSnapshot, d string, qtype uint16, profile string) (Action, string, string) {
 	// The live-log decision is the operator's most specific statement of intent.
 	// It outranks custom records, blocklists, forced-direct rules and every
 	// custom list, including a broader wildcard in a lower tier.
 	if action, rule, pattern, ok := snap.lookupManual(d); ok {
 		return action, rule, pattern
+	}
+
+	// A profile in allowlist-only mode is a closed list. Nothing outside the
+	// global/profile allowlist is reachable, and allowlisted names bypass every
+	// blocklist and custom routing rule. Manual live-log decisions above still win.
+	if closed, allowed := snap.allowOnlyDecision(profile, d, qtype); closed {
+		if allowed {
+			return ActionDirect, "Allowlist", ""
+		}
+		return ActionBlock, "Profile allowlist", ""
 	}
 
 	// Precedence: the operator's whitelist, then blocks, then the forced-direct
@@ -640,7 +720,7 @@ func matchDetailSnap(snap *matcherSnapshot, d string, qtype uint16) (Action, str
 	// List blocks sit below the operator's own rules. A list exception returns
 	// blocked=false here, so it can suppress a list block without overriding an
 	// explicit Custom Block above or a proxy rule below.
-	if blocked, source, pattern := snap.blockIndex.MatchNormalizedQ(d, qtype); blocked {
+	if blocked, source, pattern := snap.blockMatch(profile, d, qtype); blocked {
 		return ActionBlock, "Blocklist: " + source, pattern
 	}
 	if name, pattern, ok := snap.realtime.lookupPattern(d); ok {
@@ -763,7 +843,7 @@ func (m *Matcher) ExplainQ(domain string, qtype uint16) Explanation {
 	// Resolve the action with the same walk the resolver uses. A competing
 	// instruction must never change the verdict shown to the operator; it is
 	// reported in Matches instead.
-	ruleAction, ruleName, rulePattern := matchDetailSnap(snap, d, qtype)
+	ruleAction, ruleName, rulePattern := matchDetailSnap(snap, d, qtype, "")
 	action, rule, pattern, source := ruleAction.String(), ruleName, rulePattern, "default"
 	if _, _, _, manualHit := snap.lookupManual(d); manualHit {
 		source = "manual"
@@ -922,8 +1002,16 @@ func (m *Matcher) setCustomRulesLocked(customProxied, customBlocked, customDirec
 // SetBlockIndex publishes a compiled blocklist snapshot. The index is immutable;
 // rebuilding happens off the query path and this pointer swap is the only write.
 func (m *Matcher) SetBlockIndex(index *blocklist.Index) {
+	m.SetFilterIndexes(index, nil)
+}
+
+// SetFilterIndexes publishes the Default merged index plus the non-default
+// profiles. The profile map is immutable after publication; the filter service
+// replaces it whole on every blocklist/profile rebuild.
+func (m *Matcher) SetFilterIndexes(index *blocklist.Index, profiles map[string]FilterProfileIndex) {
 	m.mu.Lock()
 	m.blockIndex = index
+	m.filterProfiles = profiles
 	m.publishLocked()
 	m.mu.Unlock()
 }

@@ -98,8 +98,10 @@ type encClient struct {
 	// stored in the clear beside the quota counters. 0 reads as the default of 1.
 	MaxDevices int `json:"max_devices,omitempty"`
 
-	DeviceTracking string `json:"device_tracking,omitempty"`
-	DeviceNamesEnc string `json:"device_names_enc,omitempty"`
+	DeviceTracking    string `json:"device_tracking,omitempty"`
+	DeviceNamesEnc    string `json:"device_names_enc,omitempty"`
+	FilterProfileID   string `json:"filter_profile_id,omitempty"`
+	DeviceProfilesEnc string `json:"device_profiles_enc,omitempty"`
 }
 
 // plainToken returns the plaintext subscription token of a stored record,
@@ -210,6 +212,17 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 			return nil, fmt.Errorf("could not encrypt the device names of client %q: %w", c.ID, err)
 		}
 	}
+	deviceProfilesEnc := ""
+	if len(c.DeviceProfiles) > 0 {
+		raw, err := json.Marshal(c.DeviceProfiles)
+		if err != nil {
+			return nil, fmt.Errorf("could not encode the device profiles of client %q: %w", c.ID, err)
+		}
+		deviceProfilesEnc, err = db.cipher.EncryptString(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("could not encrypt the device profiles of client %q: %w", c.ID, err)
+		}
+	}
 
 	enc := encClient{
 		ID:                c.ID,
@@ -237,6 +250,8 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 		MaxDevices:            c.MaxDevices,
 		DeviceTracking:        c.DeviceTracking,
 		DeviceNamesEnc:        deviceNamesEnc,
+		FilterProfileID:       c.FilterProfileID,
+		DeviceProfilesEnc:     deviceProfilesEnc,
 	}
 
 	return json.Marshal(enc)
@@ -299,6 +314,15 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 	if len(deviceNames) == 0 {
 		deviceNames = nil
 	}
+	deviceProfiles := map[string]string{}
+	if enc.DeviceProfilesEnc != "" {
+		if plain, err := db.cipher.DecryptString(enc.DeviceProfilesEnc); err == nil {
+			_ = json.Unmarshal([]byte(plain), &deviceProfiles)
+		}
+	}
+	if len(deviceProfiles) == 0 {
+		deviceProfiles = nil
+	}
 
 	return &Client{
 		ID:               enc.ID,
@@ -325,6 +349,8 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 		MaxDevices:            enc.MaxDevices,
 		DeviceTracking:        enc.DeviceTracking,
 		DeviceNames:           deviceNames,
+		FilterProfileID:       enc.FilterProfileID,
+		DeviceProfiles:        deviceProfiles,
 	}, nil
 }
 

@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -170,9 +171,8 @@ fun ClientDetailDialog(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
-        // The title and the Save/Cancel row stay pinned; only the form body
-        // scrolls inside the space left over. The whole-card scroll used to put
-        // the footer below the fold on a phone.
+        // The title and the Save/Cancel row stay pinned; the form body is bounded
+        // to the space left over and scrolls inside it.
         scrollable = false,
     )
 
@@ -237,7 +237,7 @@ private fun ClientDetailBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (!loaded || state.isLoading) {
@@ -322,6 +322,7 @@ private fun UuidEditorDialog(
 }
 
 /** The editable fields. Split out so the popup body stays readable. */
+@Suppress("LongMethod")
 @Composable
 internal fun ClientForm(
     state: ClientDetailUiState,
@@ -390,6 +391,13 @@ internal fun ClientForm(
         eligible = state.client?.deviceEligible == true,
         onChange = viewModel::onDeviceTrackingChange,
     )
+    if (!state.isCreate) {
+        ClientFilterProfileField(
+            value = state.filterProfileId,
+            profiles = state.filterProfiles,
+            onChange = viewModel::onFilterProfileChange,
+        )
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -404,6 +412,50 @@ internal fun ClientForm(
             onSelect = viewModel::onResetCycleChange,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/** The account-level filtering policy, mirroring the web Edit User selector. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClientFilterProfileField(
+    value: String,
+    profiles: List<com.digitrob.digitdns.core.network.FilterProfileDto>,
+    onChange: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val options = buildList {
+        add("default" to "Default (all enabled blocklists)")
+        add("none" to "No filtering")
+        profiles.filterNot { it.builtin }.forEach { add(it.id to it.name) }
+    }
+    val selected = options.firstOrNull { it.first == value }?.second
+        ?: if (value.isBlank()) "Default (all enabled blocklists)" else "$value (unavailable)"
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+    ) {
+        OutlinedTextField(
+            value = selected,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Filtering profile") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.menuAnchor().fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(DigitDnsTheme.colors.bgCard),
+        ) {
+            options.forEach { (id, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { expanded = false; onChange(id) },
+                )
+            }
+        }
     }
 }
 

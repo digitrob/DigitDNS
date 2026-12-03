@@ -1291,6 +1291,16 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 		}
 	}
 
+	// The effective adblock policy for this source address: an explicit LAN
+	// device override wins over the account profile; both fall back to Default.
+	filterProfile := ""
+	if activeClient != nil {
+		filterProfile = activeClient.FilterProfileID
+		if p := activeClient.DeviceProfiles[clientIP]; p != "" {
+			filterProfile = p
+		}
+	}
+
 	// An account that has spent its traffic allowance is refused, not disabled:
 	// disabling would need an operator to re-enable it by hand after a top-up,
 	// while a refusal clears itself the moment the limit is raised or the counter
@@ -1334,7 +1344,7 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 		if manualHit {
 			action, ruleName, matchedPattern = manualAction, manualRule, manualPattern
 		} else {
-			action, ruleName, matchedPattern = h.matcher.MatchDetailLowerQ(domain, q.Qtype)
+			action, ruleName, matchedPattern = h.matcher.MatchDetailLowerQForProfile(domain, q.Qtype, filterProfile)
 		}
 	}
 	// The address families a PROXY answer owns. A rewrite for TXT, MX or CNAME
@@ -1420,10 +1430,9 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 		}
 	}
 
-	// 4. Rule matcher. Every client is matched against the same admin-wide
-	// rules: the per-client policy lists a stored account may still carry are
-	// inert in this build. The action was resolved above so the custom-record
-	// step could see it; nothing is matched twice here.
+	// 4. Rule matcher. The action above already used the effective filtering
+	// profile (device override, account, or Default), so the custom-record step
+	// and this switch see the same verdict; nothing is matched twice here.
 	switch action {
 	case matcher.ActionBlock:
 		m := new(dns.Msg)

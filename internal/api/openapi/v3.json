@@ -636,6 +636,17 @@
           "default_egress": {
             "type": "string",
             "description": "Fallback exit when no domain override or service default applies: \"\" for This Server, an agent ID, or \"egress:<id>\"."
+          },
+          "filter_profile_id": {
+            "type": "string",
+            "description": "Account-level filtering profile ID. Empty or default uses the Default policy."
+          },
+          "device_profiles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "LAN-device filtering-profile overrides keyed by source IP."
           }
         }
       },
@@ -719,6 +730,10 @@
           "default_egress": {
             "type": "string",
             "description": "Fallback exit when no domain override or service default applies: \"\" for This Server, an agent ID, or \"egress:<id>\"."
+          },
+          "filter_profile_id": {
+            "type": "string",
+            "description": "Account-level filtering profile ID. Empty or default uses the Default policy."
           }
         }
       },
@@ -774,6 +789,10 @@
           "default_egress": {
             "type": "string",
             "description": "Fallback exit when no domain override or service default applies: \"\" for This Server, an agent ID, or \"egress:<id>\"."
+          },
+          "filter_profile_id": {
+            "type": "string",
+            "description": "Account-level filtering profile ID. Empty or default uses the Default policy."
           }
         }
       },
@@ -1468,6 +1487,10 @@
           "queries": {
             "type": "integer",
             "format": "int64"
+          },
+          "profile": {
+            "type": "string",
+            "description": "Per-device filtering profile override; empty inherits the account profile."
           }
         }
       },
@@ -3272,6 +3295,201 @@
         },
         "description": "Refreshes one blocklist in the background.",
         "operationId": "postFilteringListsIdUpdate"
+      }
+    },
+    "/api/v3/filtering/profiles": {
+      "get": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "List filtering profiles and the list metadata the editor needs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "description": "Filtering engine unavailable"
+          }
+        },
+        "description": "Returns built-in and custom filtering profiles together with installed lists and the preset catalogue.",
+        "operationId": "getFilteringProfiles"
+      },
+      "post": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "Create or update a filtering profile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "description": "Saves a custom filtering profile, including selected list IDs and profile-only preset IDs.",
+        "operationId": "postFilteringProfiles"
+      }
+    },
+    "/api/v3/filtering/profiles/delete": {
+      "post": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "Delete a custom filtering profile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "description": "Deletes a custom filtering profile; built-in profiles are refused.",
+        "operationId": "postFilteringProfilesDelete"
+      }
+    },
+    "/api/v3/filtering/allowlist/import": {
+      "post": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "Import an allowlist for the global policy or one profile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "description": "Parses a TXT, hosts or AdGuard allowlist and stores it as a separate source. An empty profile_id targets the global allowlist.",
+        "operationId": "postFilteringAllowlistImport"
+      }
+    },
+    "/api/v3/filtering/allowlist/delete": {
+      "post": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "Delete an imported allowlist source",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "description": "Removes one imported allowlist and its domains from the matcher.",
+        "operationId": "postFilteringAllowlistDelete"
+      }
+    },
+    "/api/v3/filtering/allowlist/toggle": {
+      "post": {
+        "tags": [
+          "filtering"
+        ],
+        "summary": "Enable or disable an imported allowlist source",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenericObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "description": "Toggles one imported allowlist. Disabled sources contribute no domains in any mode.",
+        "operationId": "postFilteringAllowlistToggle"
       }
     },
     "/api/v3/settings": {
@@ -6075,6 +6293,56 @@
         },
         "description": "Assigns a friendly name to one source address, or clears it with an empty name. The address must be covered by the account.",
         "operationId": "renameClientDevice"
+      }
+    },
+    "/api/v3/clients/{id}/devices/profile": {
+      "post": {
+        "tags": [
+          "clients"
+        ],
+        "summary": "Set or clear one LAN device's filtering profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ip": {
+                    "type": "string"
+                  },
+                  "profile": {
+                    "type": "string",
+                    "description": "Filtering profile ID; empty inherits the account policy."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "description": "Sets or clears the filtering-profile override for one named LAN device.",
+        "operationId": "postClientDeviceProfile"
       }
     }
   }

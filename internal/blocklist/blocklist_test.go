@@ -205,18 +205,21 @@ func TestInvalidOrUnsupportedRewriteModifiersAreSkippedNotBlockRules(t *testing.
 		Enabled: true,
 	}}, nil)
 
-	if stats.Skipped != 8 {
-		t.Fatalf("skipped = %d, want 8", stats.Skipped)
+	if stats.Skipped != 7 {
+		t.Fatalf("skipped = %d, want 7", stats.Skipped)
 	}
-	if idx.RuleCount() != 0 || idx.DomainCount() != 0 {
-		t.Fatalf("invalid/unsupported modifiers produced rules: rules=%d domains=%d",
+	if idx.RuleCount() != 2 || idx.DomainCount() != 1 {
+		t.Fatalf("supported denyallow rule counts: rules=%d domains=%d, want 2/1",
 			idx.RuleCount(), idx.DomainCount())
+	}
+	if blocked, _, _ := idx.MatchNormalized("denyallow.example"); !blocked {
+		t.Error("denyallow rule did not block its own domain")
 	}
 	for _, domain := range []string{
 		"empty.example", "bad-ip.example", "duplicate.example",
 		"bad-name.example",
 		"rewrite-exception.example", "client-scoped.example",
-		"client-exception.example", "denyallow.example",
+		"client-exception.example",
 	} {
 		if blocked, _, _ := idx.Match(domain); blocked {
 			t.Errorf("invalid or unsupported rule unexpectedly blocked %q", domain)

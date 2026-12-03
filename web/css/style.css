@@ -3885,6 +3885,19 @@ html[data-boot-tab] #tab-stream:not(.hidden) {
   accent-color: rgb(var(--c-cyan-500) / 1);
 }
 
+/* The edit-user card is wide enough to hold its form in two columns, so it
+ * fits the window instead of scrolling. Below the two-column breakpoint it
+ * falls back to a scrolling card for narrow screens. */
+.edit-client-panel {
+  max-width: 58rem;
+}
+/* The panel class carries overflow-y-auto as a short-viewport fallback. On a
+ * normal desktop the form fits, so let the expiry popover escape instead of
+ * being clipped by a scroll container. */
+#edit-client-modal .edit-client-panel { overflow-y: visible; }
+@media (max-width: 1023px), (max-height: 740px) {
+  #edit-client-modal .edit-client-panel { overflow-y: auto; }
+}
 /* Edit-client row 2: the expiry claim and the IP list are one decision — the plan
  * ends when everything on it expires — but the IP list is the field operators
  * actually type into, so it takes the wider share (3fr) while the read-only
@@ -5662,15 +5675,14 @@ textarea.panel-field {
  * holds the policy, the right card holds list management, so the operator can
  * change a setting and scan the catalogue without the page moving underneath. */
 #tab-filters:not(.hidden) {
-  height: calc(100vh - 9rem);
-  height: calc(100dvh - 9rem);
+  height: auto;
   min-height: 0;
 }
 .filtering-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px;
-  height: 100%;
+  height: auto;
   min-height: 0;
 }
 .filtering-settings-card,
@@ -5681,7 +5693,7 @@ textarea.panel-field {
   min-height: 0;
   padding: 14px;
 }
-.filtering-settings-card { align-self: start; max-height: 100%; overflow-y: auto; }
+.filtering-settings-card { align-self: start; max-height: none; overflow: visible; }
 
 /* The left column holds the policy card and the rule tester. The tester sits
  * directly below the settings it explains and shares their width, so it is half
@@ -5694,7 +5706,14 @@ textarea.panel-field {
   gap: 14px;
   min-height: 0;
   min-width: 0;
-  overflow-y: auto;
+  overflow-y: visible;
+}
+.filtering-right-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
 }
 .filtering-left-column > .filtering-settings-card {
   align-self: stretch;
@@ -5718,7 +5737,14 @@ textarea.panel-field {
   /* Natural height: all leftover column height belongs to the policy card. */
   flex: 0 0 auto;
 }
-.filtering-lists-card { overflow: hidden; }
+.filtering-lists-card {
+  overflow: hidden;
+  align-self: start;
+  /* The roster is a workspace of its own: cap it so the settings card can take
+   * its natural height without the catalogue stretching the whole page. */
+  height: min(72vh, 52rem);
+  max-height: 52rem;
+}
 .filtering-card-head {
   display: flex;
   align-items: center;
@@ -7070,16 +7096,81 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
   padding-top: 0.25rem;
   padding-bottom: 0.25rem;
 }
+.filtering-count-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(var(--c-slate-400));
+  background: rgb(var(--c-slate-900) / 0.8);
+  border: 1px solid rgb(var(--c-slate-800));
+  border-radius: 999px;
+  padding: 0.125rem 0.45rem;
+  white-space: nowrap;
+}
+.filtering-profile-row-editing {
+  background-color: rgb(var(--c-cyan-500) / 0.10);
+  box-shadow: 0 0 0 1px rgb(var(--c-cyan-500) / 0.45);
+}
+.filtering-profile-lists {
+  max-height: 14rem;
+  overflow-y: auto;
+  border: 1px solid rgb(var(--c-slate-800));
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: rgb(var(--c-slate-950) / 0.5);
+}
+/* The editor is a two-column card, so each list gets its own compact cap and
+ * scrolls internally instead of stretching the modal. */
+#filtering-profile-lists { max-height: 12rem; }
+#filtering-profile-presets { max-height: 11rem; }
+#filtering-profile-allowlist-sources { max-height: 9rem; }
+/* Custom blocklists inside a filtering profile use the same row rhythm as the
+ * Domains/Live-log lists: a separator between rows, a subtle zebra tint and a
+ * hover wash. The preset list is excluded because it already has preset rows. */
+#filtering-profile-lists > div {
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid rgb(var(--c-slate-800) / 0.7);
+  border-radius: 0.375rem;
+}
+#filtering-profile-lists > div:last-child { border-bottom: 0; }
+#filtering-profile-lists > div:nth-child(even) {
+  background-color: rgb(var(--c-slate-400) / 0.055);
+}
+#filtering-profile-lists > div:hover {
+  background-color: rgb(var(--c-slate-400) / 0.12);
+}
+/* The allowlist-mode explanation changes text without changing the card height. */
+.allow-only-note {
+  min-height: 2.25rem;
+  max-height: 2.25rem;
+  overflow-y: auto;
+  line-height: 1.1;
+}
+.device-modal-panel { max-width: 60rem; }
 /* The LAN-device card borrows the Domains table look, but it lives in a modal
  * that can be narrower than its four columns. This floor makes the wrapper
  * scroll instead of crushing the name input. */
-.device-modal-panel { max-width: 60rem; }
-.device-table { min-width: 46rem; }
+.device-table { min-width: 52rem; }
 /* Fixed column widths in the wide device card: the friendly-name field gets the
  * remaining space, while the address and query columns stay readable even for
  * long IPv6 addresses and large counts. */
+/* The filtering-profile select is narrow, and the native arrow sat hard
+ * against the cell border. Draw the chevron ourselves so its distance from the
+ * edge is explicit and stable across browsers. */
+.device-table .device-col-profile select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 2rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.7rem 0.7rem;
+}
 .device-table .device-col-name { width: auto; }
 .device-table .device-col-ip { width: 12rem; }
-.device-table .device-col-queries { width: 8.5rem; }
-.device-table .device-col-actions { width: 7rem; }
+.device-table .device-col-queries { width: 7.5rem; }
+.device-table .device-col-profile { width: 16rem; }
+.device-table .device-col-actions { width: 6.5rem; }
 .device-table .device-name-text { overflow-wrap: anywhere; }

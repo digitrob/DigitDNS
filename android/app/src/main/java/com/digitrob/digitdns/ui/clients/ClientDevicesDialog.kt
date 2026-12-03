@@ -1,6 +1,7 @@
 package com.digitrob.digitdns.ui.clients
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,8 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +29,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,9 +59,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.core.network.ClientDeviceDto
+import com.digitrob.digitdns.core.network.FilterProfileDto
 import com.digitrob.digitdns.domain.model.HistoryRange
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
+import com.digitrob.digitdns.ui.components.PanelRowDefaults
 import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
 import com.digitrob.digitdns.ui.components.showPanelToast
@@ -177,11 +184,15 @@ fun ClientDevicesDialog(
                                     items(state.devices, key = { it.ip }) { device ->
                                         DeviceRow(
                                             device = device,
+                                            profiles = state.profiles,
                                             approximate = state.approximate,
                                             unavailable = state.unavailable,
                                             saving = state.savingIp == device.ip,
-                                            onSetName = { name -> viewModel.setName(device.ip, name) },
-                                            onRemove = { viewModel.setName(device.ip, "") },
+                                            handlers = DeviceRowHandlers(
+                                                onSetName = { name -> viewModel.setName(device.ip, name) },
+                                                onRemove = { viewModel.setName(device.ip, "") },
+                                                onSetProfile = { profile -> viewModel.setProfile(device.ip, profile) },
+                                            ),
                                         )
                                     }
                                 }
@@ -314,16 +325,25 @@ private fun EmptyDeviceNotice(text: String) {
     )
 }
 
+private data class DeviceRowHandlers(
+    val onSetName: (String) -> Unit,
+    val onRemove: () -> Unit,
+    val onSetProfile: (String) -> Unit,
+)
+
 @Suppress("LongMethod")
 @Composable
 private fun DeviceRow(
     device: ClientDeviceDto,
+    profiles: List<FilterProfileDto>,
     approximate: Boolean,
     unavailable: Boolean,
     saving: Boolean,
-    onSetName: (String) -> Unit,
-    onRemove: () -> Unit,
+    handlers: DeviceRowHandlers,
 ) {
+    val onSetName = handlers.onSetName
+    val onRemove = handlers.onRemove
+    val onSetProfile = handlers.onSetProfile
     val colors = DigitDnsTheme.colors
     val named = device.name.isNotBlank()
     var editing by remember(device.ip, device.name) { mutableStateOf(false) }
@@ -334,19 +354,16 @@ private fun DeviceRow(
         confirmTitle = "Remove ${device.name.ifBlank { device.ip }}?",
         confirmText = "The device is removed from this LAN roster. If it is still visible in DNS queries it can be added again.",
         confirmLabel = "Remove",
-        // A deliberate horizontal drag, not a diagonal one made while scrolling
-        // the device list.
         threshold = 0.6f,
     ) {
         PanelCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalPadding = 8.dp,
+                .padding(horizontal = 12.dp, vertical = 3.dp)
+                .heightIn(min = PanelRowDefaults.height),
+            verticalPadding = 5.dp,
+            contentPadding = 8.dp,
             contentAlignment = Alignment.CenterStart,
-            // A named device is operator-maintained metadata, so it gets the
-            // panel's subtle accent wash; discovered-but-unnamed rows stay plain.
-            accent = if (named) colors.info else null,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -356,17 +373,18 @@ private fun DeviceRow(
                     Icons.Filled.Monitor,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     if (named && !editing) {
                         Text(
                             text = device.name,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -381,37 +399,61 @@ private fun DeviceRow(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = device.ip,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
-                            color = colors.info,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
                             modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = deviceQueryLabel(device, approximate, unavailable),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = device.ip,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                                color = colors.info,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = " · ${deviceQueryLabel(device, approximate, unavailable)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        if (profiles.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.padding(end = 8.dp),
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                Text(
+                                    text = "Filtering Option",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.offset(y = (-2).dp),
+                                )
+                                DeviceProfilePicker(
+                                    profileId = device.profile,
+                                    profiles = profiles,
+                                    enabled = !saving,
+                                    onSelect = onSetProfile,
+                                )
+                            }
+                        }
                     }
                 }
                 if (saving) {
                     Spacer(Modifier.width(4.dp))
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 }
                 if (named && !editing) {
-                    // Plain pencil, the same 18 dp glyph and 36 dp hit area the
-                    // other DigitDNS row editors use.
-                    IconButton(onClick = { editing = true }, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = { editing = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Filled.Edit,
                             contentDescription = "Rename device",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 } else {
@@ -421,13 +463,13 @@ private fun DeviceRow(
                             editing = false
                         },
                         enabled = !saving,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
                             Icons.Filled.Check,
                             contentDescription = "Save device name",
                             tint = colors.success,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     if (editing) {
@@ -436,13 +478,13 @@ private fun DeviceRow(
                                 draft = device.name
                                 editing = false
                             },
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(32.dp),
                         ) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "Cancel rename",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -450,6 +492,82 @@ private fun DeviceRow(
             }
         }
     }
+}
+
+@Composable
+private fun DeviceProfilePicker(
+    profileId: String,
+    profiles: List<FilterProfileDto>,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val label = when (profileId) {
+        "" -> "Inherit user"
+        "default" -> "Default"
+        "none" -> "No filtering"
+        else -> profiles.firstOrNull { it.id == profileId }?.name ?: "Unavailable"
+    }
+    Box {
+        Row(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                .clickable(enabled = enabled) { expanded = true }
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = "\u25BE",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(DigitDnsTheme.colors.bgCard),
+        ) {
+            DeviceProfileOption("Inherit user", profileId == "") { expanded = false; onSelect("") }
+            DeviceProfileOption("Default (all enabled blocklists)", profileId == "default") {
+                expanded = false
+                onSelect("default")
+            }
+            DeviceProfileOption("No filtering", profileId == "none") {
+                expanded = false
+                onSelect("none")
+            }
+            profiles.filterNot { it.builtin }.forEach { profile ->
+                DeviceProfileOption(
+                    label = profile.name,
+                    selected = profileId == profile.id,
+                ) {
+                    expanded = false
+                    onSelect(profile.id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceProfileOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                if (selected) "\u2713 $label" else label,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -464,8 +582,10 @@ private fun SeenDeviceRow(
     PanelCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalPadding = 8.dp,
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .heightIn(min = PanelRowDefaults.height),
+        verticalPadding = 5.dp,
+        contentPadding = 8.dp,
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -476,41 +596,32 @@ private fun SeenDeviceRow(
                 Icons.Filled.Monitor,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = "Unnamed device",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = device.ip,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
-                        color = colors.info,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = deviceQueryLabel(device, approximate, unavailable),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = "${device.ip} · ${deviceQueryLabel(device, approximate, unavailable)}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                    color = colors.info,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = onAdd, enabled = !saving) {
-                Text("Add", style = MaterialTheme.typography.labelSmall)
-            }
+            Text(
+                text = "Add",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable(enabled = !saving) { onAdd() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
         }
     }
 }

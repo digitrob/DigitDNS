@@ -131,7 +131,9 @@ fun PanelWideDialog(
     // A dialog taller than the phone would put its footer off the screen. Cap it
     // and let the existing vertical scroll carry the rest, so the Save/Cancel row
     // is always reachable.
-    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.98f).dp
+    // Leave room for the system navigation area as well as the dialog inset;
+    // 98% left the footer sitting on top of the navigation bar on phones.
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.90f).dp
     val container = if (solid) {
         colors.bgCard.compositeOver(colors.bgMain)
     } else {

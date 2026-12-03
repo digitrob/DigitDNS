@@ -35,6 +35,8 @@ data class Client(
     val deviceEligible: Boolean = false,
     /** Operator-assigned friendly names, keyed by source IP. */
     val deviceNames: Map<String, String> = emptyMap(),
+    /** Account-level filtering profile; empty or "default" uses the Default policy. */
+    val filterProfileId: String = "",
     /** Fallback exit when no domain/service rule names one; empty = this server. */
     val defaultEgress: String = "",
     val registerSecret: String,
@@ -112,6 +114,7 @@ data class Client(
             deviceTrackingMode = dto.deviceTrackingMode,
             deviceEligible = dto.deviceEligible,
             deviceNames = dto.deviceNames,
+            filterProfileId = dto.filterProfileId,
             defaultEgress = dto.defaultEgress,
             registerSecret = dto.registerSecret,
             totalQueries = dto.totalQueries,

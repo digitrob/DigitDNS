@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.network.ClientDeviceDto
+import com.digitrob.digitdns.core.network.FilterProfileDto
 import com.digitrob.digitdns.data.ClientsRepository
+import com.digitrob.digitdns.data.FilteringRepository
 import com.digitrob.digitdns.domain.model.HistoryRange
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -24,6 +26,7 @@ data class ClientDevicesUiState(
     val eligible: Boolean = false,
     val devices: List<ClientDeviceDto> = emptyList(),
     val seen: List<ClientDeviceDto> = emptyList(),
+    val profiles: List<FilterProfileDto> = emptyList(),
     val approximate: Boolean = false,
     val unavailable: Boolean = false,
     val isLoading: Boolean = false,
@@ -42,6 +45,7 @@ data class ClientDevicesUiState(
 @HiltViewModel
 class ClientDevicesViewModel @Inject constructor(
     private val repository: ClientsRepository,
+    private val filteringRepository: FilteringRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ClientDevicesUiState())
@@ -60,6 +64,7 @@ class ClientDevicesViewModel @Inject constructor(
             isLoading = true,
         )
         load()
+        loadProfiles()
     }
 
     fun setRange(range: HistoryRange) {
@@ -69,6 +74,32 @@ class ClientDevicesViewModel @Inject constructor(
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    private fun loadProfiles() {
+        viewModelScope.launch {
+            val profiles = runCatching { filteringRepository.profiles().profiles }.getOrNull()
+            if (profiles != null) {
+                _state.update { it.copy(profiles = profiles) }
+            }
+        }
+    }
+
+    fun setProfile(ip: String, profile: String) {
+        val current = _state.value
+        if (current.clientId.isBlank() || current.savingIp != null) return
+        _state.update { it.copy(savingIp = ip, error = null) }
+        viewModelScope.launch {
+            try {
+                repository.setDeviceProfile(current.clientId, ip, profile)
+                _state.update { it.copy(savingIp = null, message = "Device filtering profile saved.") }
+                load()
+            } catch (e: ApiException) {
+                _state.update { it.copy(savingIp = null, error = e.userMessage) }
+            } catch (e: IOException) {
+                _state.update { it.copy(savingIp = null, error = e.message ?: "Could not save the device profile.") }
+            }
+        }
+    }
 
     fun setName(ip: String, name: String) {
         val current = _state.value

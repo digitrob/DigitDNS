@@ -5,6 +5,7 @@ import com.digitrob.digitdns.core.network.ClientUpdateRequest
 import com.digitrob.digitdns.data.AgentsRepository
 import com.digitrob.digitdns.data.ClientsRepository
 import com.digitrob.digitdns.data.EgressesRepository
+import com.digitrob.digitdns.data.FilteringRepository
 import com.digitrob.digitdns.domain.model.Client
 import com.digitrob.digitdns.domain.model.ClientExpiry
 import com.digitrob.digitdns.domain.model.ClientLinks
@@ -40,6 +41,7 @@ class ClientDetailViewModelTest {
     private lateinit var repository: ClientsRepository
     private lateinit var agentsRepository: AgentsRepository
     private lateinit var egressesRepository: EgressesRepository
+    private lateinit var filteringRepository: FilteringRepository
 
     @Before
     fun setUp() {
@@ -47,6 +49,7 @@ class ClientDetailViewModelTest {
         repository = mockk(relaxed = true)
         agentsRepository = mockk(relaxed = true)
         egressesRepository = mockk(relaxed = true)
+        filteringRepository = mockk(relaxed = true)
     }
 
     @After
@@ -74,7 +77,7 @@ class ClientDetailViewModelTest {
 
     @Test
     fun resetPrefillsThirtyDaysAndStaysInCreateMode() {
-        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository)
+        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository, filteringRepository)
         viewModel.resetForNewClient()
 
         val state = viewModel.state.value
@@ -90,7 +93,7 @@ class ClientDetailViewModelTest {
         val request = slot<ClientCreateRequest>()
         coEvery { repository.create(capture(request)) } returns created
 
-        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository)
+        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository, filteringRepository)
         viewModel.resetForNewClient()
         viewModel.onNameChange("New")
         viewModel.save()
@@ -111,7 +114,7 @@ class ClientDetailViewModelTest {
         val update = slot<ClientUpdateRequest>()
         coEvery { repository.update("client-1", capture(update)) } returns client()
 
-        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository)
+        val viewModel = ClientDetailViewModel(repository, agentsRepository, egressesRepository, filteringRepository)
         viewModel.open("client-1")
         testScheduler.advanceUntilIdle()
         viewModel.onExpiryChange("")

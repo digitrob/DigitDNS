@@ -1542,6 +1542,11 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/filtering/lists", ws.requireAuth(ws.handleFilterLists))
 	mux.HandleFunc("/api/filter/test", ws.requireAuth(ws.handleFilterTest))
 	mux.HandleFunc("/api/filtering/lists/", ws.requireAuth(ws.handleFilterListItem))
+	mux.HandleFunc("/api/filtering/profiles", ws.requireAuth(ws.handleFilterProfiles))
+	mux.HandleFunc("/api/filtering/profiles/delete", ws.requireAuth(ws.handleFilterProfileDelete))
+	mux.HandleFunc("/api/filtering/allowlist/import", ws.requireAuth(ws.handleAllowlistImport))
+	mux.HandleFunc("/api/filtering/allowlist/delete", ws.requireAuth(ws.handleAllowlistSourceDelete))
+	mux.HandleFunc("/api/filtering/allowlist/toggle", ws.requireAuth(ws.handleAllowlistSourceToggle))
 	mux.HandleFunc("/api/migrate/analyze", ws.requireAuth(ws.handleMigrateAnalyze))
 	mux.HandleFunc("/api/migrate/apply", ws.requireAuth(ws.handleMigrateApply))
 	mux.HandleFunc("/api/migrate/undo", ws.requireAuth(ws.handleMigrateUndo))
@@ -1550,6 +1555,7 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/clients/query_counts", ws.requireAuth(ws.handleClientsQueryCounts))
 	mux.HandleFunc("/api/clients/devices", ws.requireAuth(ws.handleClientDevices))
 	mux.HandleFunc("/api/clients/device_name", ws.requireAuth(ws.handleClientDeviceName))
+	mux.HandleFunc("/api/clients/device_profile", ws.requireAuth(ws.handleClientDeviceProfile))
 	mux.HandleFunc("/api/clients/add", ws.requireAuth(ws.agentMutation(ws.handleClientsAdd)))
 	mux.HandleFunc("/api/clients/delete", ws.requireAuth(ws.agentMutation(ws.handleClientsDelete)))
 	mux.HandleFunc("/api/clients/add_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsAddIP)))
@@ -3255,6 +3261,35 @@ func (ws *WebServer) handleClientDeviceName(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(ws.clients.ViewClient(client))
 }
 
+// handleClientDeviceProfile sets or clears one LAN device's filtering-profile
+// override. Empty profile restores inheritance from the account.
+func (ws *WebServer) handleClientDeviceProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		httpx.WriteMethodNotAllowed(w, "POST")
+		return
+	}
+	var req struct {
+		ID      string `json:"id"`
+		IP      string `json:"ip"`
+		Profile string `json:"profile"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	if ws.filters != nil && !ws.filters.FilterProfileExists(req.Profile) {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Filtering profile not found")
+		return
+	}
+	client, err := ws.clients.SetDeviceProfile(strings.TrimSpace(req.ID), req.IP, req.Profile)
+	if err != nil {
+		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(ws.clients.ViewClient(client))
+}
+
 // handleClientsQueryCounts returns per-account query totals for one of the
 // historical ranges. The aggregate stores a bounded client leaderboard per
 // bucket; QueryCountsByClient maps it to account IDs and reports when the tail
@@ -3360,6 +3395,7 @@ func (ws *WebServer) handleClients(w http.ResponseWriter, r *http.Request) {
 			MaxDevices        int      `json:"max_devices"`
 			DefaultEgress     string   `json:"default_egress"`
 			DeviceTracking    string   `json:"device_tracking"`
+			FilterProfileID   string   `json:"filter_profile_id"`
 			Note              string   `json:"note"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
@@ -3396,6 +3432,7 @@ func (ws *WebServer) handleClients(w http.ResponseWriter, r *http.Request) {
 			MaxDevices:        req.MaxDevices,
 			DefaultEgress:     req.DefaultEgress,
 			DeviceTracking:    req.DeviceTracking,
+			FilterProfileID:   req.FilterProfileID,
 
 			Note: req.Note,
 		})
@@ -3688,6 +3725,10 @@ func (ws *WebServer) handleClientAction(w http.ResponseWriter, r *http.Request) 
 		var req service.UpdateClientRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+		if req.FilterProfileID != nil && ws.filters != nil && !ws.filters.FilterProfileExists(*req.FilterProfileID) {
+			httpx.WriteJSONError(w, http.StatusBadRequest, "Filtering profile not found")
 			return
 		}
 		updated, err := ws.clients.UpdateClient(id, req)

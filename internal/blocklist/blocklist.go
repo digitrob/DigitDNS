@@ -62,6 +62,7 @@ type Index struct {
 type ruleEntry struct {
 	source string
 	types  map[uint16]struct{}
+	deny   []string
 }
 
 // matches reports whether the rule applies to a query of this type. qtype 0 is
@@ -78,11 +79,29 @@ func (e ruleEntry) matches(qtype uint16) bool {
 	return ok
 }
 
+func (e ruleEntry) applies(d string, qtype uint16) bool {
+	return e.matches(qtype) && !denyMatches(e.deny, d)
+}
+
+func denyMatches(deny []string, d string) bool {
+	for _, raw := range deny {
+		name := normalizeDomain(raw)
+		if name == "" {
+			continue
+		}
+		if d == name || strings.HasSuffix(d, "."+name) {
+			return true
+		}
+	}
+	return false
+}
+
 // compiledRegex is one compiled AdGuard regex rule with its source label.
 type compiledRegex struct {
 	re     *regexp.Regexp
 	source string
 	types  map[uint16]struct{}
+	deny   []string
 }
 
 // MaxCustomRegexRules and MaxCustomRegexPatternSize bound the operator-supplied
@@ -117,7 +136,7 @@ func Build(sources []Source, allowlist []string) (*Index, Stats) {
 		parseInto(idx, src.Name, src.Text, src.AllowRegex, &stats)
 	}
 	for _, domain := range allowlist {
-		addRule(idx, domain, true, "Allowlist", &stats, "", nil)
+		addRule(idx, domain, true, "Allowlist", &stats, "", nil, nil)
 	}
 	stats.Domains = idx.DomainCount()
 	return idx, stats
@@ -151,7 +170,7 @@ func Merge(indices []*Index, allowlist []string) *Index {
 	}
 	var stats Stats
 	for _, domain := range allowlist {
-		addRule(idx, domain, true, "Allowlist", &stats, "", nil)
+		addRule(idx, domain, true, "Allowlist", &stats, "", nil, nil)
 	}
 	return idx
 }
@@ -239,19 +258,19 @@ func (i *Index) MatchNormalizedQ(d string, qtype uint16) (blocked bool, source, 
 	if i == nil || d == "" {
 		return false, "", ""
 	}
-	if entry, ok := i.allowExact[d]; ok && entry.matches(qtype) {
+	if entry, ok := i.allowExact[d]; ok && entry.applies(d, qtype) {
 		return false, "", ""
 	}
-	if entry, _, ok := lookupSuffix(i.allowWildcard, d); ok && entry.matches(qtype) {
+	if entry, _, ok := lookupSuffix(i.allowWildcard, d); ok && entry.applies(d, qtype) {
 		return false, "", ""
 	}
 	if regexSource(i.allowRegex, d, qtype) != "" {
 		return false, "", ""
 	}
-	if entry, ok := i.blockExact[d]; ok && entry.matches(qtype) {
+	if entry, ok := i.blockExact[d]; ok && entry.applies(d, qtype) {
 		return true, entry.source, d
 	}
-	if entry, pat, ok := lookupSuffix(i.blockWildcard, d); ok && entry.matches(qtype) {
+	if entry, pat, ok := lookupSuffix(i.blockWildcard, d); ok && entry.applies(d, qtype) {
 		return true, entry.source, pat
 	}
 	if name := regexSource(i.blockRegex, d, qtype); name != "" {
@@ -262,7 +281,7 @@ func (i *Index) MatchNormalizedQ(d string, qtype uint16) (blocked bool, source, 
 
 func regexSource(rules []compiledRegex, domain string, qtype uint16) string {
 	for _, rule := range rules {
-		if !(ruleEntry{types: rule.types}).matches(qtype) {
+		if !(ruleEntry{types: rule.types, deny: rule.deny}).applies(domain, qtype) {
 			continue
 		}
 		if rule.re.MatchString(domain) {
@@ -310,10 +329,10 @@ func (i *Index) BlockMatchNormalizedQ(d string, qtype uint16) (blocked bool, sou
 	if i == nil || d == "" {
 		return false, "", ""
 	}
-	if entry, ok := i.blockExact[d]; ok && entry.matches(qtype) {
+	if entry, ok := i.blockExact[d]; ok && entry.applies(d, qtype) {
 		return true, entry.source, d
 	}
-	if entry, pat, ok := lookupSuffix(i.blockWildcard, d); ok && entry.matches(qtype) {
+	if entry, pat, ok := lookupSuffix(i.blockWildcard, d); ok && entry.applies(d, qtype) {
 		return true, entry.source, pat
 	}
 	if name := regexSource(i.blockRegex, d, qtype); name != "" {
@@ -333,7 +352,7 @@ func (i *Index) AllowMatchNormalizedQ(d string, qtype uint16) (source, pattern s
 	if i == nil || d == "" {
 		return "", "", false
 	}
-	if entry, ok := i.allowExact[d]; ok && entry.matches(qtype) {
+	if entry, ok := i.allowExact[d]; ok && entry.applies(d, qtype) {
 		return entry.source, d, true
 	}
 	if entry, pat, ok := lookupSuffix(i.allowWildcard, d); ok && entry.matches(qtype) {
@@ -402,11 +421,11 @@ func (i *Index) RegexCount() int {
 	return len(i.blockRegex) + len(i.allowRegex)
 }
 
-func (i *Index) addBlock(domain string, exact, suffix bool, source string, types map[uint16]struct{}) {
+func (i *Index) addBlock(domain string, exact, suffix bool, source string, types map[uint16]struct{}, deny []string) {
 	if source == "" {
 		source = "Blocklist"
 	}
-	entry := ruleEntry{source: source, types: types}
+	entry := ruleEntry{source: source, types: types, deny: deny}
 	if exact {
 		i.blockExact[domain] = entry
 	}
@@ -415,11 +434,11 @@ func (i *Index) addBlock(domain string, exact, suffix bool, source string, types
 	}
 }
 
-func (i *Index) addAllow(domain string, exact, suffix bool, source string, types map[uint16]struct{}) {
+func (i *Index) addAllow(domain string, exact, suffix bool, source string, types map[uint16]struct{}, deny []string) {
 	if source == "" {
 		source = "Allowlist"
 	}
-	entry := ruleEntry{source: source, types: types}
+	entry := ruleEntry{source: source, types: types, deny: deny}
 	if exact {
 		i.allowExact[domain] = entry
 	}
@@ -484,6 +503,13 @@ func parseInto(idx *Index, source, text string, allowRegex bool, stats *Stats) {
 			stats.Skipped++
 			continue
 		}
+		var deny []string
+		var validDeny bool
+		line, deny, validDeny = extractDenyAllow(line)
+		if !validDeny {
+			stats.Skipped++
+			continue
+		}
 		// Regex syntax can itself contain '$', so recognize the entire /.../
 		// line before looking for modifier delimiters.
 		if strings.HasPrefix(line, "/") && strings.HasSuffix(line, "/") {
@@ -503,10 +529,10 @@ func parseInto(idx *Index, source, text string, allowRegex bool, stats *Stats) {
 				continue
 			}
 			if allow {
-				idx.allowRegex = append(idx.allowRegex, compiledRegex{re: re, source: source, types: types})
+				idx.allowRegex = append(idx.allowRegex, compiledRegex{re: re, source: source, types: types, deny: deny})
 				stats.Allowed++
 			} else {
-				idx.blockRegex = append(idx.blockRegex, compiledRegex{re: re, source: source, types: types})
+				idx.blockRegex = append(idx.blockRegex, compiledRegex{re: re, source: source, types: types, deny: deny})
 				stats.Blocked++
 			}
 			continue
@@ -533,7 +559,7 @@ func parseInto(idx *Index, source, text string, allowRegex bool, stats *Stats) {
 				if strings.HasPrefix(host, "#") {
 					break
 				}
-				if addRule(idx, host, allow, source, stats, rewriteTarget, types) {
+				if addRule(idx, host, allow, source, stats, rewriteTarget, types, deny) {
 					added = true
 				}
 			}
@@ -543,7 +569,7 @@ func parseInto(idx *Index, source, text string, allowRegex bool, stats *Stats) {
 			continue
 		}
 
-		if addRule(idx, fields[0], allow, source, stats, rewriteTarget, types) {
+		if addRule(idx, fields[0], allow, source, stats, rewriteTarget, types, deny) {
 			continue
 		}
 		stats.Skipped++
@@ -640,6 +666,46 @@ func stripClientScope(pattern string, modifier string, hasValue bool) string {
 	// Return a modified pattern that carries the client IP scoping information.
 	// The blocklist matcher will later filter rules based on the query's source IP.
 	return pattern
+}
+
+// extractDenyAllow removes an AdGuard $denyallow=<domain|domain> modifier and
+// returns the domains it names. The rule still blocks everything else.
+func extractDenyAllow(line string) (string, []string, bool) {
+	i := strings.IndexByte(line, '$')
+	if i < 0 {
+		return line, nil, true
+	}
+	parts := strings.Split(line[i+1:], ",")
+	kept := make([]string, 0, len(parts))
+	var deny []string
+	for _, part := range parts {
+		name, value, hasValue := strings.Cut(strings.TrimSpace(part), "=")
+		if !strings.EqualFold(strings.TrimSpace(name), "denyallow") {
+			if strings.TrimSpace(part) != "" {
+				kept = append(kept, strings.TrimSpace(part))
+			}
+			continue
+		}
+		if !hasValue || strings.TrimSpace(value) == "" {
+			return line, nil, false
+		}
+		for _, domain := range strings.Split(value, "|") {
+			domain = strings.TrimSpace(domain)
+			if domain == "" {
+				continue
+			}
+			if d, ok := normalizeRule(domain); ok {
+				deny = append(deny, d)
+			} else {
+				return line, nil, false
+			}
+		}
+	}
+	prefix := strings.TrimSpace(line[:i])
+	if len(kept) == 0 {
+		return prefix, deny, true
+	}
+	return prefix + "$" + strings.Join(kept, ","), deny, true
 }
 
 // dnstypeModifierState is the outcome of scanning a modifier list for $dnstype.
@@ -740,7 +806,7 @@ func parseDNSTypeNumber(token string) (uint16, bool) {
 	return uint16(n), true
 }
 
-func addRule(idx *Index, raw string, allow bool, source string, stats *Stats, rewriteTarget string, types map[uint16]struct{}) bool {
+func addRule(idx *Index, raw string, allow bool, source string, stats *Stats, rewriteTarget string, types map[uint16]struct{}, deny []string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return false
@@ -786,10 +852,10 @@ func addRule(idx *Index, raw string, allow bool, source string, stats *Stats, re
 		return true
 	}
 	if allow {
-		idx.addAllow(d, exact, suffix, source, types)
+		idx.addAllow(d, exact, suffix, source, types, deny)
 		stats.Allowed++
 	} else {
-		idx.addBlock(d, exact, suffix, source, types)
+		idx.addBlock(d, exact, suffix, source, types, deny)
 		stats.Blocked++
 	}
 	return true

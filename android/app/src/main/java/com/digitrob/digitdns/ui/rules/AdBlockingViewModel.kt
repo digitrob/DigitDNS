@@ -4,6 +4,7 @@ package com.digitrob.digitdns.ui.rules
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.digitrob.digitdns.core.network.AllowlistSourceDto
 import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.network.FilterListDto
 import com.digitrob.digitdns.core.network.FilterPresetDto
@@ -54,6 +55,7 @@ data class AdBlockingUiState(
     val blockTtl: String = "10",
     val updateIntervalHours: String = "24",
     val allowlist: String = "",
+    val allowlistSources: List<AllowlistSourceDto> = emptyList(),
     val customRules: String = "",
     val totalDomains: Int = 0,
     val activeCount: Int = 0,
@@ -145,6 +147,7 @@ class AdBlockingViewModel @Inject constructor(
                 } else {
                     it.allowlist
                 },
+                allowlistSources = status.allowlistSources,
                 customRules = if (includeSettings) settings.customRules else it.customRules,
                 groups = buildGroups(status, it.addingPresetIds, it.search),
                 customLists = buildCustomLists(status, it.search),
@@ -398,6 +401,54 @@ class AdBlockingViewModel @Inject constructor(
                 reloadRoster()
             } catch (e: Throwable) {
                 _state.update { it.copy(customSaving = false, error = errorText(e)) }
+            }
+        }
+    }
+
+    fun importAllowlist(name: String, content: String) {
+        viewModelScope.launch {
+            try {
+                repository.importAllowlist("", name, content)
+                _state.update { it.copy(message = "Allowlist added.") }
+                reloadRoster()
+            } catch (e: Throwable) {
+                _state.update { it.copy(error = errorText(e)) }
+            }
+        }
+    }
+
+    fun setAllowlistSourceEnabled(source: AllowlistSourceDto, enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.setAllowlistEnabled(source.id, enabled)
+                _state.update {
+                    it.copy(
+                        allowlistSources = it.allowlistSources.map { item ->
+                            if (item.id == source.id) item.copy(disabled = !enabled) else item
+                        },
+                        message = if (enabled) "Allowlist enabled." else "Allowlist disabled.",
+                    )
+                }
+                reloadRoster()
+            } catch (e: Throwable) {
+                _state.update { it.copy(error = errorText(e)) }
+            }
+        }
+    }
+
+    fun deleteAllowlistSource(source: AllowlistSourceDto) {
+        viewModelScope.launch {
+            try {
+                repository.deleteAllowlist(source.id)
+                _state.update {
+                    it.copy(
+                        allowlistSources = it.allowlistSources.filterNot { item -> item.id == source.id },
+                        message = "Allowlist deleted.",
+                    )
+                }
+                reloadRoster()
+            } catch (e: Throwable) {
+                _state.update { it.copy(error = errorText(e)) }
             }
         }
     }

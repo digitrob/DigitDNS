@@ -58,6 +58,23 @@ func TestV3_FilteringRoutes(t *testing.T) {
 		}
 	}
 
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/v3/filtering/profiles", nil},
+		{http.MethodPost, "/api/v3/filtering/profiles", map[string]any{"name": "Kids"}},
+		{http.MethodPost, "/api/v3/filtering/profiles/delete", map[string]any{"id": "fp_1"}},
+		{http.MethodPost, "/api/v3/filtering/allowlist/import", map[string]any{"name": "School", "content": "a.example"}},
+		{http.MethodPost, "/api/v3/filtering/allowlist/toggle", map[string]any{"id": "al_1", "enabled": false}},
+		{http.MethodPost, "/api/v3/filtering/allowlist/delete", map[string]any{"id": "al_1"}},
+	} {
+		if w := v3Request(mux, tc.method, tc.path, key, tc.body); w.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d, want 200: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
 	if w := v3Request(mux, http.MethodPost, "/api/v3/filtering/lists/abc/reorder", key, nil); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown item action = %d, want 404", w.Code)
 	}

@@ -7,6 +7,7 @@ import com.digitrob.digitdns.core.network.ClientDevicesDto
 import com.digitrob.digitdns.core.network.ClientDto
 import com.digitrob.digitdns.core.network.ClientQueryCountsDto
 import com.digitrob.digitdns.core.network.DeviceNameRequest
+import com.digitrob.digitdns.core.network.DeviceProfileRequest
 import com.digitrob.digitdns.core.network.ClientUpdateRequest
 import com.digitrob.digitdns.core.network.ClientsApi
 import com.digitrob.digitdns.domain.model.Client
@@ -61,6 +62,11 @@ class ClientsRepository @Inject constructor(
     /** Set or clear one device's friendly name. */
     suspend fun renameDevice(id: String, ip: String, name: String) {
         api.renameDevice(id, DeviceNameRequest(ip = ip, name = name))
+    }
+
+    /** Set or clear one device's filtering-profile override. */
+    suspend fun setDeviceProfile(id: String, ip: String, profile: String) {
+        api.setDeviceProfile(id, DeviceProfileRequest(ip = ip, profile = profile))
     }
 
     suspend fun get(id: String): Client = Client.from(api.get(id))

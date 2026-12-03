@@ -1,8 +1,6 @@
 package com.digitrob.digitdns.ui.rules
 
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
@@ -33,7 +31,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -82,9 +82,7 @@ import com.digitrob.digitdns.ui.components.PanelSwitch
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.theme.PanelMono
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -115,6 +113,18 @@ fun AdBlockingScreen(viewModel: AdBlockingViewModel = hiltViewModel()) {
         }
     }
 
+    val allowlistPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val picked = readListFile(context, uri)
+            if (picked == null) {
+                viewModel.reportFileError()
+            } else {
+                viewModel.importAllowlist(picked.first, picked.second)
+            }
+        }
+    }
+
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
         snackbar.showPanelToast(message)
@@ -135,6 +145,9 @@ fun AdBlockingScreen(viewModel: AdBlockingViewModel = hiltViewModel()) {
                     state = state,
                     viewModel = viewModel,
                     openUrl = { url -> runCatching { uriHandler.openUri(url) } },
+                    chooseAllowlistFile = {
+                        allowlistPicker.launch(arrayOf("text/*", "application/octet-stream"))
+                    },
                 )
             }
         }
@@ -172,6 +185,7 @@ private fun Roster(
     state: AdBlockingUiState,
     viewModel: AdBlockingViewModel,
     openUrl: (String) -> Unit,
+    chooseAllowlistFile: () -> Unit,
 ) {
     if (state.isLoading && state.groups.isEmpty() && state.customLists.isEmpty()) {
         SettingsLoadingSkeleton(cards = 3)
@@ -190,7 +204,7 @@ private fun Roster(
         contentPadding = PaddingValues(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        item { PolicyCard(state, viewModel) }
+        item { PolicyCard(state, viewModel, chooseAllowlistFile) }
         item { RosterToolbar(state, viewModel) }
 
         if (activePresets.isNotEmpty() || activeCustom.isNotEmpty()) {
@@ -421,7 +435,11 @@ private fun CustomRowItem(
 
 @Composable
 @Suppress("LongMethod")
-private fun PolicyCard(state: AdBlockingUiState, viewModel: AdBlockingViewModel) {
+private fun PolicyCard(
+    state: AdBlockingUiState,
+    viewModel: AdBlockingViewModel,
+    chooseAllowlistFile: () -> Unit,
+) {
     val colors = DigitDnsTheme.colors
     PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -511,6 +529,34 @@ private fun PolicyCard(state: AdBlockingUiState, viewModel: AdBlockingViewModel)
                 modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelSectionTitle(
+                    "Allowlists",
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${state.allowlistSources.count { !it.disabled }} active",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+                TextButton(onClick = chooseAllowlistFile) {
+                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Upload")
+                }
+            }
+            state.allowlistSources.forEach { source ->
+                GlobalAllowlistSourceRow(
+                    source = source,
+                    onToggle = { viewModel.setAllowlistSourceEnabled(source, it) },
+                    onDelete = { viewModel.deleteAllowlistSource(source) },
+                )
+            }
+
             OutlinedTextField(
                 value = state.customRules,
                 onValueChange = viewModel::setCustomRules,
@@ -550,6 +596,41 @@ private fun PolicyCard(state: AdBlockingUiState, viewModel: AdBlockingViewModel)
                 }
                 Text("Save ad blocking settings")
             }
+        }
+    }
+}
+
+@Composable
+private fun GlobalAllowlistSourceRow(
+    source: com.digitrob.digitdns.core.network.AllowlistSourceDto,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = !source.disabled,
+            onCheckedChange = onToggle,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                source.name,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${formatCount(source.domains.size)} domains",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = "Delete ${source.name}",
+                tint = DigitDnsTheme.colors.danger,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
@@ -905,26 +986,3 @@ private fun formatUpdated(raw: String): String = runCatching {
         .withZone(ZoneId.systemDefault())
         .format(instant)
 }.getOrDefault("never")
-
-private const val MAX_UPLOAD_BYTES = 16 * 1024 * 1024
-
-private suspend fun readListFile(context: Context, uri: Uri): Pair<String, String>? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            var name = "uploaded-list.txt"
-            var size = -1L
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameColumn >= 0) cursor.getString(nameColumn)?.let { name = it }
-                    val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) size = cursor.getLong(sizeColumn)
-                }
-            }
-            if (size > MAX_UPLOAD_BYTES) return@runCatching null
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@runCatching null
-            if (bytes.size > MAX_UPLOAD_BYTES) return@runCatching null
-            name to bytes.toString(Charsets.UTF_8)
-        }.getOrNull()
-    }

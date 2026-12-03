@@ -195,7 +195,7 @@ curl -s "https://dns.example.com/<admin-path>/api/v3/clients" \
 | Relay agents | `GET/POST /api/v3/agents`, `PUT/DELETE /api/v3/agents/{id}`, `POST …/{id}/{enable,disable,rotate-key,test}`, `GET …/{id}/key` |
 | Rules & access | `GET/POST /api/v3/rules`, `GET/POST /api/v3/access`, `POST /api/v3/access/mode` |
 | Upstreams | `GET/POST /api/v3/upstreams`, `GET /api/v3/upstreams/presets`, `POST /api/v3/upstreams/{benchmark,reorder}` |
-| Ad blocking | `GET /api/v3/filtering`, `POST/PUT /api/v3/filtering/settings`, `POST /api/v3/filtering/refresh`, `GET/POST /api/v3/filtering/presets`, `POST /api/v3/filtering/lists`, `PATCH/POST/DELETE /api/v3/filtering/lists/{id}`, `POST /api/v3/filtering/lists/{id}/update` |
+| Ad blocking | `GET /api/v3/filtering`, `POST/PUT /api/v3/filtering/settings`, `POST /api/v3/filtering/refresh`, `GET/POST /api/v3/filtering/presets`, `POST /api/v3/filtering/lists`, `PATCH/POST/DELETE /api/v3/filtering/lists/{id}`, `POST /api/v3/filtering/lists/{id}/update`, `GET/POST /api/v3/filtering/profiles`, `POST /api/v3/filtering/profiles/delete`, `POST /api/v3/filtering/allowlist/{import,delete,toggle}` |
 | Settings | `GET/POST /api/v3/settings`, `…/settings/subscription`, `…/settings/transports`, `…/settings/regenerate-api-key`, `…/settings/regenerate-admin-path` |
 | TLS / ACME | `POST /api/v3/tls/issue`, `GET/POST /api/v3/tls/cert`, `POST /api/v3/tls/auto-renew`, `GET /api/v3/tls/acme/status` |
 | Stats & stream | `GET /api/v3/stats`, `GET /api/v3/stats/{summary,series,top,export,settings}`, `POST /api/v3/stats/settings`, `GET /api/v3/events/stream` (`?ticket=` accepted) |
@@ -221,6 +221,13 @@ POST   /api/v3/filtering/lists         # {"name","url","homepage","content"}
 PATCH  /api/v3/filtering/lists/{id}    # {"enabled":true|false}
 DELETE /api/v3/filtering/lists/{id}
 POST   /api/v3/filtering/lists/{id}/update
+GET    /api/v3/filtering/profiles
+POST   /api/v3/filtering/profiles      # profile + list_ids + preset_ids
+POST   /api/v3/filtering/profiles/delete
+POST   /api/v3/filtering/allowlist/import
+POST   /api/v3/filtering/allowlist/delete
+POST   /api/v3/filtering/allowlist/toggle
+POST   /api/v3/clients/{id}/devices/profile
 ```
 
 The status document and the Android roster use these fields:

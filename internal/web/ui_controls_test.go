@@ -151,18 +151,19 @@ func TestAgentDockerCommandHasCopyButton(t *testing.T) {
 // it, and on desktop it should occupy that left column's width. A future
 // layout pass that lifts it back out would make the page read as three
 // unrelated cards.
-func TestRuleTesterSitsBelowAdBlockingSettings(t *testing.T) {
+func TestRuleTesterSitsBelowBlocklists(t *testing.T) {
 	doc := readAsset(t, "index.html")
 	left := strings.Index(doc, `class="filtering-left-column"`)
 	settings := strings.Index(doc, `class="glass-panel panel-card filtering-settings-card"`)
-	tester := strings.Index(doc, `class="glass-panel panel-card filtering-rule-tester`)
+	right := strings.Index(doc, `class="filtering-right-column"`)
 	lists := strings.Index(doc, `class="glass-panel panel-card filtering-lists-card"`)
-	if left < 0 || settings < 0 || tester < 0 || lists < 0 {
-		t.Fatalf("ad-blocking layout markers missing: left=%d settings=%d tester=%d lists=%d",
-			left, settings, tester, lists)
+	tester := strings.Index(doc, `class="glass-panel panel-card filtering-rule-tester`)
+	if left < 0 || settings < 0 || right < 0 || lists < 0 || tester < 0 {
+		t.Fatalf("ad-blocking layout markers missing: left=%d settings=%d right=%d lists=%d tester=%d",
+			left, settings, right, lists, tester)
 	}
-	if !(left < settings && settings < tester && tester < lists) {
-		t.Errorf("rule tester is not inside the left column below settings and before blocklists: "+
-			"left=%d settings=%d tester=%d lists=%d", left, settings, tester, lists)
+	if !(left < settings && settings < right && right < lists && lists < tester) {
+		t.Errorf("rule tester is not in the right column below blocklists: "+
+			"left=%d settings=%d right=%d lists=%d tester=%d", left, settings, right, lists, tester)
 	}
 }

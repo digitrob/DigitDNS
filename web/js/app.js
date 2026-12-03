@@ -1056,7 +1056,7 @@ function hideChangePwdModal() {
 // button whenever the modal is forced, and modalCloseControl below returns null for a hidden
 // control — so Escape is a no-op in exactly the mode where cancelling is not offered, and the
 // two can never drift apart.
-const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'client-devices-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
+const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'client-devices-modal', 'filtering-profile-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
 
 // Every one of these modals is shown and hidden by toggling .hidden, so reading the class is
 // both the truth and cheap enough for a keydown handler.
@@ -11367,6 +11367,14 @@ let filteringAdding = new Set();
 let filteringCounting = false;
 let filteringCountTimer = null;
 let filteringSettings = null;
+// Filtering profiles: named blocklist+allowlist policies assigned at account or
+// LAN-device level. Loaded lazily and reused by the Users page.
+let filteringProfiles = [];
+let filteringProfileLists = [];
+let filteringAllowlistSources = [];
+let filteringProfilePresets = [];
+let filteringProfilePresetSelection = new Set();
+let filteringProfileEditingID = '';
 // Last server value written into each editable filter field. Background polls
 // re-render this tab every few seconds; without this, a poll replaced the text
 // an operator was still typing into the allowlist or custom-rules box.
@@ -11475,6 +11483,8 @@ function renderFiltering(status) {
     summary.textContent = `${historyNumber(totalDomains)} unique domains · ${enabledCount}/${lists.length} active`;
   }
   renderFilteringPresets();
+  filteringAllowlistSources = Array.isArray(status.allowlist_sources) ? status.allowlist_sources : [];
+  renderAllowlistSources('filtering-allowlist-sources', filteringAllowlistSources, '');
   if (filteringCounting) scheduleFilteringCountPoll();
   // Only now is the switch carrying the saved value, so revealing it cannot
   // replay an OFF→ON slide. Reveal on next frame so the painted state is the real one.
@@ -12048,6 +12058,579 @@ function adGuardSyncScopeTargets(domain, scope) { return streamScopeTargets(doma
 function adGuardSyncAction() { return 'proxy'; }
 function adGuardSyncSetRoute() {}
 
+// ---- Filtering profiles -----------------------------------------------------
+// The list is the reusable policy. Clients and LAN devices only store its id, so
+// editing a profile updates every assignment at once.
+
+function filterProfileOptionsHTML(selected, includeInherit) {
+  const opts = [];
+  if (includeInherit) opts.push({ id: '', name: 'Inherit user' });
+  opts.push({ id: 'default', name: 'Default (all enabled blocklists)' });
+  opts.push({ id: 'none', name: 'No filtering' });
+  for (const p of filteringProfiles) {
+    if (p.builtin) continue;
+    opts.push({ id: p.id, name: p.name });
+  }
+  const value = selected || '';
+  return opts.map((o) => `<option value="${escapeHTML(o.id)}"${o.id === value ? ' selected' : ''}>${escapeHTML(o.name)}</option>`).join('');
+}
+
+function populateClientFilterProfileSelect(selected) {
+  const select = document.getElementById('edit-client-filter-profile');
+  if (!select) return;
+  const value = selected !== undefined ? selected : select.value;
+  select.innerHTML = filterProfileOptionsHTML(value, false);
+}
+
+async function loadFilterProfiles() {
+  try {
+    const res = await fetch(api('/api/filtering/profiles'), {
+      headers: { 'Authorization': `Bearer ${authToken}` },
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not load filtering profiles'));
+    const data = await res.json();
+    filteringProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+    filteringProfileLists = Array.isArray(data.lists) ? data.lists : filteringInstalledLists;
+    filteringProfilePresets = Array.isArray(data.presets) ? data.presets : [];
+    renderFilteringProfiles();
+    populateClientFilterProfileSelect();
+    return true;
+  } catch (e) {
+    const list = document.getElementById('filtering-profiles-list');
+    if (list) list.innerHTML = `<div class="text-xs text-amber-300 py-1">${escapeHTML(e.message || 'Could not load filtering profiles.')}</div>`;
+    return false;
+  }
+}
+
+function renderFilteringProfiles() {
+  const container = document.getElementById('filtering-profiles-list');
+  if (!container) return;
+  if (!filteringProfiles.length) {
+    container.innerHTML = '<div class="text-slate-500 text-xs py-1">No profiles loaded.</div>';
+    return;
+  }
+  container.innerHTML = filteringProfiles.map((p) => {
+    const count = Array.isArray(p.list_names) ? p.list_names.length : (p.all_lists ? filteringProfileLists.filter((l) => l.enabled).length : 0);
+    const assigned = (p.assigned_users || 0) + (p.assigned_devices || 0);
+    const lists = p.allow_only
+      ? 'Allowlist only — all other domains blocked'
+      : (p.all_lists ? 'All enabled blocklists' : (p.list_names && p.list_names.length ? p.list_names.join(', ') : 'No blocklists'));
+    const listCount = p.allow_only ? 'allowlist only' : `${count} list${count === 1 ? '' : 's'}`;
+    const editing = p.id === filteringProfileEditingID;
+    const rowClass = `flex items-center justify-between gap-3 py-2 px-3 rounded-lg bg-slate-950/60 border text-xs ${editing ? 'filtering-profile-row-editing border-cyan-500/50' : 'border-slate-800'}`;
+    return `<div class="${escapeHTML(rowClass)}">
+      <div class="min-w-0">
+        <div class="font-bold text-white truncate">${escapeHTML(p.name)}${p.enabled === false ? ' <span class="text-slate-500">(disabled)</span>' : ''}${p.allow_only ? ' <span class="text-[9px] uppercase tracking-wide text-amber-300">allowlist only</span>' : ''}${p.builtin ? ' <span class="text-[9px] uppercase tracking-wide text-cyan-400">built-in</span>' : ''}</div>
+        <div class="text-slate-500 truncate" title="${escapeHTML(p.description || '')}">${escapeHTML(lists)}</div>
+        <div class="text-slate-500 font-mono text-[10px]">${listCount} · ${assigned} assignment${assigned === 1 ? '' : 's'}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        ${p.builtin ? '' : `<button type="button" class="edit-filter-profile-btn px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition" data-id="${escapeHTML(p.id)}">Edit</button>
+        <button type="button" class="delete-filter-profile-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition" data-id="${escapeHTML(p.id)}" data-name="${escapeHTML(p.name)}" aria-label="Delete profile ${escapeHTML(p.name)}"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`}
+      </div>
+    </div>`;
+  }).join('');
+  safeFeatherReplace(container);
+}
+
+function setFilteringCount(id, count, ignored, detail) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = `${count} active`;
+  el.title = ignored ? 'Ignored while allowlist-only mode is on.' : (detail || `${count} active`);
+}
+
+function updateFilteringProfileCounts() {
+  const allowOnly = document.getElementById('filtering-profile-allow-only')?.checked === true;
+  const checked = (selector) => Array.from(document.querySelectorAll(selector)).filter((cb) => cb.checked).length;
+  const customTotal = document.querySelectorAll('#filtering-profile-lists [data-profile-list-id]').length;
+  const presetTotal = document.querySelectorAll('#filtering-profile-presets [data-profile-preset-id]').length;
+  const custom = checked('#filtering-profile-lists [data-profile-list-id]');
+  const presets = checked('#filtering-profile-presets [data-profile-preset-id]');
+  const manual = (document.getElementById('filtering-profile-allowlist')?.value || '').trim() !== '';
+  const sources = checked('#filtering-profile-allowlist-sources [data-allowlist-toggle]');
+  setFilteringCount('filtering-profile-custom-count', allowOnly ? 0 : custom, allowOnly && custom > 0,
+    `${custom} of ${customTotal} custom blocklists selected`);
+  setFilteringCount('filtering-profile-preset-count', allowOnly ? 0 : presets, allowOnly && presets > 0,
+    `${presets} of ${presetTotal} presets selected`);
+  setFilteringCount('filtering-profile-allowlist-count', sources + (manual ? 1 : 0), false,
+    `${sources} imported allowlist${sources === 1 ? '' : 's'} enabled${manual ? ' plus the manual list' : ''}`);
+}
+
+function renderFilteringProfileListChoices(selected) {
+  const box = document.getElementById('filtering-profile-lists');
+  if (!box) return;
+  const chosen = new Set(Array.isArray(selected) ? selected : []);
+  const lists = (filteringProfileLists.length ? filteringProfileLists : filteringInstalledLists)
+    .filter((l) => !l.preset_id);
+  if (!lists.length) {
+    box.innerHTML = '<div class="text-xs text-slate-500">No custom blocklists installed yet.</div>';
+    return;
+  }
+  box.innerHTML = lists.map((l) => {
+    const rowClass = l.enabled ? 'text-slate-300' : 'text-slate-600';
+    const count = historyNumber(l.domain_count || l.rule_count || 0);
+    const inputID = `profile-list-${l.id}`;
+    return `
+    <div class="flex items-center gap-2 py-1 text-xs ${escapeHTML(rowClass)}">
+      <input id="${escapeHTML(inputID)}" type="checkbox" data-profile-list-id="${escapeHTML(l.id)}" class="accent-cyan-500"${chosen.has(l.id) ? ' checked' : ''}>
+      <label for="${escapeHTML(inputID)}" class="min-w-0 flex-1 truncate" title="${escapeHTML(l.name || '')}">${escapeHTML(l.name || 'Unnamed list')}</label>
+      <span class="font-mono text-[10px] text-slate-500 shrink-0">${count} domains</span>
+      <button type="button" class="delete-profile-list-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" data-profile-list-delete="${escapeHTML(l.id)}" data-profile-list-name="${escapeHTML(l.name || 'this list')}" data-profile-list-enabled="${escapeHTML(l.enabled ? 'true' : 'false')}" title="Delete blocklist" aria-label="Delete ${escapeHTML(l.name || 'this list')}">
+        <i data-feather="trash-2" class="w-3 h-3"></i>
+      </button>
+    </div>`;
+  }).join('');
+  safeFeatherReplace(box);
+  updateFilteringProfileCounts();
+}
+
+function profilePresetRow(preset, installedList, selected) {
+  const presetID = preset.id || '';
+  const isInstalled = !!installedList;
+  const badges = [];
+  if (preset.recommended) badges.push('<span class="filtering-preset-badge">RECOMMENDED</span>');
+  if (selected) badges.push('<span class="filtering-preset-badge is-active">IN THIS PROFILE</span>');
+  if (isInstalled && installedList.enabled) {
+    badges.push('<span class="filtering-preset-badge is-active">DEFAULT</span>');
+  }
+  const description = preset.description ? `<div class="filtering-preset-desc">${escapeHTML(preset.description)}</div>` : '';
+  const warning = preset.warning ? `<div class="filtering-preset-warning">${escapeHTML(preset.warning)}</div>` : '';
+  const license = !isInstalled && preset.license ? `<div class="filtering-preset-desc">License: ${escapeHTML(preset.license)}</div>` : '';
+  const countEntry = filteringPresetCounts[presetID];
+  let domains = '';
+  if (!isInstalled && countEntry && countEntry.domain_count > 0) {
+    domains = `<div class="filtering-preset-desc">Domains: ${historyNumber(countEntry.domain_count)}</div>`;
+  } else if (!isInstalled && filteringCounting) {
+    domains = '<div class="filtering-preset-desc">Domains: counting…</div>';
+  }
+  const meta = isInstalled ? `<div class="filtering-preset-desc">${filteringListMeta(installedList, filteringUpdating.has(installedList.id))}</div>` : '';
+  const error = isInstalled && installedList.last_error
+    ? `<div class="filter-list-error">${escapeHTML(installedList.last_error)}</div>`
+    : '';
+  const inputID = `profile-preset-${presetID}`;
+  const rowClass = `${selected ? 'is-selected ' : ''}${isInstalled ? 'is-installed' : ''}`.trim();
+  return `<div class="filtering-preset-row ${escapeHTML(rowClass)}">
+    <input id="${escapeHTML(inputID)}" type="checkbox" name="${escapeHTML(inputID)}" class="filtering-preset-check"
+      data-profile-preset-id="${escapeHTML(presetID)}" ${selected ? 'checked' : ''}>
+    <label class="filtering-preset-main" for="${escapeHTML(inputID)}">
+      <div class="filtering-preset-title">${escapeHTML(preset.name)} ${badges.join(' ')}</div>
+      ${description}
+      ${warning}
+      ${license}
+      ${domains}
+      ${meta}
+      ${error}
+    </label>
+    <div class="filtering-preset-links">${presetLinks(preset)}</div>
+  </div>`;
+}
+
+function renderFilteringProfilePresets(selectedListIDs) {
+  const box = document.getElementById('filtering-profile-presets');
+  if (!box) return;
+  const installedByPreset = new Map();
+  const installedByURL = new Map();
+  for (const list of filteringProfileLists) {
+    if (list.preset_id) installedByPreset.set(list.preset_id, list);
+    if (list.url) installedByURL.set(list.url, list);
+  }
+  const selected = new Set(selectedListIDs || []);
+  const selectedPresetIDs = new Set();
+  for (const preset of filteringProfilePresets) {
+    const list = installedByPreset.get(preset.id) || (preset.url ? installedByURL.get(preset.url) : null);
+    if ((list && selected.has(list.id)) || filteringProfilePresetSelection.has(preset.id)) {
+      selectedPresetIDs.add(preset.id);
+    }
+  }
+  const query = (document.getElementById('filtering-profile-preset-search')?.value || '').trim().toLowerCase();
+  const matches = (preset, list) => !query ||
+    [preset.name, preset.description, preset.license, preset.warning, list && list.name, list && list.url]
+      .filter(Boolean).join(' ').toLowerCase().includes(query);
+
+  const rowFor = (preset) => {
+    const list = installedByPreset.get(preset.id) || (preset.url ? installedByURL.get(preset.url) : null);
+    return profilePresetRow(preset, list, selectedPresetIDs.has(preset.id));
+  };
+  const selectedRows = filteringProfilePresets
+    .filter((p) => selectedPresetIDs.has(p.id) && matches(p, installedByPreset.get(p.id)))
+    .map(rowFor);
+  const groups = FILTERING_PRESET_GROUPS.map(([key, label]) => {
+    const items = filteringProfilePresets
+      .filter((p) => p.group === key && !selectedPresetIDs.has(p.id) && matches(p, installedByPreset.get(p.id)));
+    if (!items.length) return '';
+    return `<div class="filtering-preset-group"><h5>${escapeHTML(label)}</h5>${items.map(rowFor).join('')}</div>`;
+  }).join('');
+  const selectedGroup = selectedRows.length
+    ? `<div class="filtering-preset-group filtering-preset-active"><h5>Selected for this profile</h5>${selectedRows.join('')}</div>`
+    : '';
+  box.innerHTML = selectedGroup + groups || '<div class="filter-list-empty">No blocklists match that search.</div>';
+  safeFeatherReplace(box);
+  updateFilteringProfileCounts();
+}
+
+function renderAllowlistSources(containerID, sources, owner) {
+  const box = document.getElementById(containerID);
+  if (!box) return;
+  if (!sources.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    updateFilteringProfileCounts();
+    return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = sources.map((source) => {
+    const enabled = source.disabled !== true;
+    const inputID = `allowlist-toggle-${source.id}`;
+    const rowClass = enabled ? 'text-slate-300' : 'text-slate-500';
+    return `
+    <div class="flex items-center gap-2 py-1 text-xs ${escapeHTML(rowClass)}">
+      <input id="${escapeHTML(inputID)}" type="checkbox" data-allowlist-toggle="${escapeHTML(source.id)}" data-allowlist-owner="${escapeHTML(owner || '')}" class="accent-cyan-500 shrink-0"${enabled ? ' checked' : ''} title="${escapeHTML(enabled ? 'Allowlist is on' : 'Allowlist is off')}" aria-label="${escapeHTML((enabled ? 'Disable ' : 'Enable ') + (source.name || 'this allowlist'))}">
+      <i data-feather="file-text" class="w-3 h-3 text-slate-500 shrink-0"></i>
+      <label for="${escapeHTML(inputID)}" class="min-w-0 flex-1 truncate ${escapeHTML(enabled ? '' : 'line-through')}" title="${escapeHTML(source.name || 'Allowlist')}">${escapeHTML(source.name || 'Allowlist')}</label>
+      <span class="font-mono text-[10px] text-slate-500 shrink-0">${historyNumber((source.domains || []).length)} domains</span>
+      <button type="button" class="delete-allowlist-source-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" data-allowlist-delete="${escapeHTML(source.id)}" data-allowlist-name="${escapeHTML(source.name || 'this allowlist')}" data-allowlist-owner="${escapeHTML(owner || '')}" title="Delete allowlist" aria-label="Delete ${escapeHTML(source.name || 'this allowlist')}">
+        <i data-feather="trash-2" class="w-3 h-3"></i>
+      </button>
+    </div>`;
+  }).join('');
+  safeFeatherReplace(box);
+  updateFilteringProfileCounts();
+}
+
+async function deleteAllowlistSource(id, name, owner) {
+  const ok = await confirmAction({
+    destructive: true,
+    title: `Delete ${name}?`,
+    hint: 'THE IMPORTED ALLOWLIST IS REMOVED',
+    message: `Delete the allowlist ${name}? Its domains stop being exempt immediately.`,
+    confirmText: 'DELETE ALLOWLIST',
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch(api('/api/filtering/allowlist/delete'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: id }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not delete the allowlist'));
+    showToast('Allowlist deleted.', 'success');
+    if (owner) {
+      await loadFilterProfiles();
+      const updated = filteringProfiles.find((p) => p.id === owner);
+      if (updated) openFilteringProfileEditor(updated);
+    } else {
+      await loadFiltering();
+    }
+  } catch (e) {
+    showToast(e.message || 'Could not delete the allowlist.', 'error');
+  }
+}
+
+async function setAllowlistSourceEnabled(id, enabled, owner) {
+  try {
+    const res = await fetch(api('/api/filtering/allowlist/toggle'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: id, enabled: enabled }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not update the allowlist'));
+    const apply = (sources) => {
+      const source = (sources || []).find((item) => item.id === id);
+      if (source) source.disabled = !enabled;
+    };
+    if (owner) {
+      const profile = filteringProfiles.find((p) => p.id === owner);
+      const sources = profile && Array.isArray(profile.allowlist_sources) ? profile.allowlist_sources : [];
+      apply(sources);
+      renderAllowlistSources('filtering-profile-allowlist-sources', sources, owner);
+    } else {
+      apply(filteringAllowlistSources);
+      renderAllowlistSources('filtering-allowlist-sources', filteringAllowlistSources, '');
+    }
+    showToast(enabled ? 'Allowlist enabled.' : 'Allowlist disabled.', 'success');
+  } catch (e) {
+    const input = Array.from(document.querySelectorAll('[data-allowlist-toggle]')).find((el) => el.getAttribute('data-allowlist-toggle') === id);
+    if (input) input.checked = !enabled;
+    showToast(e.message || 'Could not update the allowlist.', 'error');
+  }
+}
+
+function syncProfileAllowOnlyUI() {
+  const on = document.getElementById('filtering-profile-allow-only')?.checked === true;
+  const note = document.getElementById('filtering-profile-allow-only-note');
+  if (note) {
+    note.textContent = on
+      ? 'Allowlist-only is active: blocklists are ignored and only enabled allowlists apply.'
+      : 'Blocklists and allowlists both apply.';
+    note.classList.toggle('text-amber-300', on);
+    note.classList.toggle('text-slate-500', !on);
+  }
+  for (const id of ['filtering-profile-lists', 'filtering-profile-presets']) {
+    const box = document.getElementById(id);
+    if (!box) continue;
+    box.classList.toggle('opacity-50', on);
+    box.classList.toggle('pointer-events-none', on);
+    box.querySelectorAll('input[type="checkbox"]').forEach((input) => { input.disabled = on; });
+  }
+  updateFilteringProfileCounts();
+}
+
+function openFilteringProfileEditor(profile) {
+  const editor = document.getElementById('filtering-profile-editor');
+  if (!editor) return;
+  document.getElementById('filtering-profile-id').value = profile ? profile.id : '';
+  document.getElementById('filtering-profile-name').value = profile ? profile.name : '';
+  document.getElementById('filtering-profile-description').value = profile ? (profile.description || '') : '';
+  document.getElementById('filtering-profile-allowlist').value = profile && Array.isArray(profile.allowlist) ? profile.allowlist.join('\n') : '';
+  document.getElementById('filtering-profile-enabled').checked = profile ? profile.enabled !== false : true;
+  document.getElementById('filtering-profile-allow-only').checked = profile ? profile.allow_only === true : false;
+  const listIDs = profile ? (profile.list_ids || []) : [];
+  const presetIDs = new Set();
+  const selectedListSet = new Set(listIDs);
+  for (const preset of filteringProfilePresets) {
+    const list = (filteringProfileLists || []).find((l) => (l.preset_id === preset.id) || (preset.url && l.url === preset.url));
+    if (list && selectedListSet.has(list.id)) presetIDs.add(preset.id);
+  }
+  filteringProfilePresetSelection = presetIDs;
+  renderFilteringProfileListChoices(listIDs);
+  renderFilteringProfilePresets(listIDs);
+  renderAllowlistSources('filtering-profile-allowlist-sources', profile && Array.isArray(profile.allowlist_sources) ? profile.allowlist_sources : [], profile ? profile.id : '');
+  syncProfileAllowOnlyUI();
+  document.getElementById('filtering-profile-status').textContent = '';
+  filteringProfileEditingID = profile ? profile.id : '';
+  renderFilteringProfiles();
+  document.getElementById('filtering-profile-modal')?.classList.remove('hidden');
+  safeFeatherReplace(document.getElementById('filtering-profile-modal'));
+}
+
+function closeFilteringProfileEditor() {
+  document.getElementById('filtering-profile-modal')?.classList.add('hidden');
+  filteringProfileEditingID = '';
+  renderFilteringProfiles();
+}
+
+async function saveFilteringProfile() {
+  const id = document.getElementById('filtering-profile-id')?.value || '';
+  const name = (document.getElementById('filtering-profile-name')?.value || '').trim();
+  if (!name) {
+    document.getElementById('filtering-profile-status').textContent = 'Enter a profile name.';
+    return;
+  }
+  const listIds = Array.from(document.querySelectorAll('[data-profile-list-id]:checked'))
+    .map((el) => el.getAttribute('data-profile-list-id'));
+  const presetIds = Array.from(document.querySelectorAll('[data-profile-preset-id]:checked'))
+    .map((el) => el.getAttribute('data-profile-preset-id'));
+  const allowlist = (document.getElementById('filtering-profile-allowlist')?.value || '')
+    .split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  const body = {
+    id: id,
+    name: name,
+    description: (document.getElementById('filtering-profile-description')?.value || '').trim(),
+    enabled: document.getElementById('filtering-profile-enabled')?.checked !== false,
+    allow_only: document.getElementById('filtering-profile-allow-only')?.checked === true,
+    list_ids: listIds,
+    preset_ids: presetIds,
+    allowlist: allowlist,
+  };
+  const status = document.getElementById('filtering-profile-status');
+  try {
+    const res = await fetch(api('/api/filtering/profiles'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not save the profile'));
+    const data = await res.json().catch(() => ({}));
+    const added = Array.isArray(data.added_lists) ? data.added_lists.length : 0;
+    showToast(
+      added ? `Filtering profile saved; ${added} blocklist${added === 1 ? '' : 's'} downloading.` : 'Filtering profile saved.',
+      'success',
+    );
+    await loadFilterProfiles();
+    // Saving is a completed action: close the modal instead of leaving a live
+    // Save button on screen as if there were still pending changes.
+    closeFilteringProfileEditor();
+    document.activeElement?.blur?.();
+  } catch (e) {
+    if (status) status.textContent = e.message || 'Could not save the profile.';
+  }
+}
+
+async function deleteFilteringProfile(id, name) {
+  const ok = await confirmAction({
+    destructive: true,
+    title: `Delete ${name}?`,
+    hint: 'ASSIGNMENTS FALL BACK TO DEFAULT',
+    message: `Delete the filtering profile ${name}? Accounts and devices assigned to it will use Default until you assign another profile.`,
+    confirmText: 'DELETE PROFILE',
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch(api('/api/filtering/profiles/delete'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: id }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not delete the profile'));
+    showToast('Filtering profile deleted.', 'success');
+    await loadFilterProfiles();
+  } catch (e) {
+    showToast(e.message || 'Could not delete the profile.', 'error');
+  }
+}
+
+function initFilteringProfileEvents() {
+  document.getElementById('filtering-profile-new-btn')?.addEventListener('click', () => openFilteringProfileEditor(null));
+  document.getElementById('filtering-profile-save-btn')?.addEventListener('click', saveFilteringProfile);
+  document.getElementById('filtering-profile-cancel-btn')?.addEventListener('click', closeFilteringProfileEditor);
+  document.getElementById('filtering-profile-close')?.addEventListener('click', closeFilteringProfileEditor);
+  document.getElementById('filtering-profile-allow-only')?.addEventListener('change', syncProfileAllowOnlyUI);
+  document.getElementById('filtering-profile-preset-search')?.addEventListener('input', debounce(() => {
+    const selected = Array.from(document.querySelectorAll('[data-profile-list-id]:checked')).map((el) => el.getAttribute('data-profile-list-id'));
+    renderFilteringProfilePresets(selected);
+  }, 120));
+  document.getElementById('filtering-profile-presets')?.addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-profile-preset-id]');
+    if (!cb) return;
+    if (cb.checked) filteringProfilePresetSelection.add(cb.getAttribute('data-profile-preset-id'));
+    else filteringProfilePresetSelection.delete(cb.getAttribute('data-profile-preset-id'));
+    updateFilteringProfileCounts();
+  });
+  document.getElementById('filtering-allowlist-file')?.addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (file) await importAllowlistFile(file, '');
+  });
+  document.getElementById('filtering-profile-allowlist-file')?.addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    const id = document.getElementById('filtering-profile-id')?.value || '';
+    if (!file) return;
+    if (!id) {
+      showToast('Save the profile once before uploading an allowlist.', 'error');
+      return;
+    }
+    await importAllowlistFile(file, id);
+  });
+  document.getElementById('filtering-allowlist-sources')?.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-allowlist-delete]');
+    if (del) await deleteAllowlistSource(del.getAttribute('data-allowlist-delete'), del.getAttribute('data-allowlist-name') || 'this allowlist', del.getAttribute('data-allowlist-owner') || '');
+  });
+  document.getElementById('filtering-allowlist-sources')?.addEventListener('change', async (e) => {
+    const cb = e.target.closest('[data-allowlist-toggle]');
+    if (cb) await setAllowlistSourceEnabled(cb.getAttribute('data-allowlist-toggle'), cb.checked, cb.getAttribute('data-allowlist-owner') || '');
+  });
+  document.getElementById('filtering-profile-allowlist-sources')?.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-allowlist-delete]');
+    if (del) await deleteAllowlistSource(del.getAttribute('data-allowlist-delete'), del.getAttribute('data-allowlist-name') || 'this allowlist', del.getAttribute('data-allowlist-owner') || '');
+  });
+  document.getElementById('filtering-profile-allowlist-sources')?.addEventListener('change', async (e) => {
+    const cb = e.target.closest('[data-allowlist-toggle]');
+    if (cb) await setAllowlistSourceEnabled(cb.getAttribute('data-allowlist-toggle'), cb.checked, cb.getAttribute('data-allowlist-owner') || '');
+  });
+  document.getElementById('filtering-profile-lists')?.addEventListener('change', (e) => {
+    if (e.target.closest('[data-profile-list-id]')) updateFilteringProfileCounts();
+  });
+  document.getElementById('filtering-profile-allowlist')?.addEventListener('input', updateFilteringProfileCounts);
+  document.getElementById('filtering-profile-lists')?.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-profile-list-delete]');
+    if (!del) return;
+    await deleteFilteringProfileList(del.getAttribute('data-profile-list-delete'), del.getAttribute('data-profile-list-name') || 'this list', del.getAttribute('data-profile-list-enabled') === 'true');
+  });
+  document.getElementById('filtering-profile-list-add-btn')?.addEventListener('click', () => addFilteringProfileListFromURL());
+  document.getElementById('filtering-profile-file-input')?.addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 16 * 1024 * 1024) {
+      showToast('That file is larger than 16 MB.', 'error');
+      return;
+    }
+    try { await addFilteringProfileList(file.name, '', await file.text()); }
+    catch (err) { showToast('Could not read that file.', 'error'); }
+  });
+  document.getElementById('filtering-profiles-list')?.addEventListener('click', (e) => {
+    const edit = e.target.closest('.edit-filter-profile-btn');
+    if (edit) {
+      const profile = filteringProfiles.find((p) => p.id === edit.getAttribute('data-id'));
+      if (profile) openFilteringProfileEditor(profile);
+      return;
+    }
+    const del = e.target.closest('.delete-filter-profile-btn');
+    if (del) deleteFilteringProfile(del.getAttribute('data-id'), del.getAttribute('data-name') || 'this profile');
+  });
+}
+
+async function importAllowlistFile(file, profileID) {
+  if (!file) return;
+  if (file.size > 16 * 1024 * 1024) {
+    showToast('That allowlist is larger than 16 MB.', 'error');
+    return;
+  }
+  try {
+    const content = await file.text();
+    const res = await fetch(api('/api/filtering/allowlist/import'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ profile_id: profileID, name: file.name, content: content }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not import the allowlist'));
+    const data = await res.json();
+    const stats = data.stats || {};
+    const parsed = Number(stats.parsed || 0);
+    const skipped = Number(stats.skipped || 0);
+    if (profileID) {
+      await loadFilterProfiles();
+      const updated = filteringProfiles.find((p) => p.id === profileID);
+      if (updated) openFilteringProfileEditor(updated);
+    } else {
+      await loadFiltering();
+    }
+    showToast(`Added ${parsed} allowlist domain${parsed === 1 ? '' : 's'}${skipped ? `; ${skipped} line${skipped === 1 ? '' : 's'} skipped` : ''}.`, 'success');
+  } catch (e) {
+    showToast(e.message || 'Could not import the allowlist.', 'error');
+  }
+}
+
+async function addFilteringProfileList(name, url, content) {
+  const id = document.getElementById('filtering-profile-id')?.value || '';
+  if (!id) {
+    showToast('Save the profile once before uploading lists.', 'error');
+    return;
+  }
+  if (!name && !url) {
+    showToast('Enter a list name or URL.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(api('/api/filtering/lists'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ name: name || url, url: url || '', content: content || '', homepage: '', profile_id: id }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not add the blocklist'));
+    showToast('Blocklist added to this profile.', 'success');
+    await loadFilterProfiles();
+    const updated = filteringProfiles.find((p) => p.id === id);
+    if (updated) openFilteringProfileEditor(updated);
+  } catch (e) {
+    showToast(e.message || 'Could not add the blocklist.', 'error');
+  }
+}
+
+function addFilteringProfileListFromURL() {
+  const name = (document.getElementById('filtering-profile-list-name')?.value || '').trim();
+  const url = (document.getElementById('filtering-profile-list-url')?.value || '').trim();
+  if (!url) {
+    showToast('Enter a blocklist URL.', 'error');
+    return;
+  }
+  addFilteringProfileList(name || url, url, '');
+  document.getElementById('filtering-profile-list-name').value = '';
+  document.getElementById('filtering-profile-list-url').value = '';
+}
+
 function initFiltering() {
   if (filteringInitialized) return;
   filteringInitialized = true;
@@ -12068,6 +12651,8 @@ function initFiltering() {
       document.getElementById('filtering-homepage-input')?.value || '',
     );
   });
+  initFilteringProfileEvents();
+  loadFilterProfiles();
   document.getElementById('filter-test-btn')?.addEventListener('click', testFilterRule);
   document.getElementById('filter-test-input')?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -14556,6 +15141,9 @@ function switchTab(target, updateUrl = true, loadData = true) {
       if (target !== 'stream' && streamFallbackTimer) stopStreamFallback();
       if (target === 'filters') {
         loadFiltering();
+        // Profile assignment counts change from Users and LAN Devices, so refresh
+        // the cards whenever Ad Blocking is opened.
+        loadFilterProfiles();
       }
       if (target === 'systemlog') {
         loadSystemLog();
@@ -18973,6 +19561,7 @@ async function loadClients() {
   // page shows the list as soon as /api/clients answers. The option loader already
   // repopulates an open picker when it lands late.
   loadClientEgressOptions();
+  loadFilterProfiles();
   const countsPromise = loadClientQueryCounts(false);
 
   // Only when the grid holds no subscriber cards — the first load, or a retry after one that
@@ -19430,6 +20019,7 @@ async function openClientDevices(id) {
   body.innerHTML = '<div class="text-xs text-slate-400 py-8 text-center">Loading LAN devices…</div>';
   modal.classList.remove('hidden');
   safeFeatherReplace();
+  await loadFilterProfiles();
   await loadClientDevices();
 }
 
@@ -19490,7 +20080,7 @@ function renderClientDevicesCard(data) {
 
   const devices = Array.isArray(data.devices) ? data.devices : [];
   const deviceRows = devices.length === 0
-    ? '<tr><td colspan="4" class="py-6 text-center text-slate-500">No devices yet. Add one below.</td></tr>'
+    ? '<tr><td colspan="5" class="py-6 text-center text-slate-500">No devices yet. Add one below.</td></tr>'
     : devices.map((d) => {
       const named = !!(d.name && String(d.name).trim());
       const editing = named && clientDeviceEditing.has(d.ip);
@@ -19520,6 +20110,11 @@ function renderClientDevicesCard(data) {
         </td>
         <td class="py-2 px-3 text-cyan-300 whitespace-nowrap" title="${escapeHTML(d.ip)}">${escapeHTML(d.ip)}</td>
         <td class="py-2 px-3 text-slate-200 text-end whitespace-nowrap">${deviceQueryText(d.queries, data.approximate, data.unavailable)}</td>
+        <td class="py-2 px-3">
+          <select class="panel-field w-full min-w-0 text-[10px] py-1" data-device-profile="${escapeHTML(d.ip)}" title="Filtering profile for this device" aria-label="Filtering profile for ${escapeHTML(d.ip)}">
+            ${filterProfileOptionsHTML(d.profile || '', true)}
+          </select>
+        </td>
         <td class="py-2 px-3">
           <div class="flex items-center justify-end gap-0.5">${actions}</div>
         </td>
@@ -19561,6 +20156,7 @@ function renderClientDevicesCard(data) {
             <th class="device-col-name py-2 px-3 text-start">DEVICE</th>
             <th class="device-col-ip py-2 px-3 text-start">IP ADDRESS</th>
             <th class="device-col-queries py-2 px-3 text-end">QUERIES · ${range}</th>
+            <th class="device-col-profile py-2 px-3 text-start">FILTERING PROFILE</th>
             <th class="device-col-actions py-2 px-3 text-end">ACTIONS</th>
           </tr>
         </thead>
@@ -19594,6 +20190,28 @@ async function saveClientDeviceName(ip, name) {
     return true;
   } catch (err) {
     showToast('Could not save the device name: ' + (err && err.message ? err.message : 'unexpected error'), 'error');
+    return false;
+  }
+}
+
+async function saveClientDeviceProfile(ip, profile) {
+  if (!clientDevicesId) return false;
+  try {
+    const res = await fetch(api('/api/clients/device_profile'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: clientDevicesId, ip: ip, profile: profile }),
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'Could not save the device filtering profile'), 'error');
+      return false;
+    }
+    showToast(profile ? 'Device filtering profile saved.' : 'Device now inherits the account profile.', 'success');
+    await loadClients();
+    await loadClientDevices();
+    return true;
+  } catch (e) {
+    showToast(e.message || 'Could not save the device filtering profile.', 'error');
     return false;
   }
 }
@@ -19920,6 +20538,12 @@ function initClientEventListeners() {
       e.preventDefault();
       openClientDevices(openDevices.getAttribute('data-id'));
       return;
+    }
+  });
+  document.getElementById('client-devices-body')?.addEventListener('change', async (e) => {
+    const select = e.target.closest('[data-device-profile]');
+    if (select) {
+      await saveClientDeviceProfile(select.getAttribute('data-device-profile'), select.value);
     }
   });
   document.getElementById('client-devices-body')?.addEventListener('click', async (e) => {
@@ -21139,6 +21763,7 @@ function showToast(msg, type = 'info') {
         const known = Array.prototype.some.call(deviceSelect.options, (o) => o.value === stored);
         deviceSelect.value = known ? stored : '';
       }
+      populateClientFilterProfileSelect(client.filter_profile_id || '');
 
       if (enabledCheckbox) {
         enabledCheckbox.checked = client.enabled !== false;
@@ -21289,7 +21914,8 @@ function showToast(msg, type = 'info') {
           enabled: isEnabled,
           note: note,
           default_egress: val('edit-client-egress'),
-          device_tracking: val('edit-client-device-tracking')
+          device_tracking: val('edit-client-device-tracking'),
+          filter_profile_id: val('edit-client-filter-profile')
         };
 
         const res = await fetch(api(`/api/clients/${clientId}`), {

@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.21.0] — filtering profiles for people, devices and allowlists
+
+This release adds per-account and per-device ad-blocking policies, profile-local allowlists and full Android parity for managing them.
+
+### Added
+- **Filtering profiles on web.** Named policies with their own custom blocklists, presets, manual allowlist, uploaded allowlists and enabled flag.
+- **Per-account assignment.** A user can use Default, No filtering or a custom filtering profile.
+- **Per-device override.** A LAN device can inherit the user's profile, use Default, use No filtering or override it with a custom profile. Device → user → Default is the resolution order.
+- **Allowlist-only profiles.** Only enabled allowlists are reachable; blocklists and custom rules are ignored. The profile list shows an amber `ALLOWLIST ONLY` badge.
+- **Profile-local uploaded allowlists.** TXT, hosts and AdGuard `@@` files can be added inside a profile, enabled/disabled and deleted independently.
+- **Global uploaded allowlists.** The Ad Blocking Always allow card now keeps imported allowlist sources with enable/disable and delete controls.
+- **Profile-only presets.** A preset selected inside a profile is installed disabled for Default and enabled only for that profile.
+- **Live active counters.** Custom blocklists, presets and allowlists show how many are active in the profile.
+- **Filtering Profiles on Android.** A dedicated Settings → DNS policy page with the profile roster, full editor, pending-upload staging, counters, allowlist-only mode, account assignment and per-device overrides.
+- **v3 API.** `GET/POST /api/v3/filtering/profiles`, profile delete, allowlist import/delete/toggle, client `filter_profile_id`, per-device `profile` and `POST /clients/{id}/devices/profile`.
+
+### Changed
+- **Ad Blocking layout.** The policy card no longer scrolls as a whole; the Rule tester moved under Blocklists; Filtering Profiles sits below the two-column workspace.
+- **Android filtering editor.** New profiles can stage blocklists and allowlists before the first save; Save applies them in order. Preset and custom-list rows now use the same card styling as the rest of the app.
+- **Android LAN Devices.** Device rows are compact, use the Domains/Live Log geometry, and show a `Filtering Option` label above the profile chip.
+- **Android User Details.** Content fits the card without an internal scroll and stays above the system navigation area.
+
+### Fixed
+- **Allowlist-only profiles stay enabled.** `enabled` and `allow_only` are always serialized when saving a profile.
+- **Profile assignment counts refresh** when opening Filtering Profiles or Ad Blocking.
+- **Attaching an uploaded blocklist preserves `allow_only`.**
+- **Built-in profile JSON** now emits empty arrays instead of `null`.
+
+### Android
+- `android-v5.21.0`, version code 616.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.20.1] — restored live-log status names and sizing
 
 A UI patch for the status pills introduced in v5.20.0.

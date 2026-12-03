@@ -340,7 +340,7 @@
   <div id="edit-client-modal" role="dialog" aria-modal="true" aria-labelledby="edit-client-title"
     data-modal-close="close-edit-client-btn"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
-    <div class="glass-panel p-6 sm:p-7 w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
+    <div class="glass-panel edit-client-panel p-6 sm:p-7 w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-4">
       <div class="flex items-center justify-between pb-3.5 border-b border-slate-800">
         <div class="flex items-center gap-2.5">
           <div class="w-8 h-8 rounded-lg bg-cyan-500/20 flex items-center justify-center text-cyan-400 border border-cyan-500/30">
@@ -359,190 +359,189 @@
       <form id="edit-client-form" class="space-y-4">
         <input type="hidden" id="edit-client-id">
 
-        <!-- Row 1: Email/Name & the traffic plan — the limit and how often it returns.
-             The cycle sits beside the limit because the two are one decision: a
-             quota with no cycle has to be cleared by hand every period, which is
-             what "50 GB monthly" quietly meant before the cycle was added. -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label for="edit-client-name" class="block text-[11px] font-semibold text-slate-400 mb-1"><span class="text-red-400 font-bold">*</span> Email / User Name</label>
-            <input type="text" id="edit-client-name" required placeholder="e.g. customer-alex"
-              class="panel-field w-full">
-          </div>
-          <div class="grid grid-cols-5 gap-3.5">
-            <div class="col-span-2">
-              <label for="edit-client-traffic" class="block text-[11px] font-semibold text-slate-400 mb-1">Traffic Limit (GB)</label>
-              <input type="number" step="0.5" min="0" id="edit-client-traffic" placeholder="0 (0 = Unlimited)"
-                class="panel-field w-full font-mono">
-            </div>
-            <div class="col-span-3">
-              <label for="edit-client-traffic-cycle" class="block text-[11px] font-semibold text-slate-400 mb-1">Auto Reset</label>
-              <select id="edit-client-traffic-cycle"
+        <!-- Two balanced columns keep the editor inside the card. Identity and
+             addressing sit on the left; policy and credentials sit on the right. -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-4 items-start">
+          <div class="space-y-3.5 min-w-0">
+            <div>
+              <label for="edit-client-name" class="block text-[11px] font-semibold text-slate-400 mb-1"><span class="text-red-400 font-bold">*</span> Email / User Name</label>
+              <input type="text" id="edit-client-name" required placeholder="e.g. customer-alex"
                 class="panel-field w-full">
-                <option value="">Never (manual)</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-              </select>
             </div>
-          </div>
-        </div>
 
-        <!-- Row 2: Expiry (with Interactive Calendar Popup) & IP list -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 relative client-expiry-ip-row">
-          <div class="flex min-w-0 flex-col gap-3.5">
             <div class="grid grid-cols-2 gap-3.5">
+              <div>
+                <label for="edit-client-traffic" class="block text-[11px] font-semibold text-slate-400 mb-1">Traffic Limit (GB)</label>
+                <input type="number" step="0.5" min="0" id="edit-client-traffic" placeholder="0 = Unlimited"
+                  class="panel-field w-full font-mono">
+              </div>
+              <div>
+                <label for="edit-client-traffic-cycle" class="block text-[11px] font-semibold text-slate-400 mb-1">Auto Reset</label>
+                <select id="edit-client-traffic-cycle"
+                  class="panel-field w-full">
+                  <option value="">Never (manual)</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3.5 relative">
               <div>
                 <label for="edit-client-max-devices" class="block text-[11px] font-semibold text-slate-400 mb-1">Max Devices</label>
                 <input type="number" min="1" id="edit-client-max-devices" placeholder="Unlimited" title="Blank = unlimited"
                   class="panel-field w-full font-mono">
               </div>
-            </div>
-            <div class="relative">
-            <div class="flex items-center justify-between mb-1">
-              <label for="edit-client-expiry" class="block text-[11px] font-semibold text-slate-400">Expiry</label>
-              <button type="button" id="edit-client-clear-expiry-btn" class="panel-text-btn">Clear (Lifetime)</button>
-            </div>
-            <div class="relative flex items-center">
-              <input type="text" id="edit-client-expiry" placeholder="YYYY-MM-DD HH:mm:ss" readonly
-                class="panel-field panel-field-end-icon w-full text-cyan-300 font-mono cursor-pointer">
-              <button type="button" id="open-datepicker-btn" aria-label="Open expiry date picker" class="absolute end-2.5 text-slate-400 hover:text-cyan-400 transition">
-                <i data-feather="calendar" class="w-4 h-4"></i>
-              </button>
-            </div>
-
-            <!-- Modern Ant-Design Style DateTime Picker Popup -->
-            <!-- 288px below the sm breakpoint, not 320: this popup is absolutely positioned
-                 inside a modal whose backdrop has px-4, so on a 320px viewport the panel is
-                 288px wide and a 320px popup hung its trailing column — the last four days of
-                 every month — off the edge of the screen with nothing to scroll to reach it.
-
-                 start-0 rather than a physical left so the popup stays anchored to the same
-                 logical edge as the field that opens it, whatever the writing direction. -->
-            <div id="datepicker-popup" data-modal-popover class="hidden absolute start-0 top-full mt-1.5 z-50 p-3.5 rounded-xl bg-slate-900 border border-cyan-500/30 shadow-2xl w-[288px] sm:w-[340px] text-xs">
-              <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-800">
-                <div class="flex items-center gap-1.5">
-                  <button type="button" id="dp-prev-year" aria-label="Previous year" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&laquo;</button>
-                  <button type="button" id="dp-prev-month" aria-label="Previous month" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&lsaquo;</button>
+              <div class="relative">
+                <div class="flex items-center justify-between mb-1">
+                  <label for="edit-client-expiry" class="block text-[11px] font-semibold text-slate-400">Expiry</label>
+                  <button type="button" id="edit-client-clear-expiry-btn" class="panel-text-btn">Clear</button>
                 </div>
-                <div id="dp-month-year-label" class="font-bold text-slate-200 font-mono text-xs">Sep 2026</div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" id="dp-next-month" aria-label="Next month" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&rsaquo;</button>
-                  <button type="button" id="dp-next-year" aria-label="Next year" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&raquo;</button>
+                <div class="relative flex items-center">
+                  <input type="text" id="edit-client-expiry" placeholder="YYYY-MM-DD HH:mm:ss" readonly
+                    class="panel-field panel-field-end-icon w-full text-cyan-300 font-mono cursor-pointer">
+                  <button type="button" id="open-datepicker-btn" aria-label="Open expiry date picker" class="absolute end-2.5 text-slate-400 hover:text-cyan-400 transition">
+                    <i data-feather="calendar" class="w-4 h-4"></i>
+                  </button>
+                </div>
+
+                <!-- Modern Ant-Design Style DateTime Picker Popup -->
+                <!-- 288px below the sm breakpoint, not 320: this popup is absolutely positioned
+                     inside a modal whose backdrop has px-4, so on a 320px viewport the panel is
+                     288px wide and a 320px popup hung its trailing column — the last four days of
+                     every month — off the edge of the screen with nothing to scroll to reach it.
+
+                     start-0 rather than a physical left so the popup stays anchored to the same
+                     logical edge as the field that opens it, whatever the writing direction. -->
+                <div id="datepicker-popup" data-modal-popover class="hidden absolute start-0 top-full mt-1.5 z-50 p-3.5 rounded-xl bg-slate-900 border border-cyan-500/30 shadow-2xl w-[288px] sm:w-[340px] text-xs">
+                  <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-800">
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" id="dp-prev-year" aria-label="Previous year" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&laquo;</button>
+                      <button type="button" id="dp-prev-month" aria-label="Previous month" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&lsaquo;</button>
+                    </div>
+                    <div id="dp-month-year-label" class="font-bold text-slate-200 font-mono text-xs">Sep 2026</div>
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" id="dp-next-month" aria-label="Next month" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&rsaquo;</button>
+                      <button type="button" id="dp-next-year" aria-label="Next year" class="p-1 text-slate-400 hover:text-cyan-300 text-xs font-bold">&raquo;</button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-7 gap-1 text-center font-mono mb-3">
+                    <div class="text-[10px] font-bold text-slate-500">Su</div>
+                    <div class="text-[10px] font-bold text-slate-500">Mo</div>
+                    <div class="text-[10px] font-bold text-slate-500">Tu</div>
+                    <div class="text-[10px] font-bold text-slate-500">We</div>
+                    <div class="text-[10px] font-bold text-slate-500">Th</div>
+                    <div class="text-[10px] font-bold text-slate-500">Fr</div>
+                    <div class="text-[10px] font-bold text-slate-500">Sa</div>
+                  </div>
+                  <div id="dp-days-grid" class="grid grid-cols-7 gap-1 text-center font-mono text-xs mb-3">
+                    <!-- Days populated dynamically -->
+                  </div>
+
+                  <div class="flex items-center justify-between pt-2.5 border-t border-slate-800 text-[11px]">
+                    <div class="flex items-center gap-1.5 font-mono">
+                      <span class="text-slate-500">Time:</span>
+                      <select id="dp-hour-select" aria-label="Expiry hour" class="panel-field panel-field-sm datepicker-time-select"></select>
+                      <span class="text-slate-500">:</span>
+                      <select id="dp-minute-select" aria-label="Expiry minute" class="panel-field panel-field-sm datepicker-time-select"></select>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" id="dp-set-now-btn" class="panel-btn panel-btn-sm panel-btn-neutral">Now (+30d)</button>
+                      <button type="button" id="dp-confirm-btn" class="panel-btn panel-btn-primary panel-btn-sm">OK</button>
+                    </div>
+                  </div>
                 </div>
               </div>
+            </div>
 
-              <!-- Calendar Grid & Time Column -->
-              <div class="grid grid-cols-7 gap-1 text-center font-mono mb-3">
-                <div class="text-[10px] font-bold text-slate-500">Su</div>
-                <div class="text-[10px] font-bold text-slate-500">Mo</div>
-                <div class="text-[10px] font-bold text-slate-500">Tu</div>
-                <div class="text-[10px] font-bold text-slate-500">We</div>
-                <div class="text-[10px] font-bold text-slate-500">Th</div>
-                <div class="text-[10px] font-bold text-slate-500">Fr</div>
-                <div class="text-[10px] font-bold text-slate-500">Sa</div>
-              </div>
-              <div id="dp-days-grid" class="grid grid-cols-7 gap-1 text-center font-mono text-xs mb-3">
-                <!-- Days populated dynamically -->
-              </div>
+            <div class="flex min-w-0 flex-col">
+              <label for="edit-client-ip" class="block text-[11px] font-semibold text-slate-400 mb-1">IP Addresses</label>
+              <textarea id="edit-client-ip" rows="3" placeholder="e.g. 5.200.10.42, 203.0.113.0/24"
+                class="panel-field w-full flex-1 font-mono resize-y"></textarea>
+              <p class="text-[10px] text-slate-500 mt-1">Host addresses and CIDR blocks are both accepted, comma-separated. CIDRs are exempt from the device limit.</p>
+            </div>
 
-              <!-- Time Selector -->
-              <div class="flex items-center justify-between pt-2.5 border-t border-slate-800 text-[11px]">
-                <div class="flex items-center gap-1.5 font-mono">
-                  <span class="text-slate-500">Time:</span>
-                  <select id="dp-hour-select" aria-label="Expiry hour" class="panel-field panel-field-sm datepicker-time-select"></select>
-                  <span class="text-slate-500">:</span>
-                  <select id="dp-minute-select" aria-label="Expiry minute" class="panel-field panel-field-sm datepicker-time-select"></select>
+            <div>
+              <label for="edit-client-note" class="block text-[11px] font-semibold text-slate-400 mb-1">Comment / Note</label>
+              <input type="text" id="edit-client-note" placeholder="e.g. customer-a / VIP Plan"
+                class="panel-field w-full">
+            </div>
+
+            <fieldset class="contents">
+              <legend class="sr-only">Account status</legend>
+              <div class="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-xs font-semibold text-slate-300">Account Status</span>
+                  <span id="edit-client-status-label" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold">ACTIVE</span>
                 </div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" id="dp-set-now-btn" class="panel-btn panel-btn-sm panel-btn-neutral">Now (+30d)</button>
-                  <button type="button" id="dp-confirm-btn" class="panel-btn panel-btn-primary panel-btn-sm">OK</button>
-                </div>
+                <label class="switch">
+                  <input type="checkbox" id="edit-client-enabled" checked>
+                  <span class="slider"></span>
+                </label>
               </div>
+            </fieldset>
+          </div>
+
+          <div class="space-y-3.5 min-w-0">
+            <!-- Default egress: the fallback exit for names no domain or service
+                 rule names. A subscriber can be sold a country exit without
+                 changing the operator's global routing. -->
+            <div>
+              <label for="edit-client-egress" class="block text-[11px] font-semibold text-slate-400 mb-1">Default Egress</label>
+              <select id="edit-client-egress"
+                class="panel-field w-full">
+                <option value="">This Server</option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1">Used only when no domain override or service default names an exit. Domain and service rules still win.</p>
+            </div>
+
+            <div>
+              <label for="edit-client-device-tracking" class="block text-[11px] font-semibold text-slate-400 mb-1">LAN Devices</label>
+              <select id="edit-client-device-tracking" class="panel-field w-full">
+                <option value="">Default (automatic for a small LAN)</option>
+                <option value="auto">Add automatically</option>
+                <option value="manual">Add manually</option>
+                <option value="off">Off</option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1">Tracks devices seen in this account's CIDRs. Proxied traffic stays counted for the whole account.</p>
+            </div>
+
+            <div>
+              <label for="edit-client-filter-profile" class="block text-[11px] font-semibold text-slate-400 mb-1">Filtering profile</label>
+              <select id="edit-client-filter-profile" class="panel-field w-full">
+                <option value="">Default (all enabled blocklists)</option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1">Adblock policy for this account. A LAN device can override it in the device card.</p>
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="edit-client-uuid" class="block text-[11px] font-semibold text-slate-400">UUID (RFC 4122 v4)</label>
+                <button type="button" id="edit-client-regen-uuid" class="panel-text-btn panel-text-btn-accent">
+                  <i data-feather="refresh-cw" class="w-2.5 h-2.5"></i> Regenerate
+                </button>
+              </div>
+              <input type="text" id="edit-client-uuid"
+                class="panel-field w-full text-cyan-300 font-mono">
+            </div>
+
+            <!-- Registration Secret (Phase B): the out-of-band credential the
+                 subscriber pastes on their /sub/ page to move their binding. -->
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="edit-client-secret" class="block text-[11px] font-semibold text-slate-400">Registration Secret (IP register)</label>
+                <button type="button" id="edit-client-regen-secret" class="panel-text-btn panel-text-btn-accent">
+                  <i data-feather="refresh-cw" class="w-2.5 h-2.5"></i> Regenerate
+                </button>
+              </div>
+              <input type="text" id="edit-client-secret" readonly
+                class="panel-field w-full text-amber-300 font-mono">
+              <p class="text-[10px] text-slate-500 mt-1">Deliver this secret to the subscriber separately from their /sub/ link. Regenerating invalidates the old one immediately.</p>
             </div>
           </div>
-          </div>
-
-          <div class="flex min-w-0 flex-col">
-            <label for="edit-client-ip" class="block text-[11px] font-semibold text-slate-400 mb-1">IP Addresses</label>
-            <textarea id="edit-client-ip" rows="3" placeholder="e.g. 5.200.10.42, 203.0.113.0/24"
-              class="panel-field w-full flex-1 font-mono resize-y"></textarea>
-            <p class="text-[10px] text-slate-500 mt-1">Host addresses and CIDR blocks are both accepted, comma-separated. CIDRs are exempt from the device limit.</p>
-          </div>
         </div>
-
-        <!-- Default egress: the fallback exit for names no domain or service rule
-             names. A subscriber can be sold a country exit without changing the
-             operator's global routing. -->
-        <div>
-          <label for="edit-client-egress" class="block text-[11px] font-semibold text-slate-400 mb-1">Default Egress</label>
-          <select id="edit-client-egress"
-            class="panel-field w-full">
-            <option value="">This Server</option>
-          </select>
-          <p class="text-[10px] text-slate-500 mt-1">Used only when no domain override or service default names an exit. Domain and service rules still win.</p>
-        </div>
-
-        <div>
-          <label for="edit-client-device-tracking" class="block text-[11px] font-semibold text-slate-400 mb-1">LAN Devices</label>
-          <select id="edit-client-device-tracking" class="panel-field w-full">
-            <option value="">Default (automatic for a small LAN)</option>
-            <option value="auto">Add automatically</option>
-            <option value="manual">Add manually</option>
-            <option value="off">Off</option>
-          </select>
-          <p class="text-[10px] text-slate-500 mt-1">Tracks devices seen in this account's CIDRs. Proxied traffic stays counted for the whole account.</p>
-        </div>
-
-        <!-- Row 3: UUID with Regenerate -->
-        <div>
-          <div class="flex justify-between items-center mb-1">
-            <label for="edit-client-uuid" class="block text-[11px] font-semibold text-slate-400">UUID (RFC 4122 v4)</label>
-            <button type="button" id="edit-client-regen-uuid" class="panel-text-btn panel-text-btn-accent">
-              <i data-feather="refresh-cw" class="w-2.5 h-2.5"></i> Regenerate
-            </button>
-          </div>
-          <input type="text" id="edit-client-uuid"
-            class="panel-field w-full text-cyan-300 font-mono">
-        </div>
-
-        <!-- Row 3b: Registration Secret (Phase B) — the out-of-band credential the
-             subscriber pastes on their /sub/ page to move their binding. Give it to
-             the subscriber through a DIFFERENT channel than the portal link: the
-             link alone must stay read-only (Mantis C-03). -->
-        <div>
-          <div class="flex justify-between items-center mb-1">
-            <label for="edit-client-secret" class="block text-[11px] font-semibold text-slate-400">Registration Secret (IP register)</label>
-            <button type="button" id="edit-client-regen-secret" class="panel-text-btn panel-text-btn-accent">
-              <i data-feather="refresh-cw" class="w-2.5 h-2.5"></i> Regenerate
-            </button>
-          </div>
-          <input type="text" id="edit-client-secret" readonly
-            class="panel-field w-full text-amber-300 font-mono">
-          <p class="text-[10px] text-slate-500 mt-1">Deliver this secret to the subscriber separately from their /sub/ link. Regenerating invalidates the old one immediately.</p>
-        </div>
-
-        <!-- Row 4: Comment / Note -->
-        <div>
-          <label for="edit-client-note" class="block text-[11px] font-semibold text-slate-400 mb-1">Comment / Note</label>
-          <input type="text" id="edit-client-note" placeholder="e.g. customer-a / VIP Plan"
-            class="panel-field w-full">
-        </div>
-
-        <!-- Row 6: Enabled Toggle Switch -->
-        <fieldset class="contents">
-          <legend class="sr-only">Account status</legend>
-          <div class="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-          <div class="flex items-center gap-2.5">
-            <span class="text-xs font-semibold text-slate-300">Account Status</span>
-            <span id="edit-client-status-label" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold">ACTIVE</span>
-          </div>
-          <label class="switch">
-            <input type="checkbox" id="edit-client-enabled" checked>
-            <span class="slider"></span>
-          </label>
-        </div>
-        </fieldset>
 
         <!-- Modal Footer: Reset Traffic on left, Cancel & Save on right -->
         <div class="flex items-center justify-between pt-3 border-t border-slate-800">
@@ -612,6 +611,117 @@
         </button>
       </div>
       <div id="client-devices-body" class="mt-4"></div>
+    </div>
+  </div>
+
+  <!-- FILTERING PROFILE EDITOR MODAL. The profile row stays visible behind
+       the card and is highlighted while its settings are being edited. -->
+  <div id="filtering-profile-modal" role="dialog" aria-modal="true" aria-labelledby="filtering-profile-modal-title"
+    data-modal-close="filtering-profile-close"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
+    <div class="glass-panel p-5 sm:p-6 w-full max-w-5xl max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h2 id="filtering-profile-modal-title" class="text-sm font-bold text-white font-heading">Filtering Profile</h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">Blocklists, allowlist and assignment mode</p>
+        </div>
+        <button id="filtering-profile-close" type="button" aria-label="Close filtering profile" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+          <i data-feather="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="mt-4">
+        <div id="filtering-profile-editor" class="space-y-3">
+          <input type="hidden" id="filtering-profile-id">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="filtering-profile-name" class="block text-[11px] font-semibold text-slate-400 mb-1">Profile name</label>
+              <input type="text" id="filtering-profile-name" maxlength="80" class="panel-field w-full" placeholder="e.g. Kids">
+            </div>
+            <div>
+              <label for="filtering-profile-description" class="block text-[11px] font-semibold text-slate-400 mb-1">Description</label>
+              <input type="text" id="filtering-profile-description" maxlength="500" class="panel-field w-full" placeholder="Optional note">
+            </div>
+          </div>
+
+          <!-- Two balanced columns keep the editor inside the modal without the
+               card itself scrolling. Each long list scrolls on its own. -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 items-start">
+            <div class="space-y-3 min-w-0">
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="block text-[11px] font-semibold text-slate-400">Custom blocklists</label>
+                  <span id="filtering-profile-custom-count" class="filtering-count-badge">0 active</span>
+                </div>
+                <div id="filtering-profile-lists" class="filtering-profile-lists"></div>
+                <div class="flex items-center gap-2 mt-1.5">
+                  <input type="text" id="filtering-profile-list-name" maxlength="80" class="panel-field flex-1 min-w-0 font-mono text-xs" placeholder="Custom list name" aria-label="Custom blocklist name">
+                  <input type="url" id="filtering-profile-list-url" class="panel-field flex-1 min-w-0 font-mono text-xs" placeholder="https://example.com/list.txt" aria-label="Custom blocklist URL">
+                  <button type="button" id="filtering-profile-list-add-btn" class="panel-btn panel-btn-neutral shrink-0">Add URL</button>
+                  <label class="filtering-upload-btn shrink-0">
+                    <i data-feather="upload" class="w-3.5 h-3.5"></i>
+                    <span>Upload</span>
+                    <input type="file" id="filtering-profile-file-input" accept=".txt,.list,.hosts,text/plain" class="hidden">
+                  </label>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <label class="block text-[11px] font-semibold text-slate-400">Blocklist presets</label>
+                    <span id="filtering-profile-preset-count" class="filtering-count-badge">0 active</span>
+                  </div>
+                  <input type="search" id="filtering-profile-preset-search" class="panel-field panel-field-sm w-44 font-mono text-[10px] shrink-0" placeholder="Search presets…" aria-label="Search blocklist presets">
+                </div>
+                <div id="filtering-profile-presets" class="filtering-profile-lists"></div>
+                <p class="text-[10px] text-slate-500 mt-1">Selecting an uninstalled preset downloads it on Save and enables it only for this profile.</p>
+              </div>
+            </div>
+
+            <div class="space-y-3 min-w-0">
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="block text-[11px] font-semibold text-slate-400" for="filtering-profile-allowlist">Allowlists</label>
+                  <span id="filtering-profile-allowlist-count" class="filtering-count-badge">0 active</span>
+                </div>
+                <div class="filtering-field filtering-allowlist rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <label for="filtering-profile-allowlist" class="block text-[10px] text-slate-500 mb-1">Manual domains (one per line)</label>
+                  <textarea id="filtering-profile-allowlist" rows="3" spellcheck="false"
+                    class="panel-field w-full font-mono text-xs"
+                    placeholder="school.example&#10;*.allowed.example"
+                    aria-label="Profile allowlist"></textarea>
+                  <div class="flex items-center justify-between gap-2 mt-1">
+                    <span class="text-[10px] text-slate-500">TXT, hosts or AdGuard @@ rules</span>
+                    <label class="filtering-upload-btn text-[10px] shrink-0">
+                      <i data-feather="upload" class="w-3 h-3"></i>
+                      <span>Upload allowlist</span>
+                      <input type="file" id="filtering-profile-allowlist-file" accept=".txt,.list,.hosts,text/plain" class="hidden">
+                    </label>
+                  </div>
+                  <div id="filtering-profile-allowlist-sources" class="filtering-profile-lists mt-1"></div>
+                </div>
+              </div>
+              <label class="flex items-start gap-2 text-xs text-slate-300">
+                <input type="checkbox" id="filtering-profile-allow-only" class="accent-amber-500 mt-0.5">
+                <span>Allowlist-only mode <span class="text-slate-500">— block every domain not on this list (or the global allowlist).</span></span>
+              </label>
+              <p id="filtering-profile-allow-only-note" class="allow-only-note text-[10px] text-slate-500">Blocklists and allowlists both apply.</p>
+            </div>
+          </div>
+
+          <!-- Footer pinned to the bottom of the card: the enable tick and the
+               two actions stay together however tall the two columns grow. -->
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800">
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" id="filtering-profile-enabled" checked class="accent-cyan-500"> Enabled
+            </label>
+            <div class="flex items-center gap-2 ml-auto">
+              <span id="filtering-profile-status" class="text-[11px] text-slate-400"></span>
+              <button type="button" id="filtering-profile-save-btn" class="panel-btn panel-btn-primary">Save profile</button>
+              <button type="button" id="filtering-profile-cancel-btn" class="panel-btn panel-btn-neutral">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1829,19 +1939,29 @@
                 </label>
               </div>
 
-              <label class="filtering-field filtering-allowlist">Always allow (one domain per line)
+              <div class="filtering-field filtering-allowlist">
+                <label for="filtering-allowlist-input">Always allow (one domain per line)</label>
                 <textarea id="filtering-allowlist-input" rows="3" spellcheck="false"
                   class="panel-field mt-1 w-full font-mono text-xs"
                   placeholder="example.com&#10;*.trusted.example"
                   aria-label="Filtering allowlist"></textarea>
-              </label>
+                <div class="flex items-center justify-between gap-2 mt-1">
+                  <span class="text-[10px] text-slate-500">TXT, hosts or AdGuard @@ rules</span>
+                  <label class="filtering-upload-btn text-[10px] shrink-0">
+                    <i data-feather="upload" class="w-3 h-3"></i>
+                    <span>Upload allowlist</span>
+                    <input type="file" id="filtering-allowlist-file" accept=".txt,.list,.hosts,text/plain" class="hidden">
+                  </label>
+                </div>
+                <div id="filtering-allowlist-sources" class="filtering-profile-lists mt-1"></div>
+              </div>
 
               <label class="filtering-field filtering-allowlist filtering-custom-rules">Custom filtering rules (AdGuard syntax)
                 <textarea id="filtering-custom-rules-input" rows="6" spellcheck="false"
                   class="panel-field mt-1 w-full font-mono text-xs"
                   placeholder="||ads.example.com^&#10;@@||allowed.example.com^&#10;||tracking.example.com^$important"
                   aria-label="Custom filtering rules"></textarea>
-                <span class="text-[10px] text-slate-500 mt-1 block">AdGuard/uBlock network rules: ||domain^ blocks, @@||domain^ allows, $dnsrewrite=IP answers A/AAAA with that IP, and $dnsrewrite=host returns a CNAME. $dnstype=HTTPS (or A|AAAA, SVCB, TYPE65) narrows a rule to those query types — useful for withholding HTTPS/SVCB hints without touching A/AAAA. Custom regex uses RE2 (max 64 patterns, 512 characters each). Downloaded-list regex, cosmetic rules, and scoped $client, $denyallow and $badfilter modifiers are skipped.</span>
+                <span class="text-[10px] text-slate-500 mt-1 block">AdGuard/uBlock network rules: ||domain^ blocks, @@||domain^ allows, $dnsrewrite=IP answers A/AAAA with that IP, and $dnsrewrite=host returns a CNAME. $dnstype=HTTPS (or A|AAAA, SVCB, TYPE65) narrows a rule to those query types — useful for withholding HTTPS/SVCB hints without touching A/AAAA. Custom regex uses RE2 (max 64 patterns, 512 characters each). Downloaded-list regex, cosmetic rules, and scoped $client and $badfilter modifiers are skipped. $denyallow is applied to the rule.</span>
               </label>
 
               <div class="filtering-settings-actions">
@@ -1853,41 +1973,9 @@
               </div>
             </div>
 
-            <!-- Rule tester. Read-only: it asks the live matcher what it would do with
-                 a name, including which list and whether the match was exact or a
-                 parent wildcard. -->
-            <div class="glass-panel panel-card filtering-rule-tester space-y-3">
-              <div>
-                <h3 class="panel-card-header">
-                  <i data-feather="search" class="w-4 h-4"></i> Rule tester
-                </h3>
-                <p class="text-[11px] text-slate-400 mt-1">
-                  Check how the live rules classify a name for a query type before adding
-                  or debugging one. The result names every matching list in precedence
-                  order, the winning action, and any conflict, allow or suppression.
-                </p>
-              </div>
-              <div class="flex gap-2">
-                <input type="text" id="filter-test-input" maxlength="253" autocomplete="off"
-                  spellcheck="false" placeholder="ads.example.com"
-                  class="panel-field flex-1 min-w-0 font-mono" aria-label="Domain to test">
-                <label class="sr-only" for="filter-test-qtype">Query type</label>
-                <select id="filter-test-qtype" class="panel-field shrink-0 font-mono"
-                  aria-label="Query type" title="Query type used by dnstype rules">
-                  <option value="A" selected>A</option>
-                  <option value="AAAA">AAAA</option>
-                  <option value="TXT">TXT</option>
-                  <option value="MX">MX</option>
-                  <option value="ANY">ANY</option>
-                </select>
-                <button type="button" id="filter-test-btn" class="panel-btn panel-btn-primary shrink-0">
-                  Test rule
-                </button>
-              </div>
-              <div id="filter-test-result" class="hidden" aria-live="polite"></div>
-            </div>
           </div>
 
+          <div class="filtering-right-column">
           <div class="glass-panel panel-card filtering-lists-card">
             <div class="filtering-card-head">
               <h4 class="filtering-card-title">Blocklists</h4>
@@ -1945,8 +2033,61 @@
               and the complete raw list.
             </p>
           </div>
+
+              <!-- Rule tester. Read-only: it asks the live matcher what it would do with
+                   a name, including which list and whether the match was exact or a
+                   parent wildcard. -->
+              <div class="glass-panel panel-card filtering-rule-tester space-y-3">
+                <div>
+                  <h3 class="panel-card-header">
+                    <i data-feather="search" class="w-4 h-4"></i> Rule tester
+                  </h3>
+                  <p class="text-[11px] text-slate-400 mt-1">
+                    Check how the live rules classify a name for a query type before adding
+                    or debugging one. The result names every matching list in precedence
+                    order, the winning action, and any conflict, allow or suppression.
+                  </p>
+                </div>
+                <div class="flex gap-2">
+                  <input type="text" id="filter-test-input" maxlength="253" autocomplete="off"
+                    spellcheck="false" placeholder="ads.example.com"
+                    class="panel-field flex-1 min-w-0 font-mono" aria-label="Domain to test">
+                  <label class="sr-only" for="filter-test-qtype">Query type</label>
+                  <select id="filter-test-qtype" class="panel-field shrink-0 font-mono"
+                    aria-label="Query type" title="Query type used by dnstype rules">
+                    <option value="A" selected>A</option>
+                    <option value="AAAA">AAAA</option>
+                    <option value="TXT">TXT</option>
+                    <option value="MX">MX</option>
+                    <option value="ANY">ANY</option>
+                  </select>
+                  <button type="button" id="filter-test-btn" class="panel-btn panel-btn-primary shrink-0">
+                    Test rule
+                  </button>
+                </div>
+                <div id="filter-test-result" class="hidden" aria-live="polite"></div>
+              </div>
+          </div>
         </div>
 
+
+          <!-- Filtering profiles: named adblock policies assigned to accounts or
+               individual LAN devices. Routing groups remain separate. -->
+          <div class="glass-panel panel-card p-5 sm:p-6 space-y-3" id="filtering-profiles-card">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <h3 class="panel-card-header">
+                  <i data-feather="shield" class="w-4 h-4 text-cyan-400"></i> Filtering Profiles
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">Named blocklist + allowlist policies. Assign them to an account or one LAN device.</p>
+              </div>
+              <button type="button" id="filtering-profile-new-btn" class="panel-btn panel-btn-primary shrink-0">New profile</button>
+            </div>
+            <div id="filtering-profiles-list" class="space-y-2">
+              <div class="text-slate-500 text-xs py-1">Loading profiles…</div>
+            </div>
+
+          </div>
       </section>
 
       <!-- ============================================== -->

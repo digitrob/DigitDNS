@@ -35,6 +35,12 @@ var (
 	// installed, so the preset picker can show a number without downloading every
 	// list on each page load.
 	bucketPresetCounts = []byte("preset_counts")
+	// bucketFilterProfiles holds operator-defined filtering profiles: a named
+	// selection of blocklists plus an allowlist, assigned to accounts/devices.
+	bucketFilterProfiles = []byte("filter_profiles")
+	// bucketAllowlistSources holds uploaded/URL allowlist files separately from
+	// the manual allowlist text, so each imported list can be counted and removed.
+	bucketAllowlistSources = []byte("allowlist_sources")
 )
 
 // bucketsInUse is everything a v1.5.0 database actually holds.
@@ -47,7 +53,7 @@ var (
 // daemon does not make; they are dropped rather than carried forward and audited
 // again at every release.
 var (
-	bucketsInUse   = [][]byte{bucketClients, bucketPolicies, bucketSettings, bucketCustomGroups, bucketGroupIcons, bucketAgents, bucketAgentTokens, bucketFilterLists, bucketFilterSources, bucketPresetCounts}
+	bucketsInUse   = [][]byte{bucketClients, bucketPolicies, bucketSettings, bucketCustomGroups, bucketGroupIcons, bucketAgents, bucketAgentTokens, bucketFilterLists, bucketFilterSources, bucketPresetCounts, bucketFilterProfiles, bucketAllowlistSources}
 	bucketsRetired = [][]byte{bucketLogs, bucketUpstreams}
 )
 
