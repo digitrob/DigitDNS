@@ -1380,6 +1380,21 @@ func upstreamHealthIssue(s UpstreamStat) (string, bool) {
 // setting: it is the globally eligible pool, not the raw list. The retired
 // per-profile "fail" choice is read as pool by Normalized.
 func (p *UpstreamPool) ExchangeFor(req *dns.Msg, domain string) (*dns.Msg, time.Duration, string, error) {
+	return p.exchangeFor(req, domain, nil)
+}
+
+// ExchangeForExcluding is ExchangeFor with the named resolvers removed from
+// every candidate list. The DNSSEC recovery path uses it after an upstream
+// returns a negative answer that carries no denial proof: retrying the same
+// resolver would only return the same unusable response.
+func (p *UpstreamPool) ExchangeForExcluding(req *dns.Msg, domain string, exclude map[string]struct{}) (*dns.Msg, time.Duration, string, error) {
+	if len(exclude) == 0 {
+		return p.ExchangeFor(req, domain)
+	}
+	return p.exchangeFor(req, domain, exclude)
+}
+
+func (p *UpstreamPool) exchangeFor(req *dns.Msg, domain string, exclude map[string]struct{}) (*dns.Msg, time.Duration, string, error) {
 	if req == nil {
 		return nil, 0, "", errors.New("nil dns request")
 	}
@@ -1420,11 +1435,22 @@ func (p *UpstreamPool) ExchangeFor(req *dns.Msg, domain string) (*dns.Msg, time.
 	fallbackCandidates := p.availableCandidates(snap.candidates(resolution.TransportAny))
 
 	candidates := p.availableCandidates(snap.candidates(effectiveTransport))
+	if len(exclude) > 0 {
+		candidates = withoutUpstreams(candidates, exclude)
+		fallbackCandidates = withoutUpstreams(fallbackCandidates, exclude)
+	}
 	strategy := poolStrategy(racing)
-	switch policy.DefaultStrategy {
-	case resolution.StrategyFastest, resolution.StrategySequential,
-		resolution.StrategyHedged, resolution.StrategyBestKnown, resolution.StrategyAdaptive:
-		strategy = policy.DefaultStrategy
+	if len(exclude) > 0 {
+		// Recovery walks the configured order instead of racing. The caller is
+		// excluding resolvers one by one, so a race would keep handing back a
+		// different broken resolver before reaching a healthy one.
+		strategy = resolution.StrategySequential
+	} else {
+		switch policy.DefaultStrategy {
+		case resolution.StrategyFastest, resolution.StrategySequential,
+			resolution.StrategyHedged, resolution.StrategyBestKnown, resolution.StrategyAdaptive:
+			strategy = policy.DefaultStrategy
+		}
 	}
 
 	// A profile pin outranks the global default; the global default outranks the
@@ -1432,26 +1458,32 @@ func (p *UpstreamPool) ExchangeFor(req *dns.Msg, domain string) (*dns.Msg, time.
 	// greys out strategy/interval/protocol controls, so this path uses that
 	// resolver directly. A per-domain pin still respects the protocol filter,
 	// because the profile is a narrower policy rather than a global override.
-	pinned := ""
-	globalPin := false
-	if hasProfile && profile.Upstream != "" {
-		pinned = profile.Upstream
-	} else if policy.DefaultUpstream != "" {
-		pinned = policy.DefaultUpstream
-		globalPin = true
-	}
-	if globalPin && slices.Contains(snap.upstreams, pinned) {
-		// A Single Upstream is authoritative: the strategy, interval and
-		// protocol chips are bypassed for names without their own profile.
-		candidates = []string{pinned}
-	} else {
-		candidates = pinCandidate(candidates, pinned)
-	}
-	if hasProfile {
-		switch profile.Strategy {
-		case resolution.StrategyFastest, resolution.StrategySequential,
-			resolution.StrategyHedged, resolution.StrategyBestKnown, resolution.StrategyAdaptive:
-			strategy = profile.Strategy
+	// A pinned resolver and a profile's strategy are normal-path policy. The
+	// exclusion path is a recovery walk over the whole eligible pool: honouring a
+	// pin there would leave the caller with the one resolver it already knows is
+	// broken, and a racing strategy would keep choosing another broken resolver.
+	if len(exclude) == 0 {
+		pinned := ""
+		globalPin := false
+		if hasProfile && profile.Upstream != "" {
+			pinned = profile.Upstream
+		} else if policy.DefaultUpstream != "" {
+			pinned = policy.DefaultUpstream
+			globalPin = true
+		}
+		if globalPin && slices.Contains(snap.upstreams, pinned) {
+			// A Single Upstream is authoritative: the strategy, interval and
+			// protocol chips are bypassed for names without their own profile.
+			candidates = []string{pinned}
+		} else {
+			candidates = pinCandidate(candidates, pinned)
+		}
+		if hasProfile {
+			switch profile.Strategy {
+			case resolution.StrategyFastest, resolution.StrategySequential,
+				resolution.StrategyHedged, resolution.StrategyBestKnown, resolution.StrategyAdaptive:
+				strategy = profile.Strategy
+			}
 		}
 	}
 
@@ -1537,6 +1569,19 @@ func (p *UpstreamPool) exchangeNamedFallback(req *dns.Msg) (*dns.Msg, time.Durat
 		return nil, 0, "", errors.New("fallback upstream returned " + rcode)
 	}
 	return resp, dur, upstream, nil
+}
+
+// withoutUpstreams returns a copy of list with every excluded resolver removed.
+// The snapshot lists are immutable, so callers must never filter in place.
+func withoutUpstreams(list []string, exclude map[string]struct{}) []string {
+	out := make([]string, 0, len(list))
+	for _, upstream := range list {
+		if _, skip := exclude[upstream]; skip {
+			continue
+		}
+		out = append(out, upstream)
+	}
+	return out
 }
 
 // poolStrategy is the strategy represented by the legacy racing flag. Hedged is

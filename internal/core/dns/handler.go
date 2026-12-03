@@ -1641,12 +1641,40 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 	if validator != nil && resp != nil {
 		if !validating || resp.Truncated {
 			resp.AuthenticatedData = false
-		} else if result := h.validateUpstream(q, resp); result.Status == dnssec.Bogus {
-			m := new(dns.Msg)
-			m.SetRcode(r, dns.RcodeServerFailure)
-			attachBogusEDE(m, r)
-			h.logQuery(start, clientIP, accountName, proto, domain, "DNSSEC Bogus", "BOGUS", false, upstream, matchedPattern, q.Qtype, dns.RcodeServerFailure, nil)
-			return m
+		} else {
+			result := h.validateUpstream(q, resp)
+			if result.Status == dnssec.Bogus && negativeWithoutDenialProof(resp) {
+				// A resolver can return a negative answer without the NSEC or
+				// NSEC3 records that prove it, usually because it could not
+				// reach the zone's authority. The proof is not optional: without
+				// it the answer is Bogus, but another resolver in the pool may
+				// hold (or fetch) the complete response. Retry with each broken
+				// resolver excluded rather than turning one upstream's bad cache
+				// into SERVFAIL for the client.
+				excluded := map[string]struct{}{upstream: {}}
+				for attempt := 0; attempt < dnssecProofRetryAttempts; attempt++ {
+					alt, _, altUpstream, altErr := h.upstreams.ExchangeForExcluding(upstreamQuery, domain, excluded)
+					if altErr != nil || alt == nil || altUpstream == "" {
+						break
+					}
+					if _, seen := excluded[altUpstream]; seen {
+						break
+					}
+					excluded[altUpstream] = struct{}{}
+					altResult := h.validateUpstream(q, alt)
+					if altResult.Status != dnssec.Bogus {
+						resp, upstream, result = alt, altUpstream, altResult
+						break
+					}
+				}
+			}
+			if result.Status == dnssec.Bogus {
+				m := new(dns.Msg)
+				m.SetRcode(r, dns.RcodeServerFailure)
+				attachBogusEDE(m, r)
+				h.logQuery(start, clientIP, accountName, proto, domain, "DNSSEC Bogus", "BOGUS", false, upstream, matchedPattern, q.Qtype, dns.RcodeServerFailure, nil)
+				return m
+			}
 		}
 	}
 

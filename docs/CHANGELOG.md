@@ -6,6 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.21.3] — resilient DNSSEC denial proofs
+
+### Fixed
+- **Negative answers without denial records are retried elsewhere.** Some public resolvers answer a name under an empty non-terminal with a bare NXDOMAIN: no SOA, NSEC or NSEC3. The validator correctly called that Bogus, but the client then received SERVFAIL even when another resolver in the pool could prove the answer.
+- DigitDNS now retries a negative Bogus answer on the next eligible upstream, excluding each resolver that returned an unprovable response. The retry walks the configured order and validates every candidate before it is served.
+- `ip6.arpa` reverse lookups under `f.ip6.arpa` now resolve on networks where Cloudflare, Quad9, ControlD or OpenDNS return the incomplete negative response, as long as a DNSSEC-correct resolver is in the pool.
+- Added regression tests for empty-non-terminal NODATA proofs, the upstream exclusion walk, and handler-level retry.
+
+### Android
+- `android-v5.21.3`, version code 619.
+- No Android behaviour changed; the APK version is aligned with the server release.
+
+### Notes
+- No database schema migration is required.
+- Operators whose entire upstream pool drops denial records should keep one DNSSEC-correct resolver (for example Google DNS) in the pool.
+
+---
+
+## 🏷️ [v5.21.2] — DNSSEC and IPv6 reverse lookups
+
+### Fixed
+- **DNSSEC NODATA proofs for empty non-terminals.** Reverse-IPv6 names under an empty non-terminal such as `f.ip6.arpa` were rejected as bogus even though the upstream supplied a valid signed NSEC chain. `ip6.arpa` uses NSEC, and the ancestor has no NSEC of its own; a signed NSEC naming a descendant proves the ancestor exists.
+- The validator now accepts that empty-non-terminal proof for NODATA responses, restoring PTR lookups under `ip6.arpa` without disabling DNSSEC.
+- Added a regression test using the real NSEC shape `0.c.2.ip6.arpa -> d.f.ip6.arpa`.
+
+### Android
+- `android-v5.21.2`, version code 618.
+- No Android behaviour changed; the APK version is aligned with the server release.
+
+### Notes
+- No database schema migration is required.
+
+---
+
+## 🏷️ [v5.21.1] — Apple DNS profiles install again
+
+### Fixed
+- **macOS and iOS `.mobileconfig` exports now use Apple's correct nested payload identifier**, `com.apple.dnsSettings.managed`. The previous `com.apple.dns.managed` value produced an “Unknown Payload” error on iOS even though the outer profile was valid.
+- Both the web dashboard and Android share the same corrected DoH/DoT generator.
+- Added regression tests for both transports and both exporters.
+
+### Android
+- `android-v5.21.1`, version code 617.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.21.0] — filtering profiles for people, devices and allowlists
 
 This release adds per-account and per-device ad-blocking policies, profile-local allowlists and full Android parity for managing them.
@@ -36,37 +85,6 @@ This release adds per-account and per-device ad-blocking policies, profile-local
 
 ### Android
 - `android-v5.21.0`, version code 616.
-
-### Notes
-- No database schema migration is required.
-
----
-
-## 🏷️ [v5.21.2] — DNSSEC and IPv6 reverse lookups
-
-### Fixed
-- **DNSSEC NODATA proofs for empty non-terminals.** Reverse-IPv6 names under an empty non-terminal such as `f.ip6.arpa` were rejected as bogus even though the upstream supplied a valid signed NSEC chain. `ip6.arpa` uses NSEC, and the ancestor has no NSEC of its own; a signed NSEC naming a descendant proves the ancestor exists.
-- The validator now accepts that empty-non-terminal proof for NODATA responses, restoring PTR lookups under `ip6.arpa` without disabling DNSSEC.
-- Added a regression test using the real NSEC shape `0.c.2.ip6.arpa -> d.f.ip6.arpa`.
-
-### Android
-- `android-v5.21.2`, version code 618.
-- No Android behaviour changed; the APK version is aligned with the server release.
-
-### Notes
-- No database schema migration is required.
-
----
-
-## 🏷️ [v5.21.1] — Apple DNS profiles install again
-
-### Fixed
-- **macOS and iOS `.mobileconfig` exports now use Apple's correct nested payload identifier**, `com.apple.dnsSettings.managed`. The previous `com.apple.dns.managed` value produced an “Unknown Payload” error on iOS even though the outer profile was valid.
-- Both the web dashboard and Android share the same corrected DoH/DoT generator.
-- Added regression tests for both transports and both exporters.
-
-### Android
-- `android-v5.21.1`, version code 617.
 
 ### Notes
 - No database schema migration is required.

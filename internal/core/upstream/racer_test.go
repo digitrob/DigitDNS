@@ -1874,3 +1874,42 @@ func TestDegradedUpstreamsCountsProbeAndCircuitStates(t *testing.T) {
 		t.Fatalf("nil pool degraded = %d, want 0", got)
 	}
 }
+
+// A resolver that answers a negative question without any denial proof cannot
+// be used to validate the answer. ExchangeForExcluding is the recovery path: it
+// must drop that resolver and ask the next one, leaving the excluded resolver
+// untouched.
+func TestExchangeForExcludingSkipsBrokenResolver(t *testing.T) {
+	broken := newTestResolver(t, always(answer{rcode: dns.RcodeNameError}), nil)
+	good := newTestResolver(t, forName("proof.example.", answer{rcode: dns.RcodeSuccess, ip: "203.0.113.77"}), nil)
+
+	pool := NewUpstreamPool([]string{broken.addr, good.addr}, time.Second, false, "")
+	req := new(dns.Msg)
+	req.SetQuestion("proof.example.", dns.TypeA)
+	req.RecursionDesired = true
+
+	resp, _, upstream, err := pool.ExchangeFor(req, "proof.example")
+	if err != nil {
+		t.Fatalf("ExchangeFor: %v", err)
+	}
+	if resp.Rcode != dns.RcodeNameError || upstream != broken.addr {
+		t.Fatalf("first answer = %s from %s, want the broken resolver's NXDOMAIN", dns.RcodeToString[resp.Rcode], upstream)
+	}
+	if got := broken.udpHits.Load(); got != 1 {
+		t.Fatalf("broken resolver hits = %d, want 1", got)
+	}
+
+	resp, _, upstream, err = pool.ExchangeForExcluding(req, "proof.example.", map[string]struct{}{broken.addr: {}})
+	if err != nil {
+		t.Fatalf("ExchangeForExcluding: %v", err)
+	}
+	if resp == nil || resp.Rcode != dns.RcodeSuccess || upstream != good.addr {
+		t.Fatalf("retry = %v from %s, want the good resolver's answer", resp, upstream)
+	}
+	if got := broken.udpHits.Load(); got != 1 {
+		t.Fatalf("excluded resolver was queried again: hits = %d", got)
+	}
+	if got := good.udpHits.Load(); got != 1 {
+		t.Fatalf("good resolver hits = %d, want 1", got)
+	}
+}

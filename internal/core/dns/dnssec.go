@@ -20,6 +20,32 @@ import (
 // request forever.
 const dnssecValidationTimeout = 10 * time.Second
 
+// dnssecProofRetryAttempts bounds how many additional resolvers are asked when
+// a negative answer comes back without an NSEC/NSEC3 proof. Real pools rarely
+// need more than one, but a filtering resolver can return a bare NXDOMAIN for
+// several upstreams in a row and the next one may still hold the signed proof.
+const dnssecProofRetryAttempts = 3
+
+// negativeWithoutDenialProof reports a negative answer that carries no denial
+// record at all. An insecure zone legitimately answers with an SOA and no NSEC,
+// so this predicate is only consulted after validation has already called the
+// answer Bogus: at that point the missing proof is what made it unusable.
+func negativeWithoutDenialProof(resp *dns.Msg) bool {
+	if resp == nil || resp.Truncated {
+		return false
+	}
+	if resp.Rcode != dns.RcodeNameError && !(resp.Rcode == dns.RcodeSuccess && len(resp.Answer) == 0) {
+		return false
+	}
+	for _, rr := range resp.Ns {
+		switch rr.Header().Rrtype {
+		case dns.TypeNSEC, dns.TypeNSEC3:
+			return false
+		}
+	}
+	return true
+}
+
 // ResponseValidator is the part of the DNSSEC validator the handler needs. The
 // interface keeps tests able to inject a verdict without building a signed zone.
 type ResponseValidator interface {

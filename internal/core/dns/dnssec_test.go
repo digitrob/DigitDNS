@@ -2,10 +2,15 @@ package dns
 
 import (
 	"context"
+	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"digitdns/internal/core/cache"
 	"digitdns/internal/core/dnssec"
+	"digitdns/internal/core/matcher"
+	"digitdns/internal/core/upstream"
 	"github.com/miekg/dns"
 )
 
@@ -44,6 +49,84 @@ func TestValidateUpstreamSetsADOnlyOnSecure(t *testing.T) {
 				t.Errorf("AD = %v, want %v", resp.AuthenticatedData, tc.wantAD)
 			}
 		})
+	}
+}
+
+// proofCheckingValidator accepts only a negative answer that carries an NSEC
+// and rejects a bare NXDOMAIN, mirroring the real validator's denial check
+// without building a signed zone.
+type proofCheckingValidator struct {
+	calls atomic.Int64
+}
+
+func (v *proofCheckingValidator) Validate(_ context.Context, _ dns.Question, resp *dns.Msg) dnssec.Result {
+	v.calls.Add(1)
+	for _, rr := range resp.Ns {
+		if rr.Header().Rrtype == dns.TypeNSEC {
+			return dnssec.Result{Status: dnssec.Secure}
+		}
+	}
+	return dnssec.Result{Status: dnssec.Bogus, Reason: "negative answer carries neither NSEC nor NSEC3"}
+}
+
+func startDenialServer(t *testing.T, withProof bool) (string, *atomic.Int64) {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	hits := &atomic.Int64{}
+	srv := &dns.Server{
+		PacketConn: pc,
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			hits.Add(1)
+			m := new(dns.Msg)
+			m.SetRcode(r, dns.RcodeNameError)
+			m.Ns = append(m.Ns, mustRR(t, "example. 300 IN SOA ns.example. hostmaster.example. 1 2 3 4 300"))
+			if withProof {
+				m.Ns = append(m.Ns, mustRR(t, "example. 300 IN NSEC next.example. SOA RRSIG NSEC"))
+			}
+			_ = w.WriteMsg(m)
+		}),
+	}
+	go func() { _ = srv.ActivateAndServe() }()
+	t.Cleanup(func() { _ = srv.Shutdown() })
+	return pc.LocalAddr().String(), hits
+}
+
+// One upstream answering NXDOMAIN without a denial proof must not turn a name
+// into SERVFAIL for the client when another resolver holds the signed proof.
+func TestDNSSECRetriesNegativeAnswerWithoutProof(t *testing.T) {
+	badAddr, badHits := startDenialServer(t, false)
+	goodAddr, goodHits := startDenialServer(t, true)
+
+	c := cache.NewCache(100, 60, 3600)
+	defer c.Close()
+	pool := upstream.NewUpstreamPool([]string{badAddr, goodAddr}, time.Second, false, "")
+	h := NewHandler(&dummyAccess{}, c, matcher.NewMatcher(), pool, nil, "198.51.100.1")
+	validator := &proofCheckingValidator{}
+	h.validator.Store(&validatorSlot{v: validator})
+
+	req := new(dns.Msg)
+	req.SetQuestion("missing.example.", dns.TypeA)
+	resp := h.ProcessQuery(req, "203.0.113.9")
+	if resp == nil {
+		t.Fatal("nil response")
+	}
+	if resp.Rcode != dns.RcodeNameError {
+		t.Fatalf("rcode = %s, want NXDOMAIN", dns.RcodeToString[resp.Rcode])
+	}
+	if !resp.AuthenticatedData {
+		t.Fatal("retried answer lost the validated AD bit")
+	}
+	if got := badHits.Load(); got != 1 {
+		t.Fatalf("broken resolver hits = %d, want 1", got)
+	}
+	if got := goodHits.Load(); got != 1 {
+		t.Fatalf("good resolver hits = %d, want 1", got)
+	}
+	if got := validator.calls.Load(); got < 2 {
+		t.Fatalf("validator calls = %d, want at least 2", got)
 	}
 }
 
