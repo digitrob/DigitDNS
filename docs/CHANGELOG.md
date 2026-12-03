@@ -42,6 +42,22 @@ This release adds per-account and per-device ad-blocking policies, profile-local
 
 ---
 
+## 🏷️ [v5.21.2] — DNSSEC and IPv6 reverse lookups
+
+### Fixed
+- **DNSSEC NODATA proofs for empty non-terminals.** Reverse-IPv6 names under an empty non-terminal such as `f.ip6.arpa` were rejected as bogus even though the upstream supplied a valid signed NSEC chain. `ip6.arpa` uses NSEC, and the ancestor has no NSEC of its own; a signed NSEC naming a descendant proves the ancestor exists.
+- The validator now accepts that empty-non-terminal proof for NODATA responses, restoring PTR lookups under `ip6.arpa` without disabling DNSSEC.
+- Added a regression test using the real NSEC shape `0.c.2.ip6.arpa -> d.f.ip6.arpa`.
+
+### Android
+- `android-v5.21.2`, version code 618.
+- No Android behaviour changed; the APK version is aligned with the server release.
+
+### Notes
+- No database schema migration is required.
+
+---
+
 ## 🏷️ [v5.21.1] — Apple DNS profiles install again
 
 ### Fixed

@@ -313,6 +313,20 @@ func TestValidateNXDOMAINNSEC(t *testing.T) {
 	}
 }
 
+func TestNODATANSECAtEmptyNonTerminal(t *testing.T) {
+	// f.ip6.arpa has no NSEC of its own. The signed NSEC below proves that
+	// d.f.ip6.arpa exists, which in turn proves f.ip6.arpa exists as an empty
+	// non-terminal and therefore has no DS RRset.
+	zone := "ip6.arpa."
+	nsec := mustRR(t, "0.c.2.ip6.arpa. 300 IN NSEC d.f.ip6.arpa. NS DS RRSIG NSEC").(*dns.NSEC)
+	if !nsecNoData([]*dns.NSEC{nsec}, "f.ip6.arpa.", zone, dns.TypeDS) {
+		t.Fatal("NSEC empty-non-terminal NODATA for f.ip6.arpa./DS was not accepted")
+	}
+	if nsecNoData([]*dns.NSEC{nsec}, "g.ip6.arpa.", zone, dns.TypeDS) {
+		t.Fatal("NSEC empty-non-terminal proof accepted an unrelated name")
+	}
+}
+
 func TestNODATANSEC3(t *testing.T) {
 	// example. is the zone, and these records prove that www.example. exists but
 	// has no AAAA. The NSEC3 owner is the hashed name, as it is on the wire.

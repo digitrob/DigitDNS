@@ -215,6 +215,14 @@ func nsecNoData(nsecs []*dns.NSEC, name, zone string, qtype uint16) bool {
 
 	// Wildcard NODATA: the wildcard exists and lacks qtype, and the next closer
 	// name is covered so the wildcard is the one that matched.
+	// An empty non-terminal has no NSEC of its own. Its existence is proved by
+	// any signed NSEC whose owner or next name is a descendant: for example,
+	// ip6.arpa's NSEC 0.c.2.ip6.arpa -> d.f.ip6.arpa proves that f.ip6.arpa
+	// exists as an ENT. It therefore has no RRset of any type, including DS.
+	if nsecNameIsEmptyNonTerminal(nsecs, name, zone) {
+		return true
+	}
+
 	ce := closestEncloserNSEC(name, zone, nsecs, true)
 	if ce == "" {
 		return false
@@ -228,6 +236,29 @@ func nsecNoData(nsecs []*dns.NSEC, name, zone string, qtype uint16) bool {
 		if canonicalName(rr.Hdr.Name) == wildcard &&
 			!nsecTypePresent(rr.TypeBitMap, qtype) &&
 			!nsecTypePresent(rr.TypeBitMap, dns.TypeCNAME) {
+			return true
+		}
+	}
+	return false
+}
+
+// nsecNameIsEmptyNonTerminal reports whether a signed NSEC proves that name
+// exists only as an empty non-terminal. An ancestor is not listed in the NSEC
+// chain itself; a descendant being named by a signed NSEC is the proof that the
+// ancestor exists.
+func nsecNameIsEmptyNonTerminal(nsecs []*dns.NSEC, name, zone string) bool {
+	name = canonicalName(name)
+	zone = canonicalName(zone)
+	if name == zone {
+		return false
+	}
+	for _, rr := range nsecs {
+		owner := canonicalName(rr.Hdr.Name)
+		next := canonicalName(rr.NextDomain)
+		if owner != name && dns.IsSubDomain(name, owner) && dns.IsSubDomain(zone, owner) {
+			return true
+		}
+		if next != name && dns.IsSubDomain(name, next) && dns.IsSubDomain(zone, next) {
 			return true
 		}
 	}
