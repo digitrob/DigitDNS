@@ -1,13 +1,22 @@
-# DigitDNS v5.21.4 — quiet DNSSEC retries
+# DigitDNS v5.22.0 — filtering-profile UI polish
 
 ## Changed
 
-- A failed validation that is retried on another upstream is no longer logged as an incident.
-- Only a Bogus verdict that reaches the client is written to the system log, with the resolver and reason.
-- The v5.21.3 retry and the v5.21.2 empty-non-terminal proof are unchanged.
+- Clearer web profile rows with icon tiles, status pills and list/user/device chips.
+- Sectioned web profile editor with state-aware counters, empty states, an allowlist-only card and a pinned action footer.
+- The web editor card no longer scrolls as a whole; only the list subcards scroll.
+- Imported allowlist rows share one card style across global and profile allowlists.
+- Account policy is visible in User Details, and the LAN-device selector distinguishes inherited policy from explicit overrides.
+- Android profile rows and editor received the same visual vocabulary and hierarchy.
+- Android LAN Devices now has a fixed-width **Filtering Option** picker aligned with its label, with stable layout and no icon flicker.
+
+## Fixed
+
+- The User Details credentials subcard no longer lets its last usage line collide with the card border.
+- The Android LAN-device picker no longer shakes when changing between `Inherit` and an explicit policy.
 
 ## Upgrade
 
 - **Server:** pull the new image, or use **Settings → Server Update**.
-- **Android:** `android-v5.21.4`, version code 620.
+- **Android:** `android-v5.22.0`, version code 621.
 - No database schema migration is required.
