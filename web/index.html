@@ -513,7 +513,7 @@
               <select id="edit-client-filter-profile" class="panel-field w-full">
                 <option value="">Default (all enabled blocklists)</option>
               </select>
-              <p class="text-[10px] text-slate-500 mt-1">Adblock policy for this account. A LAN device can override it in the device card.</p>
+              <p class="text-[10px] text-slate-500 mt-1">Adblock policy for this account. LAN devices set to Inherit account policy follow it; a device override wins.</p>
             </div>
 
             <div>
@@ -619,70 +619,98 @@
   <div id="filtering-profile-modal" role="dialog" aria-modal="true" aria-labelledby="filtering-profile-modal-title"
     data-modal-close="filtering-profile-close"
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md px-4 hidden">
-    <div class="glass-panel p-5 sm:p-6 w-full max-w-5xl max-h-[90vh] overflow-y-auto shadow-2xl">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
-        <div>
-          <h2 id="filtering-profile-modal-title" class="text-sm font-bold text-white font-heading">Filtering Profile</h2>
-          <p class="text-[11px] text-slate-400 mt-0.5">Blocklists, allowlist and assignment mode</p>
+    <div class="glass-panel filtering-profile-panel w-full max-w-5xl max-h-[90vh] shadow-2xl flex flex-col overflow-hidden">
+      <div id="filtering-profile-scroll" class="p-5 sm:p-6 min-h-0 flex-1">
+      <div class="flex items-center justify-between gap-3 pb-3 border-b border-slate-800">
+        <div class="flex min-w-0 items-center gap-3">
+          <span class="filtering-editor-title-icon" aria-hidden="true"><i data-feather="sliders"></i></span>
+          <div class="min-w-0">
+            <h2 id="filtering-profile-modal-title" class="text-sm font-bold text-white font-heading">Filtering profile</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">Policy details, blocklists and allowlist</p>
+          </div>
         </div>
-        <button id="filtering-profile-close" type="button" aria-label="Close filtering profile" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition">
+        <button id="filtering-profile-close" type="button" aria-label="Close filtering profile" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition shrink-0">
           <i data-feather="x" class="w-5 h-5"></i>
         </button>
       </div>
-      <div class="mt-4">
-        <div id="filtering-profile-editor" class="space-y-3">
+      <div class="mt-4 filtering-editor-content">
+        <div id="filtering-profile-editor" class="filtering-editor-layout">
           <input type="hidden" id="filtering-profile-id">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label for="filtering-profile-name" class="block text-[11px] font-semibold text-slate-400 mb-1">Profile name</label>
-              <input type="text" id="filtering-profile-name" maxlength="80" class="panel-field w-full" placeholder="e.g. Kids">
+          <section class="filtering-editor-section">
+            <div class="filtering-editor-section-head">
+              <span class="filtering-editor-section-icon is-cyan" aria-hidden="true"><i data-feather="edit-3"></i></span>
+              <div class="min-w-0">
+                <h3 class="filtering-editor-section-title">Profile details</h3>
+                <p class="filtering-editor-section-hint">The name and note shown wherever this profile appears.</p>
+              </div>
             </div>
-            <div>
-              <label for="filtering-profile-description" class="block text-[11px] font-semibold text-slate-400 mb-1">Description</label>
-              <input type="text" id="filtering-profile-description" maxlength="500" class="panel-field w-full" placeholder="Optional note">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="filtering-profile-name" class="block text-[11px] font-semibold text-slate-400 mb-1">Profile name</label>
+                <input type="text" id="filtering-profile-name" maxlength="80" class="panel-field w-full" placeholder="e.g. Kids">
+              </div>
+              <div>
+                <label for="filtering-profile-description" class="block text-[11px] font-semibold text-slate-400 mb-1">Description</label>
+                <input type="text" id="filtering-profile-description" maxlength="500" class="panel-field w-full" placeholder="Optional note">
+              </div>
             </div>
-          </div>
+          </section>
 
           <!-- Two balanced columns keep the editor inside the modal without the
                card itself scrolling. Each long list scrolls on its own. -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 items-start">
-            <div class="space-y-3 min-w-0">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-1">
-                  <label class="block text-[11px] font-semibold text-slate-400">Custom blocklists</label>
-                  <span id="filtering-profile-custom-count" class="filtering-count-badge">0 active</span>
-                </div>
-                <div id="filtering-profile-lists" class="filtering-profile-lists"></div>
-                <div class="flex items-center gap-2 mt-1.5">
-                  <input type="text" id="filtering-profile-list-name" maxlength="80" class="panel-field flex-1 min-w-0 font-mono text-xs" placeholder="Custom list name" aria-label="Custom blocklist name">
-                  <input type="url" id="filtering-profile-list-url" class="panel-field flex-1 min-w-0 font-mono text-xs" placeholder="https://example.com/list.txt" aria-label="Custom blocklist URL">
-                  <button type="button" id="filtering-profile-list-add-btn" class="panel-btn panel-btn-neutral shrink-0">Add URL</button>
-                  <label class="filtering-upload-btn shrink-0">
-                    <i data-feather="upload" class="w-3.5 h-3.5"></i>
-                    <span>Upload</span>
-                    <input type="file" id="filtering-profile-file-input" accept=".txt,.list,.hosts,text/plain" class="hidden">
-                  </label>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 filtering-editor-columns">
+            <section class="filtering-editor-section min-w-0">
+              <div class="filtering-editor-section-head">
+                <span class="filtering-editor-section-icon is-cyan" aria-hidden="true"><i data-feather="layers"></i></span>
+                <div class="min-w-0">
+                  <h3 class="filtering-editor-section-title">Blocklists</h3>
+                  <p class="filtering-editor-section-hint">Choose custom lists and presets for this profile.</p>
                 </div>
               </div>
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-1">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <label class="block text-[11px] font-semibold text-slate-400">Blocklist presets</label>
-                    <span id="filtering-profile-preset-count" class="filtering-count-badge">0 active</span>
+              <div class="filtering-editor-subcards">
+                <div class="filtering-editor-subcard">
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <label class="block text-[11px] font-semibold text-slate-400">Custom blocklists</label>
+                    <span id="filtering-profile-custom-count" class="filtering-count-badge">0 active</span>
                   </div>
-                  <input type="search" id="filtering-profile-preset-search" class="panel-field panel-field-sm w-44 font-mono text-[10px] shrink-0" placeholder="Search presets…" aria-label="Search blocklist presets">
+                  <div id="filtering-profile-lists" class="filtering-profile-lists"></div>
+                  <div class="filtering-editor-add-row">
+                    <input type="text" id="filtering-profile-list-name" maxlength="80" class="panel-field font-mono text-xs filtering-editor-add-name" placeholder="Custom list name" aria-label="Custom blocklist name">
+                    <input type="url" id="filtering-profile-list-url" class="panel-field font-mono text-xs filtering-editor-add-url" placeholder="https://example.com/list.txt" aria-label="Custom blocklist URL">
+                    <div class="filtering-editor-add-actions">
+                      <button type="button" id="filtering-profile-list-add-btn" class="panel-btn panel-btn-neutral shrink-0">Add URL</button>
+                      <label class="filtering-upload-btn shrink-0">
+                        <i data-feather="upload" class="w-3.5 h-3.5"></i>
+                        <span>Upload</span>
+                        <input type="file" id="filtering-profile-file-input" accept=".txt,.list,.hosts,text/plain" class="hidden">
+                      </label>
+                    </div>
+                  </div>
                 </div>
-                <div id="filtering-profile-presets" class="filtering-profile-lists"></div>
-                <p class="text-[10px] text-slate-500 mt-1">Selecting an uninstalled preset downloads it on Save and enables it only for this profile.</p>
+                <div class="filtering-editor-subcard">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <label class="block text-[11px] font-semibold text-slate-400">Blocklist presets</label>
+                      <span id="filtering-profile-preset-count" class="filtering-count-badge">0 active</span>
+                    </div>
+                    <input type="search" id="filtering-profile-preset-search" class="panel-field panel-field-sm w-full sm:w-44 font-mono text-[10px] shrink-0" placeholder="Search presets…" aria-label="Search blocklist presets">
+                  </div>
+                  <div id="filtering-profile-presets" class="filtering-profile-lists"></div>
+                  <p class="text-[10px] text-slate-500 mt-1">Selecting an uninstalled preset downloads it on Save and enables it only for this profile.</p>
+                </div>
               </div>
-            </div>
+            </section>
 
-            <div class="space-y-3 min-w-0">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-1">
-                  <label class="block text-[11px] font-semibold text-slate-400" for="filtering-profile-allowlist">Allowlists</label>
-                  <span id="filtering-profile-allowlist-count" class="filtering-count-badge">0 active</span>
+            <section class="filtering-editor-section min-w-0">
+              <div class="filtering-editor-section-head">
+                <span class="filtering-editor-section-icon is-emerald" aria-hidden="true"><i data-feather="check-circle"></i></span>
+                <div class="min-w-0 flex-1">
+                  <h3 class="filtering-editor-section-title">Allowlists</h3>
+                  <p class="filtering-editor-section-hint">Domains that stay reachable in this profile.</p>
                 </div>
+                <span id="filtering-profile-allowlist-count" class="filtering-count-badge shrink-0">0 active</span>
+              </div>
+              <div class="space-y-3">
                 <div class="filtering-field filtering-allowlist rounded-xl border border-slate-800 bg-slate-950/40 p-3">
                   <label for="filtering-profile-allowlist" class="block text-[10px] text-slate-500 mb-1">Manual domains (one per line)</label>
                   <textarea id="filtering-profile-allowlist" rows="3" spellcheck="false"
@@ -699,27 +727,34 @@
                   </div>
                   <div id="filtering-profile-allowlist-sources" class="filtering-profile-lists mt-1"></div>
                 </div>
+                <div id="filtering-profile-allow-only-card" class="filtering-mode-card">
+                  <label class="filtering-mode-row">
+                    <input type="checkbox" id="filtering-profile-allow-only" class="accent-amber-500 mt-0.5">
+                    <span class="filtering-mode-copy">
+                      <span class="filtering-mode-title">Allowlist-only mode</span>
+                      <span class="filtering-mode-hint">Block every domain not on this list (or the global allowlist).</span>
+                    </span>
+                  </label>
+                  <p id="filtering-profile-allow-only-note" class="allow-only-note text-[10px] text-slate-500">Blocklists and allowlists both apply.</p>
+                </div>
               </div>
-              <label class="flex items-start gap-2 text-xs text-slate-300">
-                <input type="checkbox" id="filtering-profile-allow-only" class="accent-amber-500 mt-0.5">
-                <span>Allowlist-only mode <span class="text-slate-500">— block every domain not on this list (or the global allowlist).</span></span>
-              </label>
-              <p id="filtering-profile-allow-only-note" class="allow-only-note text-[10px] text-slate-500">Blocklists and allowlists both apply.</p>
-            </div>
+            </section>
           </div>
 
-          <!-- Footer pinned to the bottom of the card: the enable tick and the
-               two actions stay together however tall the two columns grow. -->
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800">
-            <label class="flex items-center gap-2 text-xs text-slate-300">
-              <input type="checkbox" id="filtering-profile-enabled" checked class="accent-cyan-500"> Enabled
-            </label>
-            <div class="flex items-center gap-2 ml-auto">
-              <span id="filtering-profile-status" class="text-[11px] text-slate-400"></span>
-              <button type="button" id="filtering-profile-save-btn" class="panel-btn panel-btn-primary">Save profile</button>
-              <button type="button" id="filtering-profile-cancel-btn" class="panel-btn panel-btn-neutral">Cancel</button>
-            </div>
-          </div>
+        </div>
+      </div>
+      </div>
+
+      <!-- Footer pinned to the bottom of the card: the enable tick and the
+           two actions stay together however tall the two columns grow. -->
+      <div class="filtering-editor-footer">
+        <label class="filtering-editor-enabled">
+          <input type="checkbox" id="filtering-profile-enabled" checked class="accent-cyan-500"> Enabled
+        </label>
+        <div class="flex items-center gap-2 ml-auto">
+          <span id="filtering-profile-status" class="filtering-editor-status" role="status" aria-live="polite"></span>
+          <button type="button" id="filtering-profile-save-btn" class="panel-btn panel-btn-primary">Save profile</button>
+          <button type="button" id="filtering-profile-cancel-btn" class="panel-btn panel-btn-neutral">Cancel</button>
         </div>
       </div>
     </div>
@@ -1940,7 +1975,10 @@
               </div>
 
               <div class="filtering-field filtering-allowlist">
-                <label for="filtering-allowlist-input">Always allow (one domain per line)</label>
+                <div class="flex items-center justify-between gap-2">
+                  <label for="filtering-allowlist-input">Always allow (one domain per line)</label>
+                  <span class="allowlist-scope-badge">All profiles</span>
+                </div>
                 <textarea id="filtering-allowlist-input" rows="3" spellcheck="false"
                   class="panel-field mt-1 w-full font-mono text-xs"
                   placeholder="example.com&#10;*.trusted.example"

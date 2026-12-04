@@ -12064,7 +12064,7 @@ function adGuardSyncSetRoute() {}
 
 function filterProfileOptionsHTML(selected, includeInherit) {
   const opts = [];
-  if (includeInherit) opts.push({ id: '', name: 'Inherit user' });
+  if (includeInherit) opts.push({ id: '', name: 'Inherit account policy' });
   opts.push({ id: 'default', name: 'Default (all enabled blocklists)' });
   opts.push({ id: 'none', name: 'No filtering' });
   for (const p of filteringProfiles) {
@@ -12073,6 +12073,13 @@ function filterProfileOptionsHTML(selected, includeInherit) {
   }
   const value = selected || '';
   return opts.map((o) => `<option value="${escapeHTML(o.id)}"${o.id === value ? ' selected' : ''}>${escapeHTML(o.name)}</option>`).join('');
+}
+
+function filterProfileDisplayName(id) {
+  if (!id || id === 'default') return 'Default';
+  if (id === 'none') return 'No filtering';
+  const profile = filteringProfiles.find((p) => p.id === id);
+  return profile ? profile.name : 'Custom profile';
 }
 
 function populateClientFilterProfileSelect(selected) {
@@ -12111,22 +12118,49 @@ function renderFilteringProfiles() {
   }
   container.innerHTML = filteringProfiles.map((p) => {
     const count = Array.isArray(p.list_names) ? p.list_names.length : (p.all_lists ? filteringProfileLists.filter((l) => l.enabled).length : 0);
-    const assigned = (p.assigned_users || 0) + (p.assigned_devices || 0);
+    const users = Number(p.assigned_users) || 0;
+    const devices = Number(p.assigned_devices) || 0;
     const lists = p.allow_only
       ? 'Allowlist only — all other domains blocked'
       : (p.all_lists ? 'All enabled blocklists' : (p.list_names && p.list_names.length ? p.list_names.join(', ') : 'No blocklists'));
-    const listCount = p.allow_only ? 'allowlist only' : `${count} list${count === 1 ? '' : 's'}`;
+    const summary = (p.description || '').trim() || lists;
     const editing = p.id === filteringProfileEditingID;
-    const rowClass = `flex items-center justify-between gap-3 py-2 px-3 rounded-lg bg-slate-950/60 border text-xs ${editing ? 'filtering-profile-row-editing border-cyan-500/50' : 'border-slate-800'}`;
-    return `<div class="${escapeHTML(rowClass)}">
-      <div class="min-w-0">
-        <div class="font-bold text-white truncate">${escapeHTML(p.name)}${p.enabled === false ? ' <span class="text-slate-500">(disabled)</span>' : ''}${p.allow_only ? ' <span class="text-[9px] uppercase tracking-wide text-amber-300">allowlist only</span>' : ''}${p.builtin ? ' <span class="text-[9px] uppercase tracking-wide text-cyan-400">built-in</span>' : ''}</div>
-        <div class="text-slate-500 truncate" title="${escapeHTML(p.description || '')}">${escapeHTML(lists)}</div>
-        <div class="text-slate-500 font-mono text-[10px]">${listCount} · ${assigned} assignment${assigned === 1 ? '' : 's'}</div>
+    const disabled = p.enabled === false;
+    const allowOnly = p.allow_only === true;
+    const builtin = p.builtin === true;
+    const noFiltering = p.id === 'none';
+    const profileIcon = disabled || noFiltering ? 'shield-off' : (allowOnly ? 'check-circle' : (builtin ? 'shield' : 'filter'));
+    const listIcon = allowOnly ? 'slash' : 'layers';
+    const iconTone = disabled || noFiltering ? 'is-muted' : (allowOnly ? 'is-amber' : 'is-cyan');
+    const listChipTone = allowOnly ? ' is-amber' : '';
+    const profileRowClass = `filtering-profile-row${editing ? ' is-editing' : ''}${disabled ? ' is-disabled' : ''}`;
+    const listLabel = allowOnly
+      ? 'Blocklists off'
+      : (count === 0 ? 'No lists' : `${count} list${count === 1 ? '' : 's'}`);
+    const badges = [
+      builtin ? '<span class="filtering-badge">Built-in</span>' : '',
+      allowOnly ? '<span class="filtering-badge is-amber">Allowlist only</span>' : '',
+      disabled ? '<span class="filtering-badge is-muted">Disabled</span>' : '',
+    ].join('');
+    const assignmentChips = users === 0 && devices === 0
+      ? '<span class="filtering-meta-chip is-muted"><i data-feather="user-x" aria-hidden="true"></i>Unassigned</span>'
+      : `${users > 0 ? `<span class="filtering-meta-chip"><i data-feather="users" aria-hidden="true"></i>${users} user${users === 1 ? '' : 's'}</span>` : ''}${devices > 0 ? `<span class="filtering-meta-chip"><i data-feather="monitor" aria-hidden="true"></i>${devices} device${devices === 1 ? '' : 's'}</span>` : ''}`;
+    return `<div class="${escapeHTML(profileRowClass)}" data-profile-id="${escapeHTML(p.id)}">
+      <span class="filtering-profile-icon ${escapeHTML(iconTone)}" aria-hidden="true"><i data-feather="${escapeHTML(profileIcon)}"></i></span>
+      <div class="filtering-profile-main">
+        <div class="filtering-profile-heading">
+          <span class="filtering-profile-name" title="${escapeHTML(p.name)}">${escapeHTML(p.name)}</span>
+          ${badges}
+        </div>
+        <div class="filtering-profile-summary" title="${escapeHTML(lists)}">${escapeHTML(summary)}</div>
+        <div class="filtering-profile-meta">
+          <span class="filtering-meta-chip${escapeHTML(listChipTone)}"><i data-feather="${escapeHTML(listIcon)}" aria-hidden="true"></i>${escapeHTML(listLabel)}</span>
+          ${assignmentChips}
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        ${p.builtin ? '' : `<button type="button" class="edit-filter-profile-btn px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition" data-id="${escapeHTML(p.id)}">Edit</button>
-        <button type="button" class="delete-filter-profile-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition" data-id="${escapeHTML(p.id)}" data-name="${escapeHTML(p.name)}" aria-label="Delete profile ${escapeHTML(p.name)}"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`}
+      <div class="filtering-profile-actions">
+        ${builtin ? '' : `<button type="button" class="filtering-profile-edit edit-filter-profile-btn" data-id="${escapeHTML(p.id)}" aria-label="Edit profile ${escapeHTML(p.name)}"><i data-feather="edit-2" aria-hidden="true"></i><span>Edit</span></button>
+        <button type="button" class="filtering-profile-delete delete-filter-profile-btn" data-id="${escapeHTML(p.id)}" data-name="${escapeHTML(p.name)}" aria-label="Delete profile ${escapeHTML(p.name)}"><i data-feather="trash-2" aria-hidden="true"></i></button>`}
       </div>
     </div>`;
   }).join('');
@@ -12137,6 +12171,8 @@ function setFilteringCount(id, count, ignored, detail) {
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = `${count} active`;
+  el.classList.toggle('is-active', count > 0 && !ignored);
+  el.classList.toggle('is-ignored', ignored);
   el.title = ignored ? 'Ignored while allowlist-only mode is on.' : (detail || `${count} active`);
 }
 
@@ -12164,7 +12200,8 @@ function renderFilteringProfileListChoices(selected) {
   const lists = (filteringProfileLists.length ? filteringProfileLists : filteringInstalledLists)
     .filter((l) => !l.preset_id);
   if (!lists.length) {
-    box.innerHTML = '<div class="text-xs text-slate-500">No custom blocklists installed yet.</div>';
+    box.innerHTML = '<div class="filtering-editor-empty"><i data-feather="list" aria-hidden="true"></i><span>No custom blocklists installed yet.</span></div>';
+    safeFeatherReplace(box);
     return;
   }
   box.innerHTML = lists.map((l) => {
@@ -12264,7 +12301,7 @@ function renderFilteringProfilePresets(selectedListIDs) {
   const selectedGroup = selectedRows.length
     ? `<div class="filtering-preset-group filtering-preset-active"><h5>Selected for this profile</h5>${selectedRows.join('')}</div>`
     : '';
-  box.innerHTML = selectedGroup + groups || '<div class="filter-list-empty">No blocklists match that search.</div>';
+  box.innerHTML = selectedGroup + groups || '<div class="filtering-editor-empty"><i data-feather="search" aria-hidden="true"></i><span>No blocklists match that search.</span></div>';
   safeFeatherReplace(box);
   updateFilteringProfileCounts();
 }
@@ -12282,14 +12319,22 @@ function renderAllowlistSources(containerID, sources, owner) {
   box.innerHTML = sources.map((source) => {
     const enabled = source.disabled !== true;
     const inputID = `allowlist-toggle-${source.id}`;
-    const rowClass = enabled ? 'text-slate-300' : 'text-slate-500';
+    const rowClass = enabled ? 'allowlist-source-row' : 'allowlist-source-row is-off';
+    const iconClass = enabled ? 'allowlist-source-icon' : 'allowlist-source-icon is-off';
+    const stateClass = enabled ? 'allowlist-source-state is-on' : 'allowlist-source-state';
+    const icon = enabled
+      ? '<i data-feather="check-circle" aria-hidden="true"></i>'
+      : '<i data-feather="shield-off" aria-hidden="true"></i>';
     return `
-    <div class="flex items-center gap-2 py-1 text-xs ${escapeHTML(rowClass)}">
-      <input id="${escapeHTML(inputID)}" type="checkbox" data-allowlist-toggle="${escapeHTML(source.id)}" data-allowlist-owner="${escapeHTML(owner || '')}" class="accent-cyan-500 shrink-0"${enabled ? ' checked' : ''} title="${escapeHTML(enabled ? 'Allowlist is on' : 'Allowlist is off')}" aria-label="${escapeHTML((enabled ? 'Disable ' : 'Enable ') + (source.name || 'this allowlist'))}">
-      <i data-feather="file-text" class="w-3 h-3 text-slate-500 shrink-0"></i>
-      <label for="${escapeHTML(inputID)}" class="min-w-0 flex-1 truncate ${escapeHTML(enabled ? '' : 'line-through')}" title="${escapeHTML(source.name || 'Allowlist')}">${escapeHTML(source.name || 'Allowlist')}</label>
-      <span class="font-mono text-[10px] text-slate-500 shrink-0">${historyNumber((source.domains || []).length)} domains</span>
-      <button type="button" class="delete-allowlist-source-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" data-allowlist-delete="${escapeHTML(source.id)}" data-allowlist-name="${escapeHTML(source.name || 'this allowlist')}" data-allowlist-owner="${escapeHTML(owner || '')}" title="Delete allowlist" aria-label="Delete ${escapeHTML(source.name || 'this allowlist')}">
+    <div class="${escapeHTML(rowClass)}">
+      <input id="${escapeHTML(inputID)}" type="checkbox" data-allowlist-toggle="${escapeHTML(source.id)}" data-allowlist-owner="${escapeHTML(owner || '')}" class="allowlist-source-toggle accent-emerald-500 shrink-0"${enabled ? ' checked' : ''} title="${escapeHTML(enabled ? 'Allowlist is on' : 'Allowlist is off')}" aria-label="${escapeHTML((enabled ? 'Disable ' : 'Enable ') + (source.name || 'this allowlist'))}">
+      <span class="${escapeHTML(iconClass)}" aria-hidden="true">${icon}</span>
+      <label for="${escapeHTML(inputID)}" class="allowlist-source-main" title="${escapeHTML(source.name || 'Allowlist')}">
+        <span class="allowlist-source-name">${escapeHTML(source.name || 'Allowlist')}</span>
+        <span class="allowlist-source-meta">${historyNumber((source.domains || []).length)} domains</span>
+      </label>
+      <span class="${escapeHTML(stateClass)}">${enabled ? 'Active' : 'Off'}</span>
+      <button type="button" class="allowlist-source-delete delete-allowlist-source-btn inline-flex items-center justify-center w-6 h-6 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition shrink-0" data-allowlist-delete="${escapeHTML(source.id)}" data-allowlist-name="${escapeHTML(source.name || 'this allowlist')}" data-allowlist-owner="${escapeHTML(owner || '')}" title="Delete allowlist" aria-label="Delete ${escapeHTML(source.name || 'this allowlist')}">
         <i data-feather="trash-2" class="w-3 h-3"></i>
       </button>
     </div>`;
@@ -12358,6 +12403,7 @@ async function setAllowlistSourceEnabled(id, enabled, owner) {
 
 function syncProfileAllowOnlyUI() {
   const on = document.getElementById('filtering-profile-allow-only')?.checked === true;
+  document.getElementById('filtering-profile-allow-only-card')?.classList.toggle('is-on', on);
   const note = document.getElementById('filtering-profile-allow-only-note');
   if (note) {
     note.textContent = on
@@ -12379,6 +12425,8 @@ function syncProfileAllowOnlyUI() {
 function openFilteringProfileEditor(profile) {
   const editor = document.getElementById('filtering-profile-editor');
   if (!editor) return;
+  const modalTitle = document.getElementById('filtering-profile-modal-title');
+  if (modalTitle) modalTitle.textContent = profile ? 'Edit filtering profile' : 'New filtering profile';
   document.getElementById('filtering-profile-id').value = profile ? profile.id : '';
   document.getElementById('filtering-profile-name').value = profile ? profile.name : '';
   document.getElementById('filtering-profile-description').value = profile ? (profile.description || '') : '';
@@ -20101,6 +20149,9 @@ function renderClientDevicesCard(data) {
           ${editing ? `<button type="button" class="text-slate-500 hover:text-slate-300 p-1 rounded hover:bg-slate-800" data-device-cancel="${escapeHTML(d.ip)}" title="Cancel" aria-label="Cancel rename"><i data-feather="x" class="w-3.5 h-3.5"></i></button>` : ''}
           <button type="button" class="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10" data-device-remove="${escapeHTML(d.ip)}" title="Remove device" aria-label="Remove device"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`;
       }
+      const profileClass = d.profile
+        ? 'device-profile-select panel-field w-full min-w-0 text-[10px] py-1 is-explicit'
+        : 'device-profile-select panel-field w-full min-w-0 text-[10px] py-1 is-inherited';
       return `<tr>
         <td class="py-2 px-3">
           <div class="flex items-center gap-2 min-w-0">
@@ -20111,7 +20162,7 @@ function renderClientDevicesCard(data) {
         <td class="py-2 px-3 text-cyan-300 whitespace-nowrap" title="${escapeHTML(d.ip)}">${escapeHTML(d.ip)}</td>
         <td class="py-2 px-3 text-slate-200 text-end whitespace-nowrap">${deviceQueryText(d.queries, data.approximate, data.unavailable)}</td>
         <td class="py-2 px-3">
-          <select class="panel-field w-full min-w-0 text-[10px] py-1" data-device-profile="${escapeHTML(d.ip)}" title="Filtering profile for this device" aria-label="Filtering profile for ${escapeHTML(d.ip)}">
+          <select class="${escapeHTML(profileClass)}" data-device-profile="${escapeHTML(d.ip)}" title="Filtering option for this device" aria-label="Filtering option for ${escapeHTML(d.ip)}">
             ${filterProfileOptionsHTML(d.profile || '', true)}
           </select>
         </td>
@@ -20156,13 +20207,14 @@ function renderClientDevicesCard(data) {
             <th class="device-col-name py-2 px-3 text-start">DEVICE</th>
             <th class="device-col-ip py-2 px-3 text-start">IP ADDRESS</th>
             <th class="device-col-queries py-2 px-3 text-end">QUERIES · ${range}</th>
-            <th class="device-col-profile py-2 px-3 text-start">FILTERING PROFILE</th>
+            <th class="device-col-profile py-2 px-3 text-start">FILTERING OPTION</th>
             <th class="device-col-actions py-2 px-3 text-end">ACTIONS</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800/50 text-slate-300">${deviceRows}</tbody>
       </table>
     </div>
+    <p class="device-profile-hint">Inherit account policy follows this user's Filtering profile. Any other choice overrides it for this device.</p>
     <div class="flex items-center gap-2 mt-3 pt-3 border-t border-slate-800">
       <input type="text" data-device-add-ip class="panel-field w-44 text-[11px] py-1" placeholder="192.168.2.19 or /24 range" maxlength="45" title="IPv4, IPv6 or CIDR range">
       <input type="text" data-device-add-name class="panel-field flex-1 min-w-0 text-[11px] py-1" placeholder="Friendly name" maxlength="80" title="Friendly device name">
@@ -20378,6 +20430,11 @@ function renderClientDetailCard(c) {
         <span class="text-slate-500 font-semibold">DEFAULT EGRESS:</span>
         <span class="text-emerald-300 truncate max-w-[220px]" title="${escapeHTML(egressValueLabel(c.default_egress))}">${escapeHTML(egressValueLabel(c.default_egress))}</span>
       </div>` : ''}
+
+      <div class="flex items-center justify-between text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+        <span class="text-slate-500 font-semibold">FILTERING:</span>
+        <span class="text-cyan-300 truncate max-w-[220px]" title="Adblock policy for this account; devices set to Inherit account policy follow it">${escapeHTML(filterProfileDisplayName(c.filter_profile_id))}</span>
+      </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between text-[11px]">

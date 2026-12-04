@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -677,7 +678,11 @@ private fun ClientCredentials(
             .format(it)
     }
 
-    PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+    PanelCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = 8.dp,
+        bottomPadding = 20.dp,
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             CredentialRow(
                 label = "Subscription",
@@ -724,6 +729,7 @@ private fun ClientCredentials(
                 },
             )
             UsageGrid(client = client, nextReset = nextReset)
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

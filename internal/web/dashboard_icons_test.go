@@ -79,6 +79,28 @@ var featherInterpSources = map[string]struct {
 		},
 		why: "clientsPanelMessage's first argument is a literal at every call site",
 	},
+	"escapeHTML(profileIcon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			body := functionBody(t, app, "renderFilteringProfiles")
+			m := regexp.MustCompile(`const profileIcon = ([^;]+);`).FindStringSubmatch(body)
+			if len(m) < 2 {
+				return nil
+			}
+			return values(featherJSLiteralRe, m[1])
+		},
+		why: "renderFilteringProfiles picks between the built-in, allowlist-only, custom and disabled icons",
+	},
+	"escapeHTML(listIcon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			body := functionBody(t, app, "renderFilteringProfiles")
+			m := regexp.MustCompile(`const listIcon = ([^;]+);`).FindStringSubmatch(body)
+			if len(m) < 2 {
+				return nil
+			}
+			return values(featherJSLiteralRe, m[1])
+		},
+		why: "renderFilteringProfiles picks between the blocklist and allowlist-only chip icons",
+	},
 	"tone.icon": {
 		names: func(t *testing.T, app, _ string) []string {
 			return values(regexp.MustCompile(`icon: '([a-z0-9-]*)'`), functionBody(t, app, "showDialog"))
