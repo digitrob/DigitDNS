@@ -179,26 +179,13 @@ private fun shareMobileconfig(context: Context, transport: String, host: String,
  * or TLS (DoT). Internal so the exact generated plist is covered by a unit test.
  */
 internal fun buildMobileconfig(transport: String, host: String, endpoint: String): String {
-    val protocol = if (transport == "doh") "HTTPS" else "TLS"
-    val label = if (transport == "doh") "DoH" else "DoT"
+    val isDoh = transport == "doh"
+    val protocol = if (isDoh) "HTTPS" else "TLS"
+    val label = if (isDoh) "DoH" else "DoT"
     val idPrefix = "com.digitdns.profile.$transport"
-    val serverKeys = if (transport == "doh") {
-        "            <key>ServerURL</key>\n" +
-            "            <string>$endpoint</string>\n" +
-            "            <key>ServerNames</key>\n" +
-            "            <array>\n" +
-            "                <string>$host</string>\n" +
-            "            </array>"
-    } else {
-        "            <key>ServerAddresses</key>\n" +
-            "            <array>\n" +
-            "                <string>$host</string>\n" +
-            "            </array>\n" +
-            "            <key>ServerNames</key>\n" +
-            "            <array>\n" +
-            "                <string>$host</string>\n" +
-            "            </array>"
-    }
+    // Without explicit server addresses, Apple resolves the host from either field.
+    val serverKey = if (isDoh) "ServerURL" else "ServerName"
+    val serverValue = if (isDoh) endpoint else host
     return """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -210,7 +197,8 @@ internal fun buildMobileconfig(transport: String, host: String, endpoint: String
             <dict>
                 <key>DNSProtocol</key>
                 <string>$protocol</string>
-$serverKeys
+                <key>$serverKey</key>
+                <string>$serverValue</string>
             </dict>
             <key>PayloadDisplayName</key>
             <string>DigitDNS $label</string>

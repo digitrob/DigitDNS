@@ -69,14 +69,14 @@ for (const transport of ['doh', 'dot']) {
   });
 }
 
-test('the DoH payload carries the HTTPS endpoint and server name', () => {
+test('the DoH payload uses the HTTPS URL without a server name or addresses', () => {
   const xml = build('doh', 'https://dns.example.com:8443/dns-query');
   assert.match(xml, /<key>ServerURL<\/key>\s*<string>https:\/\/dns\.example\.com:8443\/dns-query<\/string>/);
-  assert.match(xml, /<key>ServerNames<\/key>\s*<array>\s*<string>dns\.example\.com<\/string>/);
+  assert.doesNotMatch(xml, /<key>Server(?:Names?|Addresses)<\/key>/);
 });
 
-test('the DoT payload carries the TLS host and server name', () => {
+test('the DoT payload uses a single server name without addresses', () => {
   const xml = build('dot', 'tls://dns.example.com:853');
-  assert.match(xml, /<key>ServerAddresses<\/key>\s*<array>\s*<string>dns\.example\.com<\/string>/);
-  assert.match(xml, /<key>ServerNames<\/key>\s*<array>\s*<string>dns\.example\.com<\/string>/);
+  assert.match(xml, /<key>ServerName<\/key>\s*<string>dns\.example\.com<\/string>/);
+  assert.doesNotMatch(xml, /<key>Server(?:URL|Names|Addresses)<\/key>/);
 });

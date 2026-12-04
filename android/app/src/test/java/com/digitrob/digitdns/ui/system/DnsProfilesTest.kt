@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The generated Apple profile must use the identifier iOS/macOS recognise. */
+/** The generated Apple profile must use the payload and keys iOS/macOS recognise. */
 class DnsProfilesTest {
 
     private fun payloadTypes(xml: String): List<String> =
@@ -27,7 +27,8 @@ class DnsProfilesTest {
             payloadTypes(xml),
         )
         assertFalse(xml.contains("com.apple.dns.managed"))
-        assertTrue(xml.contains("<key>ServerURL</key>"))
+        assertTrue(Regex("""<key>ServerURL</key>\s*<string>https://dns\.example\.com:8443/dns-query</string>""").containsMatchIn(xml))
+        assertFalse(Regex("""<key>Server(?:Names?|Addresses)</key>""").containsMatchIn(xml))
         assertTrue(xml.contains("<string>HTTPS</string>"))
     }
 
@@ -44,7 +45,8 @@ class DnsProfilesTest {
             payloadTypes(xml),
         )
         assertFalse(xml.contains("com.apple.dns.managed"))
-        assertTrue(xml.contains("<key>ServerAddresses</key>"))
+        assertTrue(Regex("""<key>ServerName</key>\s*<string>dns\.example\.com</string>""").containsMatchIn(xml))
+        assertFalse(Regex("""<key>Server(?:URL|Names|Addresses)</key>""").containsMatchIn(xml))
         assertTrue(xml.contains("<string>TLS</string>"))
     }
 }
