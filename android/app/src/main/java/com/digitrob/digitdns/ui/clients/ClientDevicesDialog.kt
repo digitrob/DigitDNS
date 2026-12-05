@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,10 +22,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -49,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,13 +156,21 @@ fun ClientDevicesDialog(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
                         ) {
                             item {
-                                Text(
-                                    text = "Proxied traffic stays counted for the whole account, " +
-                                        "because the LAN shares the router's address.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                )
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                    Text(
+                                        text = "Proxied traffic stays counted for the whole account, " +
+                                            "because the LAN shares the router's address.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "Inherit follows the account's Filtering profile; " +
+                                            "any other choice overrides it for this device.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
                             }
                             state.error?.let { message ->
                                 item {
@@ -423,15 +436,15 @@ private fun DeviceRow(
                         }
                         if (profiles.isNotEmpty()) {
                             Column(
-                                modifier = Modifier.padding(end = 8.dp),
-                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.width(140.dp).padding(end = 8.dp),
+                                horizontalAlignment = Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
                                     text = "Filtering Option",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    modifier = Modifier.offset(y = (-2).dp),
                                 )
                                 DeviceProfilePicker(
                                     profileId = device.profile,
@@ -442,10 +455,6 @@ private fun DeviceRow(
                             }
                         }
                     }
-                }
-                if (saving) {
-                    Spacer(Modifier.width(4.dp))
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 }
                 if (named && !editing) {
                     IconButton(onClick = { editing = true }, modifier = Modifier.size(32.dp)) {
@@ -494,6 +503,37 @@ private fun DeviceRow(
     }
 }
 
+private data class DeviceProfileVisual(
+    val label: String,
+    val icon: ImageVector,
+    val tone: Color,
+    val inherited: Boolean,
+)
+
+@Composable
+private fun deviceProfileVisual(profileId: String, profiles: List<FilterProfileDto>): DeviceProfileVisual {
+    val colors = DigitDnsTheme.colors
+    val inherited = profileId.isBlank()
+    val tone = when {
+        inherited -> MaterialTheme.colorScheme.onSurfaceVariant
+        profileId == "none" -> colors.warning
+        else -> colors.info
+    }
+    val icon = when {
+        inherited -> Icons.Filled.Person
+        profileId == "none" -> Icons.Filled.Block
+        profileId == "default" -> Icons.Filled.Shield
+        else -> Icons.Filled.FilterAlt
+    }
+    val label = when {
+        inherited -> "Inherit"
+        profileId == "default" -> "Default"
+        profileId == "none" -> "No filtering"
+        else -> profiles.firstOrNull { it.id == profileId }?.name ?: "Unavailable"
+    }
+    return DeviceProfileVisual(label = label, icon = icon, tone = tone, inherited = inherited)
+}
+
 @Composable
 private fun DeviceProfilePicker(
     profileId: String,
@@ -502,40 +542,46 @@ private fun DeviceProfilePicker(
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val label = when (profileId) {
-        "" -> "Inherit user"
-        "default" -> "Default"
-        "none" -> "No filtering"
-        else -> profiles.firstOrNull { it.id == profileId }?.name ?: "Unavailable"
-    }
+    val colors = DigitDnsTheme.colors
+    val visual = deviceProfileVisual(profileId, profiles)
     Box {
         Row(
             modifier = Modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (visual.inherited) colors.bgTile else visual.tone.copy(alpha = 0.12f))
+                .border(
+                    1.dp,
+                    if (visual.inherited) colors.borderColor else visual.tone.copy(alpha = 0.35f),
+                    RoundedCornerShape(7.dp),
+                )
                 .clickable(enabled = enabled) { expanded = true }
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(visual.icon, contentDescription = null, tint = visual.tone, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
-                text = label,
+                text = visual.label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = visual.tone,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(2.dp))
             Text(
                 text = "\u25BE",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = visual.tone,
             )
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(DigitDnsTheme.colors.bgCard),
+            modifier = Modifier.width(240.dp).background(colors.bgCard),
         ) {
-            DeviceProfileOption("Inherit user", profileId == "") { expanded = false; onSelect("") }
+            DeviceProfileOption("Inherit account policy", visual.inherited) { expanded = false; onSelect("") }
             DeviceProfileOption("Default (all enabled blocklists)", profileId == "default") {
                 expanded = false
                 onSelect("default")

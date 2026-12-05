@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.22.0] — filtering-profile UI polish
+
+This release is a presentation pass over the filtering-profile, allowlist and per-device assignment surfaces. No API, database or behaviour changes.
+
+### Changed
+- **Web profile roster.** Leading icon tiles, semantic status pills, list/user/device count chips, clearer hierarchy and a hover/focus treatment.
+- **Web profile editor.** Section cards for details, blocklists and allowlists; state-aware counters; empty states; an allowlist-only card; and a pinned action footer.
+- **Web editor scrolling.** The card itself no longer scrolls: only the blocklist, preset and allowlist source lists scroll internally.
+- **Web allowlists and assignment.** Imported allowlist rows share one card style, the global allowlist is marked **All profiles**, User Details shows the account policy, and the LAN-device selector distinguishes inherited policy from explicit overrides.
+- **Android profile roster.** Icon tiles, neutral built-in/disabled badges, amber allowlist-only state, list/user/device chips and an unassigned state.
+- **Android profile editor.** Section headers with icons and hints, state-aware counters, empty states, a dedicated allowlist-only card, and a pinned footer.
+- **Android LAN Devices.** Each row shows a fixed-width **Filtering Option** picker aligned with its label. `Inherit` is neutral, explicit policies use the cyan accent and `No filtering` uses amber. The picker no longer resizes or shakes when the value changes, and the device icon no longer flickers while saving.
+
+### Fixed
+- **User Details credentials subcard.** Increased the bottom padding and added breathing room so the last usage line no longer collides with the subcard border.
+- **Android LAN-device picker stability.** Fixed-width chip and dropdown, aligned label, and no layout shift during inheritance/override changes.
+
+### Android
+- `android-v5.22.0`, version code 621.
+
+### Notes
+- No database schema migration is required.
+- Dark, Grey and Light themes were checked on both surfaces.
+
+---
+
 ## 🏷️ [v5.21.4] — quiet DNSSEC retries
 
 ### Changed

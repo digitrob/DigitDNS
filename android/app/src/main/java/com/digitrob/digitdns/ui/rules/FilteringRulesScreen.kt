@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,9 +32,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
@@ -57,11 +66,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -74,9 +89,9 @@ import com.digitrob.digitdns.core.network.FilterProfileDto
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
-import com.digitrob.digitdns.ui.components.PanelSectionTitle
 import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.PanelSwitch
+import com.digitrob.digitdns.ui.components.PanelToggle
 import com.digitrob.digitdns.ui.components.SettingsLoadingSkeleton
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.formatCount
@@ -206,6 +221,48 @@ private fun ProfilesIntroCard(state: FilteringRulesUiState) {
     }
 }
 
+private data class ProfileVisual(
+    val icon: ImageVector,
+    val tint: Color,
+    val muted: Boolean,
+)
+
+@Composable
+private fun profileVisual(profile: FilterProfileDto): ProfileVisual {
+    val colors = DigitDnsTheme.colors
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val muted = !profile.enabled || profile.id == "none"
+    val icon = when {
+        muted -> Icons.Filled.Block
+        profile.allowOnly -> Icons.Filled.CheckCircle
+        profile.builtin -> Icons.Filled.Shield
+        else -> Icons.Filled.FilterAlt
+    }
+    val tint = when {
+        muted -> neutral
+        profile.allowOnly -> colors.warning
+        else -> colors.info
+    }
+    return ProfileVisual(icon, tint, muted)
+}
+
+private fun profileSummary(profile: FilterProfileDto): String = profile.description.ifBlank {
+    when {
+        profile.allowOnly -> "Allowlist only — all other domains blocked"
+        profile.allLists -> "All enabled blocklists"
+        profile.listNames.isNotEmpty() -> profile.listNames.joinToString(", ")
+        else -> "No blocklists"
+    }
+}
+
+private fun profileListLabel(profile: FilterProfileDto): String = when {
+    profile.allowOnly -> "Blocklists off"
+    profile.allLists -> "All lists"
+    profile.listNames.isNotEmpty() ->
+        "${profile.listNames.size} list${if (profile.listNames.size == 1) "" else "s"}"
+    else -> "No lists"
+}
+
 @Composable
 private fun ProfileRow(
     profile: FilterProfileDto,
@@ -213,74 +270,165 @@ private fun ProfileRow(
     onDelete: () -> Unit,
 ) {
     val colors = DigitDnsTheme.colors
-    val summary = when {
-        profile.allowOnly -> "Allowlist only — all other domains blocked"
-        profile.allLists -> "All enabled blocklists"
-        profile.listNames.isNotEmpty() -> profile.listNames.joinToString(", ")
-        else -> "No blocklists"
-    }
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val visual = profileVisual(profile)
     PanelCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = 10.dp,
+        contentPadding = 12.dp,
         accent = if (profile.allowOnly) colors.warning else null,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        profile.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (profile.allowOnly) {
-                        Spacer(Modifier.width(6.dp))
-                        ProfileBadge("ALLOWLIST ONLY", colors.warning)
-                    }
-                    if (profile.builtin) {
-                        Spacer(Modifier.width(6.dp))
-                        ProfileBadge("BUILT-IN", colors.info)
-                    }
-                    if (!profile.enabled) {
-                        Spacer(Modifier.width(6.dp))
-                        ProfileBadge("DISABLED", colors.danger)
-                    }
-                }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProfileIconTile(icon = visual.icon, tint = visual.tint, muted = visual.muted)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ProfileHeading(profile = profile, neutral = neutral)
                 Text(
-                    summary,
+                    profileSummary(profile),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = neutral,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "${profile.assignedUsers} user${if (profile.assignedUsers == 1) "" else "s"} · " +
-                        "${profile.assignedDevices} device${if (profile.assignedDevices == 1) "" else "s"}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ProfileMetaChips(profile = profile, neutral = neutral)
             }
-            if (!profile.builtin) {
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit ${profile.name}")
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = "Delete ${profile.name}",
-                        tint = colors.danger,
-                    )
-                }
-            }
+            if (!profile.builtin) ProfileActions(profile = profile, onEdit = onEdit, onDelete = onDelete)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileHeading(profile: FilterProfileDto, neutral: Color) {
+    val colors = DigitDnsTheme.colors
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            profile.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (profile.allowOnly) ProfileBadge("ALLOWLIST ONLY", colors.warning)
+        if (profile.builtin) ProfileBadge("BUILT-IN", neutral)
+        if (!profile.enabled) ProfileBadge("DISABLED", neutral)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileMetaChips(profile: FilterProfileDto, neutral: Color) {
+    val colors = DigitDnsTheme.colors
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        ProfileMetaChip(
+            icon = Icons.Filled.Layers,
+            text = profileListLabel(profile),
+            tone = if (profile.allowOnly) colors.warning else neutral,
+        )
+        if (profile.assignedUsers > 0) {
+            ProfileMetaChip(
+                icon = Icons.Filled.People,
+                text = "${formatCount(profile.assignedUsers)} user" +
+                    if (profile.assignedUsers == 1) "" else "s",
+            )
+        }
+        if (profile.assignedDevices > 0) {
+            ProfileMetaChip(
+                icon = Icons.Filled.Monitor,
+                text = "${formatCount(profile.assignedDevices)} device" +
+                    if (profile.assignedDevices == 1) "" else "s",
+            )
+        }
+        if (profile.assignedUsers == 0 && profile.assignedDevices == 0) {
+            ProfileMetaChip(
+                icon = Icons.Filled.People,
+                text = "Unassigned",
+                tone = neutral.copy(alpha = 0.75f),
+            )
         }
     }
 }
 
 @Composable
-private fun ProfileBadge(text: String, color: androidx.compose.ui.graphics.Color) {
+private fun ProfileActions(profile: FilterProfileDto, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val colors = DigitDnsTheme.colors
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Filled.Edit, contentDescription = "Edit ${profile.name}")
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = "Delete ${profile.name}",
+                tint = colors.danger,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileIconTile(icon: ImageVector, tint: Color, muted: Boolean) {
+    val colors = DigitDnsTheme.colors
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (muted) colors.bgTile.copy(alpha = 0.55f) else tint.copy(alpha = 0.14f))
+            .border(
+                1.dp,
+                if (muted) colors.borderColor else tint.copy(alpha = 0.4f),
+                RoundedCornerShape(10.dp),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun ProfileMetaChip(
+    icon: ImageVector,
+    text: String,
+    tone: Color? = null,
+) {
+    val colors = DigitDnsTheme.colors
+    val resolvedTone = tone ?: MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.bgTile)
+            .border(1.dp, colors.borderColor, RoundedCornerShape(999.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = resolvedTone, modifier = Modifier.size(12.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = resolvedTone,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ProfileBadge(text: String, color: Color) {
     Text(
         text,
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
         color = color,
+        maxLines = 1,
         modifier = Modifier
             .background(color.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -384,16 +532,7 @@ private fun FilteringProfileEditor(
                             },
                         )
                     }
-                    if (draft.allowOnly) {
-                        item {
-                            Text(
-                                "Allowlist-only is active: blocklists are ignored and only enabled allowlists apply.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.warning,
-                                modifier = Modifier.padding(horizontal = 2.dp),
-                            )
-                        }
-                    }
+                    item { ModeSection(draft = draft, viewModel = viewModel) }
                 }
                 HorizontalDivider(color = colors.borderColor)
                 EditorFooter(state = state, draft = draft, viewModel = viewModel)
@@ -419,6 +558,12 @@ private fun EditorHeader(title: String, onClose: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        EditorIconTile(
+            icon = Icons.Filled.FilterAlt,
+            tint = DigitDnsTheme.colors.info,
+            size = 32.dp,
+        )
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
@@ -429,7 +574,7 @@ private fun EditorHeader(title: String, onClose: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Blocklists, allowlists and assignment mode",
+                "Policy details, blocklists and allowlist",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -446,6 +591,7 @@ private fun EditorFooter(
     draft: FilteringProfileDraft,
     viewModel: FilteringRulesViewModel,
 ) {
+    val colors = DigitDnsTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.End,
@@ -455,7 +601,7 @@ private fun EditorFooter(
             if (draft.allowOnly) "Allowlist only" else
                 "${customListCount(draft, state.lists) + presetListCount(draft, state.lists)} blocklists",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (draft.allowOnly) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
         OutlinedButton(onClick = viewModel::closeEditor, enabled = !state.saving) {
@@ -478,9 +624,15 @@ private fun EditorFooter(
 
 @Composable
 private fun ProfileDetailsCard(draft: FilteringProfileDraft, viewModel: FilteringRulesViewModel) {
+    val colors = DigitDnsTheme.colors
     PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PanelSectionTitle("Profile")
+            EditorSectionHeader(
+                icon = Icons.Filled.Edit,
+                tone = colors.info,
+                title = "Profile details",
+                hint = "The name and note shown wherever this profile is used.",
+            )
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = viewModel::setName,
@@ -501,12 +653,6 @@ private fun ProfileDetailsCard(draft: FilteringProfileDraft, viewModel: Filterin
                 onCheckedChange = viewModel::setEnabled,
                 supporting = "Disabled profiles stay assigned but apply no policy.",
             )
-            PanelSwitch(
-                label = "Allowlist-only mode",
-                checked = draft.allowOnly,
-                onCheckedChange = viewModel::setAllowOnly,
-                supporting = "Block every domain not on an enabled allowlist.",
-            )
         }
     }
 }
@@ -525,12 +671,18 @@ private fun BlocklistsSection(
     val canEdit = !draft.allowOnly
     PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionHeading("Custom blocklists", active)
+            EditorSectionHeader(
+                icon = Icons.Filled.Layers,
+                tone = colors.info,
+                title = "Custom blocklists",
+                hint = "Uploaded and URL lists for this profile.",
+                active = active,
+                ignored = draft.allowOnly,
+            )
             if (custom.isEmpty()) {
-                Text(
-                    "No custom blocklists installed yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                EditorEmptyState(
+                    icon = Icons.Filled.Layers,
+                    text = "No custom blocklists installed yet.",
                 )
             }
             Column(
@@ -647,6 +799,7 @@ private fun PresetsSection(
     enabled: Boolean,
     viewModel: FilteringRulesViewModel,
 ) {
+    val colors = DigitDnsTheme.colors
     var search by remember { mutableStateOf("") }
     val query = search.trim().lowercase()
     val presets = state.presets.filter { preset ->
@@ -656,7 +809,14 @@ private fun PresetsSection(
     val active = if (draft.allowOnly) 0 else presetListCount(draft, state.lists)
     PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionHeading("Blocklist presets", active)
+            EditorSectionHeader(
+                icon = Icons.Filled.Search,
+                tone = colors.info,
+                title = "Blocklist presets",
+                hint = "Curated lists; uninstalled presets download on Save.",
+                active = active,
+                ignored = draft.allowOnly,
+            )
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
@@ -665,23 +825,34 @@ private fun PresetsSection(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 265.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                presets.forEach { preset ->
-                    PresetSelectionRow(
-                        preset = preset,
-                        list = state.lists.firstOrNull {
-                            it.presetId == preset.id || (preset.url.isNotBlank() && it.url == preset.url)
-                        },
-                        selected = isPresetSelected(preset, state.lists, draft),
-                        enabled = enabled,
-                        onCheckedChange = { viewModel.togglePreset(preset, it) },
-                    )
+            if (presets.isEmpty()) {
+                EditorEmptyState(
+                    icon = Icons.Filled.Search,
+                    text = if (state.presets.isEmpty()) {
+                        "No presets available."
+                    } else {
+                        "No presets match that search."
+                    },
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 265.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presets.forEach { preset ->
+                        PresetSelectionRow(
+                            preset = preset,
+                            list = state.lists.firstOrNull {
+                                it.presetId == preset.id || (preset.url.isNotBlank() && it.url == preset.url)
+                            },
+                            selected = isPresetSelected(preset, state.lists, draft),
+                            enabled = enabled,
+                            onCheckedChange = { viewModel.togglePreset(preset, it) },
+                        )
+                    }
                 }
             }
             Text(
@@ -790,7 +961,13 @@ private fun AllowlistSection(
     val colors = DigitDnsTheme.colors
     PanelCard(modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SectionHeading("Allowlists", allowlistCount(draft))
+            EditorSectionHeader(
+                icon = Icons.Filled.CheckCircle,
+                tone = colors.success,
+                title = "Allowlists",
+                hint = "Domains that stay reachable in this profile.",
+                active = allowlistCount(draft),
+            )
             OutlinedTextField(
                 value = draft.allowlist,
                 onValueChange = viewModel::setAllowlist,
@@ -808,26 +985,79 @@ private fun AllowlistSection(
                 Spacer(Modifier.width(6.dp))
                 Text("Upload allowlist")
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                draft.sources.forEach { source ->
-                    AllowlistSourceRow(
-                        source = source,
-                        onCheckedChange = { viewModel.setSourceEnabled(source, it) },
-                        onDelete = { viewModel.deleteAllowlist(source) },
+            if (draft.sources.isEmpty() && draft.pendingAllowlists.isEmpty()) {
+                EditorEmptyState(
+                    icon = Icons.Filled.CheckCircle,
+                    text = "No imported allowlists yet. Upload one above or paste domains.",
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    draft.sources.forEach { source ->
+                        AllowlistSourceRow(
+                            source = source,
+                            onCheckedChange = { viewModel.setSourceEnabled(source, it) },
+                            onDelete = { viewModel.deleteAllowlist(source) },
+                        )
+                    }
+                    draft.pendingAllowlists.forEach { item ->
+                        PendingAllowlistRow(
+                            item = item,
+                            onDelete = { viewModel.removePendingAllowlist(item.key) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeSection(draft: FilteringProfileDraft, viewModel: FilteringRulesViewModel) {
+    val colors = DigitDnsTheme.colors
+    val tone = if (draft.allowOnly) colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+    PanelCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = 12.dp,
+        accent = if (draft.allowOnly) colors.warning else null,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                EditorIconTile(
+                    icon = if (draft.allowOnly) Icons.Filled.CheckCircle else Icons.Filled.Block,
+                    tint = tone,
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Allowlist-only mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Block every domain not on an enabled allowlist.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                draft.pendingAllowlists.forEach { item ->
-                    PendingAllowlistRow(
-                        item = item,
-                        onDelete = { viewModel.removePendingAllowlist(item.key) },
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
+                PanelToggle(
+                    checked = draft.allowOnly,
+                    onCheckedChange = viewModel::setAllowOnly,
+                    modifier = Modifier.semantics { contentDescription = "Allowlist-only mode" },
+                )
+            }
+            if (draft.allowOnly) {
+                Text(
+                    "Blocklists are ignored; only enabled allowlists apply.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.warning,
+                )
             }
         }
     }
@@ -839,15 +1069,34 @@ private fun AllowlistSourceRow(
     onCheckedChange: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val colors = DigitDnsTheme.colors
+    val enabled = !source.disabled
+    val tone = if (enabled) colors.success else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.bgTile)
+            .border(1.dp, colors.borderColor, RoundedCornerShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = !source.disabled, onCheckedChange = onCheckedChange)
-        Column(modifier = Modifier.weight(1f)) {
+        Checkbox(
+            checked = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = "${source.name} allowlist" },
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = colors.success,
+            ),
+        )
+        Spacer(Modifier.width(2.dp))
+        EditorIconTile(
+            icon = if (enabled) Icons.Filled.CheckCircle else Icons.Filled.Block,
+            tint = tone,
+            size = 28.dp,
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 source.name,
                 style = MaterialTheme.typography.bodyMedium,
@@ -860,11 +1109,13 @@ private fun AllowlistSourceRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Spacer(Modifier.width(4.dp))
+        ListBadge(if (enabled) "ON" else "OFF", tone)
         IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Filled.Delete,
                 contentDescription = "Delete ${source.name}",
-                tint = DigitDnsTheme.colors.danger,
+                tint = colors.danger,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -952,16 +1203,98 @@ private fun PendingAllowlistRow(item: PendingAllowlist, onDelete: () -> Unit) {
 private fun lineCount(content: String): Int = content.lineSequence().count { it.isNotBlank() }
 
 @Composable
-private fun SectionHeading(title: String, active: Int) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        PanelSectionTitle(title, modifier = Modifier.weight(1f))
+private fun EditorIconTile(icon: ImageVector, tint: Color, size: Dp = 30.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(8.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(size * 0.55f),
+        )
+    }
+}
+
+@Composable
+private fun EditorSectionHeader(
+    icon: ImageVector,
+    tone: Color,
+    title: String,
+    hint: String,
+    active: Int? = null,
+    ignored: Boolean = false,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        EditorIconTile(icon = icon, tint = tone)
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (active != null) {
+            Spacer(Modifier.width(8.dp))
+            EditorCountBadge(active = active, ignored = ignored)
+        }
+    }
+}
+
+@Composable
+private fun EditorCountBadge(active: Int, ignored: Boolean) {
+    val colors = DigitDnsTheme.colors
+    val tone = when {
+        ignored -> colors.warning
+        active > 0 -> colors.info
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        "$active active",
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+        color = tone,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(tone.copy(alpha = 0.10f))
+            .border(1.dp, tone.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun EditorEmptyState(icon: ImageVector, text: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
         Text(
-            "$active active",
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+            text,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(999.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

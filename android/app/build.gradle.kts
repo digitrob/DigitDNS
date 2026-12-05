@@ -14,8 +14,8 @@ plugins {
 // The app carries its own version, independent of the server's v3.2.x line: a
 // panel release and an app release are different products on different cadences,
 // and tying them would make every server patch look like an app release.
-val appVersionName: String = "5.21.4"
-val appVersionCode: Int = 620
+val appVersionName: String = "5.22.0"
+val appVersionCode: Int = 621
 
 android {
     namespace = "com.digitrob.digitdns"
