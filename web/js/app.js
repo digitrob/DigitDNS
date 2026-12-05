@@ -22663,31 +22663,13 @@ document.addEventListener('keydown', (e) => {
   // HTTPS (DoH) or TLS (DoT).
   function buildMobileconfig(transport, endpoint) {
     const cfg = (window.__hdns && window.__hdns.getConfig && window.__hdns.getConfig()) || {};
-    const host = profileHost(cfg);
-    const protocol = transport === 'doh' ? 'HTTPS' : 'TLS';
-    const label = transport === 'doh' ? 'DoH' : 'DoT';
+    const isDoh = transport === 'doh';
+    const protocol = isDoh ? 'HTTPS' : 'TLS';
+    const label = isDoh ? 'DoH' : 'DoT';
     const idPrefix = `com.digitdns.profile.${transport}`;
-
-    let serverKeys;
-    if (transport === 'doh') {
-      serverKeys =
-        `            <key>ServerURL</key>\n` +
-        `            <string>${escapeXml(endpoint)}</string>\n` +
-        `            <key>ServerNames</key>\n` +
-        `            <array>\n` +
-        `                <string>${escapeXml(host)}</string>\n` +
-        `            </array>`;
-    } else {
-      serverKeys =
-        `            <key>ServerAddresses</key>\n` +
-        `            <array>\n` +
-        `                <string>${escapeXml(host)}</string>\n` +
-        `            </array>\n` +
-        `            <key>ServerNames</key>\n` +
-        `            <array>\n` +
-        `                <string>${escapeXml(host)}</string>\n` +
-        `            </array>`;
-    }
+    // Without explicit server addresses, Apple resolves the host from either field.
+    const serverKey = isDoh ? 'ServerURL' : 'ServerName';
+    const serverValue = isDoh ? endpoint : profileHost(cfg);
 
     // The encoding token is assembled in pieces: the identifier scanner keeps
     // string state across this region and would otherwise read it as a name.
@@ -22704,7 +22686,8 @@ document.addEventListener('keydown', (e) => {
             <dict>
                 <key>DNSProtocol</key>
                 <string>${protocol}</string>
-${serverKeys}
+                <key>${serverKey}</key>
+                <string>${escapeXml(serverValue)}</string>
             </dict>
             <key>PayloadDisplayName</key>
             <string>DigitDNS ${label}</string>
