@@ -138,6 +138,9 @@ type ClientDevice struct {
 	// Profile is the LAN device's filtering-profile override; empty inherits the
 	// account's FilterProfileID.
 	Profile string `json:"profile,omitempty"`
+	// Kind is the operator's pictogram choice (pc, laptop, phone, ...). Empty
+	// keeps the generic device icon.
+	Kind string `json:"kind,omitempty"`
 }
 
 // ClientDeviceList is the resolved LAN roster for one account and one range.
@@ -173,6 +176,7 @@ func (s *ClientService) DescribeClientDevices(c *database.Client, top aggregate.
 	}
 	names := c.DeviceNames
 	profiles := c.DeviceProfiles
+	kinds := c.DeviceKinds
 	observed := map[string]uint64{}
 	if !unavailable {
 		for _, item := range top.Items {
@@ -188,17 +192,17 @@ func (s *ClientService) DescribeClientDevices(c *database.Client, top aggregate.
 	if out.Tracking == DeviceTrackingAuto {
 		for ip, count := range observed {
 			if _, named := names[ip]; !named {
-				out.Devices = append(out.Devices, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip]})
+				out.Devices = append(out.Devices, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip], Kind: kinds[ip]})
 			}
 		}
 	}
 	for ip, name := range names {
-		out.Devices = append(out.Devices, ClientDevice{IP: ip, Name: name, Queries: observed[ip], Profile: profiles[ip]})
+		out.Devices = append(out.Devices, ClientDevice{IP: ip, Name: name, Queries: observed[ip], Profile: profiles[ip], Kind: kinds[ip]})
 	}
 	if out.Tracking == DeviceTrackingManual {
 		for ip, count := range observed {
 			if _, named := names[ip]; !named {
-				out.Seen = append(out.Seen, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip]})
+				out.Seen = append(out.Seen, ClientDevice{IP: ip, Queries: count, Profile: profiles[ip], Kind: kinds[ip]})
 			}
 		}
 	}
@@ -287,6 +291,69 @@ func (s *ClientService) SetDeviceProfile(id, ip, profile string) (*database.Clie
 			c.DeviceProfiles = map[string]string{}
 		}
 		c.DeviceProfiles[ip] = profile
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reloadCache()
+	return out, nil
+}
+
+// SetDeviceKind assigns or clears one LAN device's pictogram. Empty restores
+// the generic device icon. The IP must be covered by the account's ranges for
+// the same reason SetDeviceName insists on it: the roster only ever lists
+// addresses the resolver attributes to this account.
+func (s *ClientService) SetDeviceKind(id, ip, kind string) (*database.Client, error) {
+	ip = strings.TrimSpace(ip)
+	if net.ParseIP(ip) == nil || strings.Contains(ip, "/") {
+		return nil, fmt.Errorf("device address must be a host IP")
+	}
+	rawKind := kind
+	kind, ok := NormalizeDeviceKind(kind)
+	if !ok {
+		return nil, fmt.Errorf("unknown device kind %q", rawKind)
+	}
+	var out *database.Client
+	_, err := s.db.UpdateClient(id, func(c *database.Client) error {
+		out = c
+		if !deviceCovered(c.AllowedIPs, ip) {
+			return fmt.Errorf("device %s is not covered by this account's allowed ranges", ip)
+		}
+		if kind == "" {
+			if c.DeviceKinds != nil {
+				delete(c.DeviceKinds, ip)
+				if len(c.DeviceKinds) == 0 {
+					c.DeviceKinds = nil
+				}
+			}
+			return nil
+		}
+		if c.DeviceKinds == nil {
+			c.DeviceKinds = map[string]string{}
+		}
+		c.DeviceKinds[ip] = kind
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reloadCache()
+	return out, nil
+}
+
+// SetClientIcon assigns or clears the pictogram shown beside this account in
+// the Users roster. Empty restores the default person icon.
+func (s *ClientService) SetClientIcon(id, icon string) (*database.Client, error) {
+	rawIcon := icon
+	icon, ok := NormalizeDeviceKind(icon)
+	if !ok {
+		return nil, fmt.Errorf("unknown icon %q", rawIcon)
+	}
+	var out *database.Client
+	_, err := s.db.UpdateClient(id, func(c *database.Client) error {
+		out = c
+		c.Icon = icon
 		return nil
 	})
 	if err != nil {

@@ -509,10 +509,20 @@
             </div>
 
             <div>
-              <label for="edit-client-filter-profile" class="block text-[11px] font-semibold text-slate-400 mb-1">Filtering profile</label>
-              <select id="edit-client-filter-profile" class="panel-field w-full">
+              <label for="edit-client-filter-profile-btn" class="block text-[11px] font-semibold text-slate-400 mb-1">Filtering profile</label>
+              <!-- A native <select> cannot carry the profile's pictogram or accent
+                   colour, so the visible control is a button and the select stays
+                   hidden as the value the form reads on Save. -->
+              <select id="edit-client-filter-profile" class="hidden" tabindex="-1" aria-hidden="true" aria-label="Filtering profile">
                 <option value="">Default (all enabled blocklists)</option>
               </select>
+              <button type="button" id="edit-client-filter-profile-btn" class="device-profile-trigger w-full"
+                aria-haspopup="listbox" aria-expanded="false" title="Filtering profile for this account"
+                aria-label="Filtering profile for this account">
+                <i data-feather="shield" class="device-profile-glyph is-profile-default"></i>
+                <span id="edit-client-filter-profile-label" class="device-profile-label">Default</span>
+                <i data-feather="chevron-down" class="device-profile-chevron"></i>
+              </button>
               <p class="text-[10px] text-slate-500 mt-1">Adblock policy for this account. LAN devices set to Inherit account policy follow it; a device override wins.</p>
             </div>
 
@@ -5327,6 +5337,19 @@ async function onBuySubscription(ctx, username) {
        Services aside cannot clip the flag list. -->
   <div id="service-relay-menu" class="proxied-bulk-menu service-picker-popup hidden"
     role="listbox" aria-label="Choose the default relay for this service"></div>
+
+  <!-- Shared pictogram picker for LAN-device kinds and account avatars. Both
+       write one catalog key, so one body-level menu serves both; it lives here
+       because the device table scrolls horizontally and would clip a menu
+       rendered inside a row. -->
+  <div id="icon-picker-menu" class="proxied-bulk-menu service-picker-popup icon-picker-menu hidden"
+    role="listbox" aria-label="Choose a pictogram"></div>
+
+  <!-- LAN-device filtering-profile picker. Same body-level pattern as the
+       pictogram menu: the cell control is a button because a native select
+       cannot carry the profile's icon and accent colour. -->
+  <div id="device-profile-menu" class="proxied-bulk-menu service-picker-popup hidden"
+    role="listbox" aria-label="Filtering profile for this device"></div>
 
   <!-- The live-log DNS-response popover. It must exist before app.js runs, which
        binds its hover listeners at load; a placeholder created later would leave

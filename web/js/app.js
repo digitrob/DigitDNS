@@ -12075,6 +12075,232 @@ function filterProfileOptionsHTML(selected, includeInherit) {
   return opts.map((o) => `<option value="${escapeHTML(o.id)}"${o.id === value ? ' selected' : ''}>${escapeHTML(o.name)}</option>`).join('');
 }
 
+// ── Pictogram catalog ───────────────────────────────────────────────────────────
+//
+// One catalog serves LAN-device kinds and account avatars, so a shape means the
+// same thing in the roster and in the device card. The keys must match
+// internal/service/device_kinds.go; unknown keys fall back to the first entry.
+// Feather has no laptop, so that one is drawn inline with the same stroke
+// weight; the car uses Feather's truck, which reads at 14px.
+const LAPTOP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="11" rx="2"/><path d="M2 19h20"/></svg>';
+
+const ICON_CATALOG = [
+  { key: 'user', label: 'User', icon: 'user', tone: 'is-kind-user' },
+  { key: 'pc', label: 'PC', icon: 'monitor', tone: 'is-kind-pc' },
+  { key: 'laptop', label: 'Laptop', icon: 'laptop', svg: true, tone: 'is-kind-laptop' },
+  { key: 'phone', label: 'Phone', icon: 'smartphone', tone: 'is-kind-phone' },
+  { key: 'tablet', label: 'Tablet', icon: 'tablet', tone: 'is-kind-tablet' },
+  { key: 'tv', label: 'TV', icon: 'tv', tone: 'is-kind-tv' },
+  { key: 'server', label: 'Server', icon: 'server', tone: 'is-kind-server' },
+  { key: 'router', label: 'Router', icon: 'wifi', tone: 'is-kind-router' },
+  { key: 'printer', label: 'Printer', icon: 'printer', tone: 'is-kind-printer' },
+  { key: 'camera', label: 'Camera', icon: 'camera', tone: 'is-kind-camera' },
+  { key: 'iot', label: 'IoT', icon: 'cpu', tone: 'is-kind-iot' },
+  { key: 'speaker', label: 'Speaker', icon: 'speaker', tone: 'is-kind-speaker' },
+  { key: 'car', label: 'Car', icon: 'truck', tone: 'is-kind-car' },
+  { key: 'ev', label: 'EV Charger', icon: 'battery-charging', tone: 'is-kind-ev' },
+  { key: 'vacuum', label: 'Vacuum Cleaner', icon: 'disc', tone: 'is-kind-vacuum' },
+  { key: 'console', label: 'Console', icon: 'box', tone: 'is-kind-console' },
+  { key: 'nas', label: 'NAS', icon: 'hard-drive', tone: 'is-kind-nas' },
+  { key: 'other', label: 'Other', icon: 'help-circle', tone: 'is-kind-other' },
+];
+
+function iconCatalogItem(key) {
+  return ICON_CATALOG.find((item) => item.key === key) || ICON_CATALOG[0];
+}
+
+// iconCatalogIconHTML renders the glyph with the catalog tone. Inline SVGs keep
+// their own markup and only gain the class; Feather placeholders are rewritten
+// by the caller's safeFeatherReplace pass.
+function iconCatalogIconHTML(item, baseClass) {
+  const cls = `${baseClass} ${item.tone}`;
+  if (item.svg) return LAPTOP_ICON_SVG.replace('<svg ', `<svg class="${escapeHTML(cls)}" `);
+  return `<i data-feather="${escapeHTML(item.icon)}" class="${escapeHTML(cls)}"></i>`;
+}
+
+// Shared pictogram picker for device kinds and account avatars.
+let iconPickerTarget = null;
+let iconPickerTrigger = null;
+
+function closeIconPicker() {
+  document.getElementById('icon-picker-menu')?.classList.add('hidden');
+  if (iconPickerTrigger) iconPickerTrigger.setAttribute('aria-expanded', 'false');
+  iconPickerTarget = null;
+  iconPickerTrigger = null;
+}
+
+function openIconPicker(target, trigger) {
+  const menu = document.getElementById('icon-picker-menu');
+  if (!menu || !target || !trigger) return;
+  const same = iconPickerTarget
+    && iconPickerTarget.mode === target.mode
+    && iconPickerTarget.ip === target.ip
+    && iconPickerTarget.id === target.id;
+  if (same && !menu.classList.contains('hidden')) {
+    closeIconPicker();
+    return;
+  }
+  const current = target.current || (target.mode === 'account' ? 'user' : 'pc');
+  const options = target.mode === 'account'
+    ? ICON_CATALOG
+    : ICON_CATALOG.filter((item) => item.key !== 'user');
+  menu.innerHTML = options.map((item) => `
+    <button type="button" class="proxied-bulk-option" role="option"
+      aria-selected="${escapeHTML(item.key === current ? 'true' : 'false')}" data-icon-pick="${escapeHTML(item.key)}">
+      ${iconCatalogIconHTML(item, 'icon-picker-glyph')}
+      <span class="truncate flex-1">${escapeHTML(item.label)}</span>
+      ${item.key === current ? '<i data-feather="check" class="icon-picker-check"></i>' : ''}
+    </button>`).join('');
+  menu.classList.remove('hidden');
+  iconPickerTarget = target;
+  target.current = current;
+  iconPickerTrigger = trigger;
+  trigger.setAttribute('aria-expanded', 'true');
+  safeFeatherReplace(menu);
+  const r = trigger.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - mw - 8))}px`;
+  menu.style.top = `${r.bottom + 4 + mh > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4}px`;
+}
+
+async function saveDeviceKind(ip, kind) {
+  if (!clientDevicesId) return false;
+  try {
+    const res = await fetch(api('/api/clients/device_kind'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: clientDevicesId, ip: ip, kind: kind }),
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'Could not save the device pictogram'), 'error');
+      return false;
+    }
+    await loadClients();
+    await loadClientDevices();
+    return true;
+  } catch (e) {
+    showToast(e.message || 'Could not save the device pictogram.', 'error');
+    return false;
+  }
+}
+
+async function saveClientIcon(id, icon) {
+  try {
+    const res = await fetch(api('/api/clients/icon'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+      body: JSON.stringify({ id: id, icon: icon }),
+    });
+    if (!res.ok) {
+      showToast(await errorMessage(res, 'Could not save the user pictogram'), 'error');
+      return false;
+    }
+    showToast('User pictogram saved.', 'success');
+    await loadClients();
+    return true;
+  } catch (e) {
+    showToast(e.message || 'Could not save the user pictogram.', 'error');
+    return false;
+  }
+}
+
+// The LAN-device filtering-profile control. A native <select> cannot show the
+// pictogram and accent every other profile surface uses, so the cell renders a
+// button and a body-level menu, the same pattern as the device-kind picker.
+let deviceProfilePickerIp = null;
+let deviceProfilePickerUser = false;
+let deviceProfilePickerTrigger = null;
+
+function deviceProfileVisual(id) {
+  if (!id) return { label: 'Inherit account policy', icon: 'user', tone: 'is-profile-inherit' };
+  if (id === 'default') return { label: 'Default', icon: 'shield', tone: 'is-profile-default' };
+  if (id === 'none') return { label: 'No filtering', icon: 'slash', tone: 'is-profile-none' };
+  const profile = filteringProfiles.find((p) => p.id === id);
+  return { label: profile ? profile.name : 'Unavailable profile', icon: 'filter', tone: 'is-profile-custom' };
+}
+
+// The account-level field has no "inherit" choice: blank already means Default.
+function accountProfileVisual(id) {
+  if (!id || id === 'default') return { label: 'Default', icon: 'shield', tone: 'is-profile-default' };
+  if (id === 'none') return { label: 'No filtering', icon: 'slash', tone: 'is-profile-none' };
+  const profile = filteringProfiles.find((p) => p.id === id);
+  return { label: profile ? profile.name : 'Unavailable profile', icon: 'filter', tone: 'is-profile-custom' };
+}
+
+function syncUserProfileTrigger() {
+  const select = document.getElementById('edit-client-filter-profile');
+  const trigger = document.getElementById('edit-client-filter-profile-btn');
+  if (!select || !trigger) return;
+  const visual = accountProfileVisual(select.value);
+  trigger.innerHTML =
+    `<i data-feather="${escapeHTML(visual.icon)}" class="device-profile-glyph ${escapeHTML(visual.tone)}"></i>` +
+    `<span class="device-profile-label">${escapeHTML(visual.label)}</span>` +
+    '<i data-feather="chevron-down" class="device-profile-chevron"></i>';
+  safeFeatherReplace(trigger);
+}
+
+function closeDeviceProfilePicker() {
+  document.getElementById('device-profile-menu')?.classList.add('hidden');
+  if (deviceProfilePickerTrigger) deviceProfilePickerTrigger.setAttribute('aria-expanded', 'false');
+  deviceProfilePickerIp = null;
+  deviceProfilePickerUser = false;
+  deviceProfilePickerTrigger = null;
+}
+
+function deviceProfileOptions() {
+  return [
+    { id: '', label: 'Inherit account policy', icon: 'user', tone: 'is-profile-inherit' },
+    { id: 'default', label: 'Default (all enabled blocklists)', icon: 'shield', tone: 'is-profile-default' },
+    { id: 'none', label: 'No filtering', icon: 'slash', tone: 'is-profile-none' },
+    ...filteringProfiles.filter((p) => !p.builtin).map((p) => ({
+      id: p.id, label: p.name, icon: 'filter', tone: 'is-profile-custom',
+    })),
+  ];
+}
+
+function openDeviceProfilePicker(ip, trigger, userProfile = false) {
+  const menu = document.getElementById('device-profile-menu');
+  if (!menu || !trigger) return;
+  const same = userProfile
+    ? deviceProfilePickerUser
+    : (!deviceProfilePickerUser && deviceProfilePickerIp === ip);
+  if (same && !menu.classList.contains('hidden')) {
+    closeDeviceProfilePicker();
+    return;
+  }
+  closeIconPicker();
+  let current = '';
+  if (userProfile) {
+    const select = document.getElementById('edit-client-filter-profile');
+    current = select ? select.value : '';
+  } else {
+    const data = clientDevicesData || {};
+    const all = [...(Array.isArray(data.devices) ? data.devices : []), ...(Array.isArray(data.seen) ? data.seen : [])];
+    current = (all.find((d) => d.ip === ip) || {}).profile || '';
+  }
+  const options = deviceProfileOptions().filter((option) => !userProfile || option.id !== '');
+  menu.innerHTML = options.map((option) => `
+    <button type="button" class="proxied-bulk-option" role="option"
+      aria-selected="${escapeHTML(option.id === current ? 'true' : 'false')}"
+      data-device-profile-pick="${escapeHTML(option.id)}">
+      <i data-feather="${escapeHTML(option.icon)}" class="icon-picker-glyph ${escapeHTML(option.tone)}"></i>
+      <span class="truncate flex-1">${escapeHTML(option.label)}</span>
+      ${option.id === current ? '<i data-feather="check" class="icon-picker-check"></i>' : ''}
+    </button>`).join('');
+  menu.classList.remove('hidden');
+  deviceProfilePickerIp = userProfile ? null : ip;
+  deviceProfilePickerUser = userProfile;
+  deviceProfilePickerTrigger = trigger;
+  trigger.setAttribute('aria-expanded', 'true');
+  safeFeatherReplace(menu);
+  const r = trigger.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - mw - 8))}px`;
+  menu.style.top = `${r.bottom + 4 + mh > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4}px`;
+}
+
 function filterProfileDisplayName(id) {
   if (!id || id === 'default') return 'Default';
   if (id === 'none') return 'No filtering';
@@ -12087,6 +12313,7 @@ function populateClientFilterProfileSelect(selected) {
   if (!select) return;
   const value = selected !== undefined ? selected : select.value;
   select.innerHTML = filterProfileOptionsHTML(value, false);
+  syncUserProfileTrigger();
 }
 
 async function loadFilterProfiles() {
@@ -19665,6 +19892,7 @@ async function loadClients() {
 
 function renderClientsView(data) {
   if (!data) return;
+  closeIconPicker();
 
   // Access Control Mode Switch & Badges
   const modeSwitch = document.getElementById('access-mode-switch');
@@ -19908,7 +20136,14 @@ function renderClientsView(data) {
       <td class="clients-col-user py-2.5 px-3">
         <div class="clients-cell">
           <div class="clients-cell-main flex items-center justify-between gap-2 min-w-0 w-full">
-            <button type="button" class="client-open-btn min-w-0 max-w-full truncate text-start text-xs font-bold text-slate-100 hover:text-cyan-300 transition" data-id="${escapeHTML(c.id)}" title="Open ${escapeHTML(c.name)}">${escapeHTML(c.name)}</button>
+            <span class="flex items-center gap-2 min-w-0">
+              <button type="button" class="client-icon-btn shrink-0" data-client-icon-btn="${escapeHTML(c.id)}"
+                title="User pictogram" aria-label="User pictogram for ${escapeHTML(c.name)}"
+                aria-haspopup="listbox" aria-expanded="false">
+                ${iconCatalogIconHTML(iconCatalogItem(c.icon || 'user'), 'client-icon-glyph')}
+              </button>
+              <button type="button" class="client-open-btn min-w-0 max-w-full truncate text-start text-xs font-bold text-slate-100 hover:text-cyan-300 transition" data-id="${escapeHTML(c.id)}" title="Open ${escapeHTML(c.name)}">${escapeHTML(c.name)}</button>
+            </span>
             <!-- The device icon sits immediately left of a fixed-width status
                  slot. The slot absorbs ACTIVE / EXPIRED / DISABLED / NO QUOTA
                  without moving the icon as the label changes width. -->
@@ -20104,6 +20339,8 @@ function deviceQueryText(count, approximate, unavailable) {
 }
 
 function renderClientDevicesCard(data) {
+  closeIconPicker();
+  closeDeviceProfilePicker();
   const range = escapeHTML(data.range || '24h');
   const chip = (value, label) => (value === data.range
     ? `<button type="button" class="px-2 py-0.5 rounded-md text-[10px] font-bold border transition bg-cyan-500/20 text-cyan-300 border-cyan-500/40" data-device-range="${escapeHTML(value)}">${label}</button>`
@@ -20149,22 +20386,29 @@ function renderClientDevicesCard(data) {
           ${editing ? `<button type="button" class="text-slate-500 hover:text-slate-300 p-1 rounded hover:bg-slate-800" data-device-cancel="${escapeHTML(d.ip)}" title="Cancel" aria-label="Cancel rename"><i data-feather="x" class="w-3.5 h-3.5"></i></button>` : ''}
           <button type="button" class="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10" data-device-remove="${escapeHTML(d.ip)}" title="Remove device" aria-label="Remove device"><i data-feather="trash-2" class="w-3.5 h-3.5"></i></button>`;
       }
-      const profileClass = d.profile
-        ? 'device-profile-select panel-field w-full min-w-0 text-[10px] py-1 is-explicit'
-        : 'device-profile-select panel-field w-full min-w-0 text-[10px] py-1 is-inherited';
+      const profileVisual = deviceProfileVisual(d.profile || '');
+      const kind = iconCatalogItem(d.kind || 'pc');
       return `<tr>
         <td class="py-2 px-3">
           <div class="flex items-center gap-2 min-w-0">
-            <i data-feather="monitor" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+            <button type="button" class="device-kind-btn shrink-0" data-device-kind-btn="${escapeHTML(d.ip)}"
+              title="Device type: ${escapeHTML(kind.label)}" aria-label="Device type for ${escapeHTML(d.ip)}: ${escapeHTML(kind.label)}"
+              aria-haspopup="listbox" aria-expanded="false">
+              ${iconCatalogIconHTML(kind, 'device-kind-glyph')}
+            </button>
             ${nameCell}
           </div>
         </td>
         <td class="py-2 px-3 text-cyan-300 whitespace-nowrap" title="${escapeHTML(d.ip)}">${escapeHTML(d.ip)}</td>
         <td class="py-2 px-3 text-slate-200 text-end whitespace-nowrap">${deviceQueryText(d.queries, data.approximate, data.unavailable)}</td>
-        <td class="py-2 px-3">
-          <select class="${escapeHTML(profileClass)}" data-device-profile="${escapeHTML(d.ip)}" title="Filtering option for this device" aria-label="Filtering option for ${escapeHTML(d.ip)}">
-            ${filterProfileOptionsHTML(d.profile || '', true)}
-          </select>
+        <td class="device-col-profile py-2 px-3">
+          <button type="button" class="device-profile-trigger" data-device-profile-btn="${escapeHTML(d.ip)}"
+            title="Filtering profile for this device" aria-label="Filtering profile for ${escapeHTML(d.ip)}: ${escapeHTML(profileVisual.label)}"
+            aria-haspopup="listbox" aria-expanded="false">
+            <i data-feather="${escapeHTML(profileVisual.icon)}" class="device-profile-glyph ${escapeHTML(profileVisual.tone)}"></i>
+            <span class="device-profile-label">${escapeHTML(profileVisual.label)}</span>
+            <i data-feather="chevron-down" class="device-profile-chevron"></i>
+          </button>
         </td>
         <td class="py-2 px-3">
           <div class="flex items-center justify-end gap-0.5">${actions}</div>
@@ -20207,7 +20451,7 @@ function renderClientDevicesCard(data) {
             <th class="device-col-name py-2 px-3 text-start">DEVICE</th>
             <th class="device-col-ip py-2 px-3 text-start">IP ADDRESS</th>
             <th class="device-col-queries py-2 px-3 text-end">QUERIES · ${range}</th>
-            <th class="device-col-profile py-2 px-3 text-start">FILTERING OPTION</th>
+            <th class="device-col-profile py-2 px-3 text-center">FILTERING PROFILE</th>
             <th class="device-col-actions py-2 px-3 text-end">ACTIONS</th>
           </tr>
         </thead>
@@ -20597,12 +20841,6 @@ function initClientEventListeners() {
       return;
     }
   });
-  document.getElementById('client-devices-body')?.addEventListener('change', async (e) => {
-    const select = e.target.closest('[data-device-profile]');
-    if (select) {
-      await saveClientDeviceProfile(select.getAttribute('data-device-profile'), select.value);
-    }
-  });
   document.getElementById('client-devices-body')?.addEventListener('click', async (e) => {
     const chip = e.target.closest('[data-device-range]');
     if (chip) {
@@ -20874,6 +21112,99 @@ function initClientEventListeners() {
     input.value = '';
     if (clientsDataCache) renderClientsView(clientsDataCache);
     input.focus();
+  });
+
+  // Pictogram buttons: the device-kind glyph in a LAN row and the account avatar
+  // in the Users roster share one catalog menu. The menu lives at body level, so
+  // these triggers are identified by their data attributes rather than a parent.
+  document.addEventListener('click', (e) => {
+    const deviceBtn = e.target.closest('[data-device-kind-btn]');
+    if (deviceBtn) {
+      e.preventDefault();
+      const ip = deviceBtn.getAttribute('data-device-kind-btn');
+      const devices = (clientDevicesData && Array.isArray(clientDevicesData.devices)) ? clientDevicesData.devices : [];
+      const device = devices.find((d) => d.ip === ip);
+      openIconPicker({ mode: 'device', ip: ip, current: (device && device.kind) || 'pc' }, deviceBtn);
+      return;
+    }
+    const accountBtn = e.target.closest('[data-client-icon-btn]');
+    if (accountBtn) {
+      e.preventDefault();
+      const id = accountBtn.getAttribute('data-client-icon-btn');
+      const clients = (clientsDataCache && Array.isArray(clientsDataCache.clients)) ? clientsDataCache.clients : [];
+      const client = clients.find((c) => c.id === id);
+      openIconPicker({ mode: 'account', id: id, current: (client && client.icon) || 'user' }, accountBtn);
+      return;
+    }
+    const profileBtn = e.target.closest('[data-device-profile-btn]');
+    if (profileBtn) {
+      e.preventDefault();
+      openDeviceProfilePicker(profileBtn.getAttribute('data-device-profile-btn'), profileBtn);
+      return;
+    }
+    const userProfileBtn = e.target.closest('#edit-client-filter-profile-btn');
+    if (userProfileBtn) {
+      e.preventDefault();
+      openDeviceProfilePicker('', userProfileBtn, true);
+      return;
+    }
+    if (!e.target.closest('#icon-picker-menu') && !e.target.closest('[data-device-kind-btn]') && !e.target.closest('[data-client-icon-btn]')) {
+      closeIconPicker();
+    }
+    if (!e.target.closest('#device-profile-menu') && !e.target.closest('[data-device-profile-btn]') &&
+        !e.target.closest('#edit-client-filter-profile-btn')) {
+      closeDeviceProfilePicker();
+    }
+  });
+
+  document.getElementById('device-profile-menu')?.addEventListener('click', async (e) => {
+    const option = e.target.closest('[data-device-profile-pick]');
+    if (!option) return;
+    const userProfile = deviceProfilePickerUser;
+    const ip = deviceProfilePickerIp;
+    const profile = option.getAttribute('data-device-profile-pick');
+    closeDeviceProfilePicker();
+    if (userProfile) {
+      const select = document.getElementById('edit-client-filter-profile');
+      if (select) {
+        select.value = profile;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      syncUserProfileTrigger();
+      return;
+    }
+    if (ip) await saveClientDeviceProfile(ip, profile);
+  });
+
+  document.getElementById('icon-picker-menu')?.addEventListener('click', async (e) => {
+    const option = e.target.closest('[data-icon-pick]');
+    if (!option || !iconPickerTarget) return;
+    const target = iconPickerTarget;
+    const key = option.getAttribute('data-icon-pick');
+    closeIconPicker();
+    if (target.mode === 'device') {
+      await saveDeviceKind(target.ip, key);
+    } else {
+      await saveClientIcon(target.id, key);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeIconPicker();
+    closeDeviceProfilePicker();
+  });
+  window.addEventListener('scroll', (e) => {
+    const target = e.target;
+    const iconMenu = document.getElementById('icon-picker-menu');
+    const profileMenu = document.getElementById('device-profile-menu');
+    if (iconMenu && !iconMenu.classList.contains('hidden') && target instanceof Node && iconMenu.contains(target)) return;
+    if (profileMenu && !profileMenu.classList.contains('hidden') && target instanceof Node && profileMenu.contains(target)) return;
+    closeIconPicker();
+    closeDeviceProfilePicker();
+  }, true);
+  window.addEventListener('resize', () => {
+    closeIconPicker();
+    closeDeviceProfilePicker();
   });
 
   // Event Delegation for Client Action Buttons

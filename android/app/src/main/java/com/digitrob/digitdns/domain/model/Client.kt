@@ -35,6 +35,8 @@ data class Client(
     val deviceEligible: Boolean = false,
     /** Operator-assigned friendly names, keyed by source IP. */
     val deviceNames: Map<String, String> = emptyMap(),
+    /** Roster pictogram key (user, pc, laptop, ...); empty is the person icon. */
+    val icon: String = "",
     /** Account-level filtering profile; empty or "default" uses the Default policy. */
     val filterProfileId: String = "",
     /** Fallback exit when no domain/service rule names one; empty = this server. */
@@ -114,6 +116,7 @@ data class Client(
             deviceTrackingMode = dto.deviceTrackingMode,
             deviceEligible = dto.deviceEligible,
             deviceNames = dto.deviceNames,
+            icon = dto.icon,
             filterProfileId = dto.filterProfileId,
             defaultEgress = dto.defaultEgress,
             registerSecret = dto.registerSecret,

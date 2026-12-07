@@ -76,6 +76,20 @@ interface ClientsApi {
         @Path("id") id: String,
         @Body body: DeviceProfileRequest,
     ): DeviceProfileResponse
+
+    /** Set or clear one LAN device's pictogram kind. */
+    @POST("clients/{id}/devices/kind")
+    suspend fun setDeviceKind(
+        @Path("id") id: String,
+        @Body body: DeviceKindRequest,
+    ): DeviceKindResponse
+
+    /** Set or clear the account's roster pictogram. */
+    @POST("clients/{id}/icon")
+    suspend fun setIcon(
+        @Path("id") id: String,
+        @Body body: ClientIconRequest,
+    ): ClientIconResponse
 }
 
 @Serializable
@@ -99,6 +113,8 @@ data class ClientDto(
     @SerialName("device_eligible") val deviceEligible: Boolean = false,
     @SerialName("device_names") val deviceNames: Map<String, String> = emptyMap(),
     @SerialName("device_profiles") val deviceProfiles: Map<String, String> = emptyMap(),
+    @SerialName("device_kinds") val deviceKinds: Map<String, String> = emptyMap(),
+    val icon: String = "",
     @SerialName("filter_profile_id") val filterProfileId: String = "",
     @SerialName("default_egress") val defaultEgress: String = "",
     @SerialName("register_secret") val registerSecret: String = "",
@@ -191,6 +207,7 @@ data class ClientDeviceDto(
     val name: String = "",
     val queries: Long = 0,
     val profile: String = "",
+    val kind: String = "",
 )
 
 /** The LAN-device roster for one account and range. */
@@ -227,5 +244,26 @@ data class DeviceProfileRequest(
 
 @Serializable
 data class DeviceProfileResponse(
+    val success: Boolean = false,
+)
+
+@Serializable
+data class DeviceKindRequest(
+    val ip: String,
+    val kind: String,
+)
+
+@Serializable
+data class DeviceKindResponse(
+    val success: Boolean = false,
+)
+
+@Serializable
+data class ClientIconRequest(
+    val icon: String,
+)
+
+@Serializable
+data class ClientIconResponse(
     val success: Boolean = false,
 )

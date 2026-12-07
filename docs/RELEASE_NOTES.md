@@ -1,22 +1,18 @@
-# DigitDNS v5.22.0 — filtering-profile UI polish
+# DigitDNS v5.23.0 — device pictograms and DNSSEC reverse-space fixes
 
-## Changed
+## Added
 
-- Clearer web profile rows with icon tiles, status pills and list/user/device chips.
-- Sectioned web profile editor with state-aware counters, empty states, an allowlist-only card and a pinned action footer.
-- The web editor card no longer scrolls as a whole; only the list subcards scroll.
-- Imported allowlist rows share one card style across global and profile allowlists.
-- Account policy is visible in User Details, and the LAN-device selector distinguishes inherited policy from explicit overrides.
-- Android profile rows and editor received the same visual vocabulary and hierarchy.
-- Android LAN Devices now has a fixed-width **Filtering Option** picker aligned with its label, with stable layout and no icon flicker.
+- LAN devices can be given a type (PC, Laptop, Phone, Tablet, TV, Server, Router, Printer, Camera, IoT, Speaker, Car, EV Charger, Vacuum Cleaner, Console, NAS, Other) with a coloured icon, saved per device and shared by web and Android.
+- Users can choose the pictogram shown beside their name in the roster.
+- Filtering-profile pickers in the web LAN card and user editor now carry the same coloured icons as Android, with standard text colour.
 
 ## Fixed
 
-- The User Details credentials subcard no longer lets its last usage line collide with the card border.
-- The Android LAN-device picker no longer shakes when changing between `Inherit` and an explicit policy.
+- DNSSEC treats private and special-use reverse names as insecure instead of Bogus, so ordinary LAN reverse lookups no longer spam the log or fail when an upstream filters the proof.
+- DNSSEC validates delegations below empty non-terminals, fixing SERVFAIL for unsigned public reverse zones such as `4.4.8.8.in-addr.arpa`.
+- The web LAN card's Filtering Profile menu opens again (duplicate handler removed).
 
 ## Upgrade
 
 - **Server:** pull the new image, or use **Settings → Server Update**.
-- **Android:** `android-v5.22.0`, version code 621.
-- No database schema migration is required.
+- **Android:** install the APK attached to this release (`android-v5.23.0`).

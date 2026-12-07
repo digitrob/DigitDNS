@@ -100,8 +100,10 @@ type encClient struct {
 
 	DeviceTracking    string `json:"device_tracking,omitempty"`
 	DeviceNamesEnc    string `json:"device_names_enc,omitempty"`
+	DeviceKindsEnc    string `json:"device_kinds_enc,omitempty"`
 	FilterProfileID   string `json:"filter_profile_id,omitempty"`
 	DeviceProfilesEnc string `json:"device_profiles_enc,omitempty"`
+	Icon              string `json:"icon,omitempty"`
 }
 
 // plainToken returns the plaintext subscription token of a stored record,
@@ -223,6 +225,17 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 			return nil, fmt.Errorf("could not encrypt the device profiles of client %q: %w", c.ID, err)
 		}
 	}
+	deviceKindsEnc := ""
+	if len(c.DeviceKinds) > 0 {
+		raw, err := json.Marshal(c.DeviceKinds)
+		if err != nil {
+			return nil, fmt.Errorf("could not encode the device kinds of client %q: %w", c.ID, err)
+		}
+		deviceKindsEnc, err = db.cipher.EncryptString(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("could not encrypt the device kinds of client %q: %w", c.ID, err)
+		}
+	}
 
 	enc := encClient{
 		ID:                c.ID,
@@ -250,8 +263,10 @@ func (db *DB) packClient(c Client) ([]byte, error) {
 		MaxDevices:            c.MaxDevices,
 		DeviceTracking:        c.DeviceTracking,
 		DeviceNamesEnc:        deviceNamesEnc,
+		DeviceKindsEnc:        deviceKindsEnc,
 		FilterProfileID:       c.FilterProfileID,
 		DeviceProfilesEnc:     deviceProfilesEnc,
+		Icon:                  c.Icon,
 	}
 
 	return json.Marshal(enc)
@@ -323,6 +338,15 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 	if len(deviceProfiles) == 0 {
 		deviceProfiles = nil
 	}
+	deviceKinds := map[string]string{}
+	if enc.DeviceKindsEnc != "" {
+		if plain, err := db.cipher.DecryptString(enc.DeviceKindsEnc); err == nil {
+			_ = json.Unmarshal([]byte(plain), &deviceKinds)
+		}
+	}
+	if len(deviceKinds) == 0 {
+		deviceKinds = nil
+	}
 
 	return &Client{
 		ID:               enc.ID,
@@ -349,8 +373,10 @@ func (db *DB) unpackClient(data []byte) (*Client, error) {
 		MaxDevices:            enc.MaxDevices,
 		DeviceTracking:        enc.DeviceTracking,
 		DeviceNames:           deviceNames,
+		DeviceKinds:           deviceKinds,
 		FilterProfileID:       enc.FilterProfileID,
 		DeviceProfiles:        deviceProfiles,
+		Icon:                  enc.Icon,
 	}, nil
 }
 

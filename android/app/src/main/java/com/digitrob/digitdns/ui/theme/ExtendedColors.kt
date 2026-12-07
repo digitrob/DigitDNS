@@ -40,6 +40,14 @@ data class ExtendedColors(
     /** DNSCrypt's category colour. */
     val fuchsia: Color,
     /**
+     * Device-kind pictogram hues. Unlike [blue], [cyan] and [orange], these keep a
+     * real hue in the Grey theme: a device type is an identity colour, not a
+     * decorative protocol accent, and a roster of grey pictograms is unreadable.
+     */
+    val deviceBlue: Color,
+    val deviceCyan: Color,
+    val deviceOrange: Color,
+    /**
      * The switch knob. Mirrors the web panel's `--knob-bg`, which is not white on the
      * two dark themes: a pure-white dot on a filled track reads as a browser default
      * rather than the panel's control. See [PanelColors.KnobDark].
@@ -69,6 +77,9 @@ internal fun digitDnsExtendedColors(dark: Boolean, grey: Boolean = false): Exten
         blue = PanelColors.Slate300Grey,
         orange = PanelColors.Slate300Grey,
         fuchsia = PanelColors.Slate300Grey,
+        deviceBlue = PanelColors.DeviceBlueGrey,
+        deviceCyan = PanelColors.DeviceCyanGrey,
+        deviceOrange = PanelColors.DeviceOrangeGrey,
         knob = PanelColors.KnobGrey,
     )
     dark -> ExtendedColors(
@@ -90,6 +101,9 @@ internal fun digitDnsExtendedColors(dark: Boolean, grey: Boolean = false): Exten
         blue = PanelColors.Blue400Dark,
         orange = PanelColors.Orange400Dark,
         fuchsia = PanelColors.Fuchsia400Dark,
+        deviceBlue = PanelColors.Blue400Dark,
+        deviceCyan = PanelColors.Cyan400Dark,
+        deviceOrange = PanelColors.Orange400Dark,
         knob = PanelColors.KnobDark,
     )
     else -> ExtendedColors(
@@ -111,6 +125,9 @@ internal fun digitDnsExtendedColors(dark: Boolean, grey: Boolean = false): Exten
         blue = PanelColors.Blue400Light,
         orange = PanelColors.Orange400Light,
         fuchsia = PanelColors.Fuchsia400Light,
+        deviceBlue = PanelColors.Blue400Light,
+        deviceCyan = PanelColors.Cyan400Light,
+        deviceOrange = PanelColors.Orange400Light,
         knob = PanelColors.KnobLight,
     )
 }

@@ -77,6 +77,11 @@
      surfaces and borders, 600-500 = dividers and placeholders, 400-50 = text from
      muted to strongest. */
   --c-slate-950: 3 7 18;
+  /* Device-kind pictogram hues. Unlike cyan, these keep a real hue in every
+     theme: a device type is an identity colour, not a decorative accent. */
+  --kind-blue: 96 165 250;
+  --kind-cyan: 0 240 255;
+  --kind-orange: 251 146 60;
   --c-slate-900: 6 9 19;
   --c-slate-800: 13 20 38;
   --c-slate-700: 22 33 62;
@@ -274,6 +279,9 @@
  * value here; everything else references --c-slate-* and follows automatically. */
 [data-theme="grey"] {
   --c-slate-950: 9 9 11;
+  --kind-blue: 29 78 216;
+  --kind-cyan: 14 116 144;
+  --kind-orange: 194 65 12;
   --c-slate-900: 24 24 27;
   --c-slate-800: 39 39 42;
   --c-slate-700: 63 63 70;
@@ -320,6 +328,9 @@
  * a 1px border. */
 [data-theme="light"] {
   --c-slate-950: 238 242 247;
+  --kind-blue: 29 78 216;
+  --kind-cyan: 14 116 144;
+  --kind-orange: 194 65 12;
   --c-slate-900: 247 249 252;
   --c-slate-800: 221 227 236;
   --c-slate-700: 195 204 218;
@@ -7789,18 +7800,44 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 /* Fixed column widths in the wide device card: the friendly-name field gets the
  * remaining space, while the address and query columns stay readable even for
  * long IPv6 addresses and large counts. */
-/* The filtering-profile select is narrow, and the native arrow sat hard
- * against the cell border. Draw the chevron ourselves so its distance from the
- * edge is explicit and stable across browsers. */
-.device-table .device-col-profile select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-inline-end: 2rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.7rem center;
-  background-size: 0.7rem 0.7rem;
+/* The LAN-device filtering-profile control: a button, because a native select
+ * cannot show the profile's pictogram or accent colour. Geometry matches the
+ * other row controls (26px, small radius) so the device table keeps one rhythm. */
+.device-profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(var(--c-slate-700));
+  background: rgb(var(--c-slate-950));
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: left;
 }
+.device-profile-trigger:hover { border-color: rgba(34, 211, 238, 0.5); }
+.device-profile-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 0 3px rgb(var(--c-slate-100) / 0.14);
+}
+.device-profile-glyph { width: 14px; height: 14px; flex-shrink: 0; }
+.device-profile-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-profile-chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--text-muted); }
+.is-profile-inherit { color: rgb(var(--kind-blue)); }
+.is-profile-default { color: rgb(var(--kind-cyan)); }
+.is-profile-none { color: rgb(var(--c-amber-400)); }
+.is-profile-custom { color: var(--accent-purple); }
 .device-profile-hint {
   margin-top: var(--space-2);
   color: rgb(var(--c-slate-500));
@@ -7808,18 +7845,60 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
   line-height: 1.35;
 }
 
-.device-table .device-profile-select.is-inherited {
-  color: rgb(var(--c-slate-400));
-}
-
-.device-table .device-profile-select.is-explicit {
-  border-color: rgb(var(--c-cyan-500) / 0.35);
-  color: rgb(var(--c-cyan-300));
-}
-
 .device-table .device-col-name { width: auto; }
 .device-table .device-col-ip { width: 12rem; }
 .device-table .device-col-queries { width: 7.5rem; }
-.device-table .device-col-profile { width: 16rem; }
+.device-table .device-col-profile { width: 15rem; }
 .device-table .device-col-actions { width: 6.5rem; }
 .device-table .device-name-text { overflow-wrap: anywhere; }
+
+/* ── Pictograms ────────────────────────────────────────────────────────────
+ * One catalog serves LAN-device kinds and account avatars. The glyph carries
+ * the only colour; the button chrome stays neutral so a row of different
+ * devices reads as one list rather than a set of competing badges. */
+.device-kind-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 6px;
+  background: transparent;
+  line-height: 0;
+}
+.device-kind-btn:hover { background: rgba(148, 163, 184, 0.14); }
+.device-kind-glyph { width: 15px; height: 15px; }
+.client-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1px solid rgb(var(--c-slate-800));
+  background: rgb(var(--c-slate-950) / 0.6);
+  line-height: 0;
+}
+.client-icon-btn:hover { border-color: rgba(34, 211, 238, 0.5); }
+.client-icon-glyph { width: 14px; height: 14px; }
+.icon-picker-glyph { width: 15px; height: 15px; flex-shrink: 0; }
+.icon-picker-check { width: 14px; height: 14px; color: var(--accent-green); flex-shrink: 0; }
+.icon-picker-menu { min-width: 12rem; }
+.is-kind-user { color: rgb(var(--kind-blue)); }
+.is-kind-pc { color: rgb(var(--kind-blue)); }
+.is-kind-laptop { color: rgb(var(--kind-cyan)); }
+.is-kind-phone { color: rgb(var(--c-emerald-400)); }
+.is-kind-tablet { color: rgb(var(--c-purple-400)); }
+.is-kind-tv { color: rgb(var(--kind-orange)); }
+.is-kind-server { color: rgb(var(--kind-cyan)); }
+.is-kind-router { color: rgb(var(--c-amber-400)); }
+.is-kind-printer { color: rgb(var(--kind-cyan)); }
+.is-kind-camera { color: rgb(var(--c-red-400)); }
+.is-kind-iot { color: rgb(var(--c-emerald-400)); }
+.is-kind-speaker { color: rgb(var(--c-purple-400)); }
+.is-kind-car { color: rgb(var(--c-red-400)); }
+.is-kind-ev { color: rgb(var(--c-emerald-400)); }
+.is-kind-vacuum { color: rgb(var(--kind-cyan)); }
+.is-kind-console { color: rgb(var(--c-purple-400)); }
+.is-kind-nas { color: rgb(var(--kind-blue)); }
+.is-kind-other { color: rgb(var(--kind-orange)); }
+

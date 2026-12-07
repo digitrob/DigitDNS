@@ -5,7 +5,9 @@ import com.digitrob.digitdns.core.network.ClientCreateRequest
 import com.digitrob.digitdns.core.network.ClientDeviceDto
 import com.digitrob.digitdns.core.network.ClientDevicesDto
 import com.digitrob.digitdns.core.network.ClientDto
+import com.digitrob.digitdns.core.network.ClientIconRequest
 import com.digitrob.digitdns.core.network.ClientQueryCountsDto
+import com.digitrob.digitdns.core.network.DeviceKindRequest
 import com.digitrob.digitdns.core.network.DeviceNameRequest
 import com.digitrob.digitdns.core.network.DeviceProfileRequest
 import com.digitrob.digitdns.core.network.ClientUpdateRequest
@@ -67,6 +69,16 @@ class ClientsRepository @Inject constructor(
     /** Set or clear one device's filtering-profile override. */
     suspend fun setDeviceProfile(id: String, ip: String, profile: String) {
         api.setDeviceProfile(id, DeviceProfileRequest(ip = ip, profile = profile))
+    }
+
+    /** Set or clear one device's pictogram kind. */
+    suspend fun setDeviceKind(id: String, ip: String, kind: String) {
+        api.setDeviceKind(id, DeviceKindRequest(ip = ip, kind = kind))
+    }
+
+    /** Set or clear the account's roster pictogram. */
+    suspend fun setIcon(id: String, icon: String) {
+        api.setIcon(id, ClientIconRequest(icon = icon))
     }
 
     suspend fun get(id: String): Client = Client.from(api.get(id))

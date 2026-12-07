@@ -177,6 +177,11 @@ internal object PanelColors {
     // Proxy is the one route that keeps a colour in Graphite. Sky blue separates
     // it from green Direct, red Blocked and grey Paused without neon.
     val AccentProxyGrey = Color(0xFF7DD3FC)
+    // Device-kind hues that must not collapse to slate in Graphite: a device
+    // type is an identity colour. Same values the web panel uses in its grey theme.
+    val DeviceBlueGrey = Color(0xFF1D4ED8)
+    val DeviceCyanGrey = Color(0xFF0E7490)
+    val DeviceOrangeGrey = Color(0xFFC2410C)
     val AccentRedGrey = Color(0xFFFF4655)
     val AccentAmberGrey = Color(0xFFF59E0B)
 }

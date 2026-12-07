@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -66,6 +67,8 @@ import com.digitrob.digitdns.domain.model.Client
 import com.digitrob.digitdns.domain.model.relayRelativeAge
 import com.digitrob.digitdns.domain.model.ClientLinks
 import com.digitrob.digitdns.ui.components.DigitDnsDropdownMenu
+import com.digitrob.digitdns.ui.components.deviceIconOption
+import com.digitrob.digitdns.ui.components.deviceIconOptions
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRefreshBox
@@ -180,6 +183,7 @@ fun ClientsScreen(
                     onDelete = viewModel::delete,
                     onCopy = copy,
                     onDevices = { devicesClient = it },
+                    onSetIcon = viewModel::setIcon,
                 )
             }
         }
@@ -269,6 +273,7 @@ private data class ClientRowActions(
     val onRenew: () -> Unit,
     val onMakeLifetime: () -> Unit,
     val onDevices: () -> Unit,
+    val onSetIcon: (String) -> Unit,
     val onCopy: (String, String) -> Unit,
 )
 
@@ -334,6 +339,8 @@ private fun ClientRowHeading(
 ) {
     val colors = DigitDnsTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
+        ClientIconPicker(client = client, onSetIcon = actions.onSetIcon)
+        Spacer(Modifier.width(4.dp))
         Text(
             text = client.name.ifBlank { client.id },
             style = MaterialTheme.typography.titleSmall,
@@ -381,6 +388,64 @@ private fun ClientRowHeading(
             actions = actions,
             onShowBotCard = onShowBotCard,
         )
+    }
+}
+
+/** The account pictogram, which doubles as its picker. */
+@Composable
+private fun ClientIconPicker(client: Client, onSetIcon: (String) -> Unit) {
+    val colors = DigitDnsTheme.colors
+    var iconMenu by remember { mutableStateOf(false) }
+    val iconOptions = deviceIconOptions()
+    val iconVisual = deviceIconOption(iconOptions, client.icon, fallback = "user")
+    Box {
+        IconButton(onClick = { iconMenu = true }, modifier = Modifier.size(30.dp)) {
+            Icon(
+                iconVisual.icon,
+                contentDescription = "User pictogram: ${iconVisual.label}",
+                tint = iconVisual.tone,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DigitDnsDropdownMenu(
+            expanded = iconMenu,
+            onDismissRequest = { iconMenu = false },
+            modifier = Modifier.widthIn(max = 300.dp),
+        ) {
+            iconOptions.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            option.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            option.icon,
+                            contentDescription = null,
+                            tint = option.tone,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (option.key == iconVisual.key) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = colors.success,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                    onClick = {
+                        iconMenu = false
+                        if (option.key != iconVisual.key) onSetIcon(option.key)
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -647,6 +712,7 @@ private fun ClientList(
     onDelete: (Client) -> Unit,
     onCopy: (String, String) -> Unit,
     onDevices: (Client) -> Unit,
+    onSetIcon: (Client, String) -> Unit,
 ) {
     val filtered = remember(state.clients, state.query) { state.filtered }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -706,6 +772,7 @@ private fun ClientList(
                                 onRenew = { onRenew(client, 30) },
                                 onMakeLifetime = { onMakeLifetime(client) },
                                 onDevices = { onDevices(client) },
+                                onSetIcon = { icon -> onSetIcon(client, icon) },
                                 onCopy = onCopy,
                             ),
                         )

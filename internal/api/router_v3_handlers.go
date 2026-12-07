@@ -298,6 +298,8 @@ type v3ClientDTO struct {
 	DeviceEligible     bool              `json:"device_eligible"`
 	DeviceNames        map[string]string `json:"device_names,omitempty"`
 	DeviceProfiles     map[string]string `json:"device_profiles,omitempty"`
+	DeviceKinds        map[string]string `json:"device_kinds,omitempty"`
+	Icon               string            `json:"icon,omitempty"`
 	FilterProfileID    string            `json:"filter_profile_id,omitempty"`
 	DefaultEgress      string            `json:"default_egress,omitempty"`
 	RegisterSecret     string            `json:"register_secret,omitempty"`
@@ -326,6 +328,8 @@ func v3ViewToDTO(c service.ClientView) v3ClientDTO {
 		DeviceEligible:     c.DeviceEligible,
 		DeviceNames:        c.DeviceNames,
 		DeviceProfiles:     c.DeviceProfiles,
+		DeviceKinds:        c.DeviceKinds,
+		Icon:               c.Icon,
 		FilterProfileID:    c.FilterProfileID,
 		DefaultEgress:      c.DefaultEgress,
 		RegisterSecret:     c.RegisterSecret,
@@ -581,6 +585,54 @@ func (a *API) handleV3ClientDeviceProfile(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// handleV3ClientDeviceKind sets or clears one LAN device's pictogram. Empty
+// kind restores the generic device icon.
+func (a *API) handleV3ClientDeviceKind(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	var req struct {
+		IP   string `json:"ip"`
+		Kind string `json:"kind"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	client, err := a.clients.SetDeviceKind(clientID, req.IP, req.Kind)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"client":  v3ViewToDTO(a.clients.ViewClient(client)),
+	})
+}
+
+// handleV3ClientIcon sets or clears the account's roster pictogram.
+func (a *API) handleV3ClientIcon(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	var req struct {
+		Icon string `json:"icon"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	client, err := a.clients.SetClientIcon(clientID, req.Icon)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"client":  v3ViewToDTO(a.clients.ViewClient(client)),
+	})
+}
+
 func (a *API) handleV3ClientItem(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v3/clients/")
 	rest = strings.TrimSpace(strings.TrimSuffix(rest, "/"))
@@ -591,6 +643,14 @@ func (a *API) handleV3ClientItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if clientID, ok := strings.CutSuffix(rest, "/devices/profile"); ok {
 		a.handleV3ClientDeviceProfile(w, r, clientID)
+		return
+	}
+	if clientID, ok := strings.CutSuffix(rest, "/devices/kind"); ok {
+		a.handleV3ClientDeviceKind(w, r, clientID)
+		return
+	}
+	if clientID, ok := strings.CutSuffix(rest, "/icon"); ok {
+		a.handleV3ClientIcon(w, r, clientID)
 		return
 	}
 	if clientID, ok := strings.CutSuffix(rest, "/devices"); ok {

@@ -1,5 +1,5 @@
 ========================================================================
-   DigitDNS v5.22.0 — OFFLINE INSTALLER
+   DigitDNS v5.23.0 — OFFLINE INSTALLER
    Standalone · Single Binary · Pre-packaged Assets
 ========================================================================
 

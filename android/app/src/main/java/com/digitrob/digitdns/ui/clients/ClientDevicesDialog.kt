@@ -17,13 +17,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterAlt
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +68,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.digitrob.digitdns.core.network.ClientDeviceDto
 import com.digitrob.digitdns.core.network.FilterProfileDto
 import com.digitrob.digitdns.domain.model.HistoryRange
+import com.digitrob.digitdns.ui.components.DigitDnsDropdownMenu
+import com.digitrob.digitdns.ui.components.deviceIconOption
+import com.digitrob.digitdns.ui.components.deviceIconOptions
 import com.digitrob.digitdns.ui.components.PanelCard
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelRowDefaults
@@ -205,6 +210,7 @@ fun ClientDevicesDialog(
                                                 onSetName = { name -> viewModel.setName(device.ip, name) },
                                                 onRemove = { viewModel.setName(device.ip, "") },
                                                 onSetProfile = { profile -> viewModel.setProfile(device.ip, profile) },
+                                                onSetKind = { kind -> viewModel.setKind(device.ip, kind) },
                                             ),
                                         )
                                     }
@@ -342,6 +348,7 @@ private data class DeviceRowHandlers(
     val onSetName: (String) -> Unit,
     val onRemove: () -> Unit,
     val onSetProfile: (String) -> Unit,
+    val onSetKind: (String) -> Unit,
 )
 
 @Suppress("LongMethod")
@@ -357,10 +364,14 @@ private fun DeviceRow(
     val onSetName = handlers.onSetName
     val onRemove = handlers.onRemove
     val onSetProfile = handlers.onSetProfile
+    val onSetKind = handlers.onSetKind
     val colors = DigitDnsTheme.colors
     val named = device.name.isNotBlank()
     var editing by remember(device.ip, device.name) { mutableStateOf(false) }
     var draft by remember(device.ip, device.name, editing) { mutableStateOf(device.name) }
+    var kindMenu by remember(device.ip) { mutableStateOf(false) }
+    val kindOptions = deviceIconOptions()
+    val kindVisual = deviceIconOption(kindOptions, device.kind, fallback = "pc")
 
     SwipeToDeleteRow(
         onDelete = onRemove,
@@ -382,13 +393,62 @@ private fun DeviceRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    Icons.Filled.Monitor,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+                // The device glyph doubles as the type picker, mirroring the web
+                // card: the shape in the row is the thing the operator changes.
+                Box {
+                    IconButton(
+                        onClick = { kindMenu = true },
+                        enabled = !saving,
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            kindVisual.icon,
+                            contentDescription = "Device type: ${kindVisual.label}",
+                            tint = if (saving) MaterialTheme.colorScheme.onSurfaceVariant else kindVisual.tone,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DigitDnsDropdownMenu(
+                        expanded = kindMenu,
+                        onDismissRequest = { kindMenu = false },
+                        modifier = Modifier.widthIn(max = 300.dp),
+                    ) {
+                        kindOptions.filterNot { it.key == "user" }.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        option.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        option.icon,
+                                        contentDescription = null,
+                                        tint = option.tone,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (option.key == kindVisual.key) {
+                                        Icon(
+                                            Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = colors.success,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    kindMenu = false
+                                    if (option.key != kindVisual.key) onSetKind(option.key)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -416,43 +476,43 @@ private fun DeviceRow(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text(
+                            text = device.ip,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                            color = colors.info,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = " · ${deviceQueryLabel(device, approximate, unavailable)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    // The filtering picker belongs to the device itself, not to a
+                    // floating side column: keeping it inline under the address
+                    // (label on the left, control filling the rest of the row)
+                    // makes the row read as one block on a narrow card.
+                    if (profiles.isNotEmpty()) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = device.ip,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
-                                color = colors.info,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = " · ${deviceQueryLabel(device, approximate, unavailable)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = PanelMono),
+                                text = "Filtering Profile",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
-                        }
-                        if (profiles.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.width(140.dp).padding(end = 8.dp),
-                                horizontalAlignment = Alignment.Start,
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "Filtering Option",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                                DeviceProfilePicker(
-                                    profileId = device.profile,
-                                    profiles = profiles,
-                                    enabled = !saving,
-                                    onSelect = onSetProfile,
-                                )
-                            }
+                            DeviceProfilePicker(
+                                profileId = device.profile,
+                                profiles = profiles,
+                                enabled = !saving,
+                                onSelect = onSetProfile,
+                            )
                         }
                     }
                 }
@@ -514,10 +574,13 @@ private data class DeviceProfileVisual(
 private fun deviceProfileVisual(profileId: String, profiles: List<FilterProfileDto>): DeviceProfileVisual {
     val colors = DigitDnsTheme.colors
     val inherited = profileId.isBlank()
+    // Same palette the web card uses: inherit blue, default cyan, no-filtering
+    // amber, custom profile purple. The trigger and the menu both read these.
     val tone = when {
-        inherited -> MaterialTheme.colorScheme.onSurfaceVariant
+        inherited -> colors.deviceBlue
         profileId == "none" -> colors.warning
-        else -> colors.info
+        profileId == "default" -> colors.deviceCyan
+        else -> colors.purple
     }
     val icon = when {
         inherited -> Icons.Filled.Person
@@ -545,72 +608,152 @@ private fun DeviceProfilePicker(
     val colors = DigitDnsTheme.colors
     val visual = deviceProfileVisual(profileId, profiles)
     Box {
+        // The compact trigger borrows the Domains selectors' geometry: a hairline
+        // border, the same radius, a real chevron and the panel's own dropdown
+        // menu. Keeping it compact is deliberate — the LAN row sits on one line
+        // and a Material button's default height would stretch the card.
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                // Wrap to the widest label the trigger can show, capped so a long
+                // custom profile name cannot stretch the row. The menu is a
+                // separate, content-sized box, so the trigger does not need to be
+                // as wide as every option.
+                .widthIn(max = 190.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .background(if (visual.inherited) colors.bgTile else visual.tone.copy(alpha = 0.12f))
                 .border(
                     1.dp,
-                    if (visual.inherited) colors.borderColor else visual.tone.copy(alpha = 0.35f),
+                    if (visual.inherited) colors.borderColor else visual.tone.copy(alpha = 0.4f),
                     RoundedCornerShape(7.dp),
                 )
                 .clickable(enabled = enabled) { expanded = true }
-                .padding(horizontal = 6.dp, vertical = 3.dp),
+                .padding(horizontal = 7.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(visual.icon, contentDescription = null, tint = visual.tone, modifier = Modifier.size(13.dp))
-            Spacer(Modifier.width(3.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = visual.label,
                 style = MaterialTheme.typography.labelSmall,
-                color = visual.tone,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(2.dp))
-            Text(
-                text = "\u25BE",
-                style = MaterialTheme.typography.labelSmall,
-                color = visual.tone,
+            Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = null,
+                tint = visual.tone,
+                modifier = Modifier.size(16.dp),
             )
         }
-        DropdownMenu(
+        DigitDnsDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.width(240.dp).background(colors.bgCard),
+            // No minimum: Material's menu column sizes itself to its widest
+            // row, so the popup is as narrow as it can be while still fitting
+            // every entry on one line. The cap only stops an unusually long
+            // custom profile name from running off a phone screen.
+            modifier = Modifier.widthIn(max = 340.dp),
         ) {
-            DeviceProfileOption("Inherit account policy", visual.inherited) { expanded = false; onSelect("") }
-            DeviceProfileOption("Default (all enabled blocklists)", profileId == "default") {
-                expanded = false
-                onSelect("default")
-            }
-            DeviceProfileOption("No filtering", profileId == "none") {
-                expanded = false
-                onSelect("none")
-            }
-            profiles.filterNot { it.builtin }.forEach { profile ->
-                DeviceProfileOption(
-                    label = profile.name,
-                    selected = profileId == profile.id,
-                ) {
-                    expanded = false
-                    onSelect(profile.id)
-                }
+            DeviceProfileMenu(
+                profileId = profileId,
+                visual = visual,
+                profiles = profiles,
+                onSelect = onSelect,
+                onDismiss = { expanded = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceProfileMenu(
+    profileId: String,
+    visual: DeviceProfileVisual,
+    profiles: List<FilterProfileDto>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = DigitDnsTheme.colors
+    DeviceProfileOption(
+        label = "Inherit account policy",
+        icon = Icons.Filled.Person,
+        tone = colors.deviceBlue,
+        selected = visual.inherited,
+    ) {
+        onDismiss()
+        onSelect("")
+    }
+    DeviceProfileOption(
+        label = "Default (all enabled blocklists)",
+        icon = Icons.Filled.Shield,
+        tone = colors.deviceCyan,
+        selected = profileId == "default",
+    ) {
+        onDismiss()
+        onSelect("default")
+    }
+    DeviceProfileOption(
+        label = "No filtering",
+        icon = Icons.Filled.Block,
+        tone = colors.warning,
+        selected = profileId == "none",
+    ) {
+        onDismiss()
+        onSelect("none")
+    }
+    val customProfiles = profiles.filterNot { it.builtin }
+    if (customProfiles.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        customProfiles.forEach { profile ->
+            DeviceProfileOption(
+                label = profile.name,
+                icon = Icons.Filled.FilterAlt,
+                tone = colors.purple,
+                selected = profileId == profile.id,
+            ) {
+                onDismiss()
+                onSelect(profile.id)
             }
         }
     }
 }
 
 @Composable
-private fun DeviceProfileOption(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DeviceProfileOption(
+    label: String,
+    icon: ImageVector,
+    tone: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     DropdownMenuItem(
         text = {
             Text(
-                if (selected) "\u2713 $label" else label,
+                label,
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tone,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        trailingIcon = {
+            if (selected) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = DigitDnsTheme.colors.success,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         },
         onClick = onClick,
     )
@@ -625,6 +768,7 @@ private fun SeenDeviceRow(
     onAdd: () -> Unit,
 ) {
     val colors = DigitDnsTheme.colors
+    val seenVisual = deviceIconOption(deviceIconOptions(), device.kind, fallback = "pc")
     PanelCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -639,9 +783,9 @@ private fun SeenDeviceRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.Filled.Monitor,
+                seenVisual.icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = seenVisual.tone,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(8.dp))

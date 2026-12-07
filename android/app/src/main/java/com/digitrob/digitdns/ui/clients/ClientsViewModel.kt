@@ -296,6 +296,29 @@ class ClientsViewModel @Inject constructor(
     }
 
     /**
+     * Choose the pictogram shown beside this account in the roster. The list
+     * refresh is the same shape as [toggle]: one write, then a fresh snapshot so
+     * the row's glyph changes without a second tap.
+     */
+    fun setIcon(client: Client, icon: String) {
+        if (_state.value.busyId != null) return
+        _state.update { it.copy(busyId = client.id, error = null) }
+        viewModelScope.launch {
+            try {
+                clientsRepository.setIcon(client.id, icon)
+                val snapshot = clientsRepository.listAll()
+                _state.update {
+                    it.copy(clients = snapshot.clients, allowAll = snapshot.allowAll, busyId = null)
+                }
+            } catch (e: ApiException) {
+                _state.update { it.copy(busyId = null, error = e.userMessage) }
+            } catch (e: IOException) {
+                _state.update { it.copy(busyId = null, error = e.message ?: "Could not save the pictogram.") }
+            }
+        }
+    }
+
+    /**
      * Clear the expiry on one client, the list's infinity quick action.
      *
      * The API has no "make lifetime" action: the zero timestamp on `expires_at` is the

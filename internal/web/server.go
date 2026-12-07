@@ -1556,6 +1556,8 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/clients/devices", ws.requireAuth(ws.handleClientDevices))
 	mux.HandleFunc("/api/clients/device_name", ws.requireAuth(ws.handleClientDeviceName))
 	mux.HandleFunc("/api/clients/device_profile", ws.requireAuth(ws.handleClientDeviceProfile))
+	mux.HandleFunc("/api/clients/device_kind", ws.requireAuth(ws.handleClientDeviceKind))
+	mux.HandleFunc("/api/clients/icon", ws.requireAuth(ws.handleClientIcon))
 	mux.HandleFunc("/api/clients/add", ws.requireAuth(ws.agentMutation(ws.handleClientsAdd)))
 	mux.HandleFunc("/api/clients/delete", ws.requireAuth(ws.agentMutation(ws.handleClientsDelete)))
 	mux.HandleFunc("/api/clients/add_ip", ws.requireAuth(ws.agentMutation(ws.handleClientsAddIP)))
@@ -3283,6 +3285,55 @@ func (ws *WebServer) handleClientDeviceProfile(w http.ResponseWriter, r *http.Re
 		return
 	}
 	client, err := ws.clients.SetDeviceProfile(strings.TrimSpace(req.ID), req.IP, req.Profile)
+	if err != nil {
+		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(ws.clients.ViewClient(client))
+}
+
+// handleClientDeviceKind sets or clears one LAN device's pictogram. Empty kind
+// restores the generic device icon.
+func (ws *WebServer) handleClientDeviceKind(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		httpx.WriteMethodNotAllowed(w, "POST")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		IP   string `json:"ip"`
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	client, err := ws.clients.SetDeviceKind(strings.TrimSpace(req.ID), req.IP, req.Kind)
+	if err != nil {
+		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = json.NewEncoder(w).Encode(ws.clients.ViewClient(client))
+}
+
+// handleClientIcon sets or clears the pictogram beside an account in the Users
+// roster. Empty restores the default person icon.
+func (ws *WebServer) handleClientIcon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		httpx.WriteMethodNotAllowed(w, "POST")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		Icon string `json:"icon"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	client, err := ws.clients.SetClientIcon(strings.TrimSpace(req.ID), req.Icon)
 	if err != nil {
 		httpx.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return

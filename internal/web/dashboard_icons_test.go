@@ -107,6 +107,51 @@ var featherInterpSources = map[string]struct {
 		},
 		why: "showDialog picks between two tone tables, each naming its icon literally",
 	},
+	"escapeHTML(item.icon)": {
+		names: func(_ *testing.T, app, _ string) []string {
+			// ICON_CATALOG names each Feather glyph literally; the one entry that
+			// carries svg: true is drawn inline (Feather has no laptop) and must not
+			// be checked against the bundle.
+			start := strings.Index(app, "const ICON_CATALOG = [")
+			if start < 0 {
+				return nil
+			}
+			end := strings.Index(app[start:], "\n];")
+			if end < 0 {
+				return nil
+			}
+			var names []string
+			iconRe := regexp.MustCompile(`icon: '([a-z0-9-]*)'`)
+			for _, line := range strings.Split(app[start:start+end], "\n") {
+				if strings.Contains(line, "svg: true") {
+					continue
+				}
+				if m := iconRe.FindStringSubmatch(line); len(m) == 2 {
+					names = append(names, m[1])
+				}
+			}
+			return names
+		},
+		why: "ICON_CATALOG names every Feather glyph literally; laptop is drawn inline and skipped",
+	},
+	"escapeHTML(option.icon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			return values(regexp.MustCompile(`icon: '([a-z0-9-]*)'`), functionBody(t, app, "deviceProfileOptions"))
+		},
+		why: "deviceProfileOptions names the inherit/default/none/custom glyphs literally",
+	},
+	"escapeHTML(profileVisual.icon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			return values(regexp.MustCompile(`icon: '([a-z0-9-]*)'`), functionBody(t, app, "deviceProfileVisual"))
+		},
+		why: "deviceProfileVisual returns one of four literal glyph names",
+	},
+	"escapeHTML(visual.icon)": {
+		names: func(t *testing.T, app, _ string) []string {
+			return values(regexp.MustCompile(`icon: '([a-z0-9-]*)'`), functionBody(t, app, "accountProfileVisual"))
+		},
+		why: "accountProfileVisual returns one of three literal glyph names",
+	},
 	"c.enabled ? 'pause' : 'play'": {
 		names: func(_ *testing.T, _, expr string) []string {
 			return values(featherJSLiteralRe, expr)

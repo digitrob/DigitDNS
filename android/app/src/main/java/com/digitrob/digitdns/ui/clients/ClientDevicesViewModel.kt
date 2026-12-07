@@ -101,6 +101,23 @@ class ClientDevicesViewModel @Inject constructor(
         }
     }
 
+    fun setKind(ip: String, kind: String) {
+        val current = _state.value
+        if (current.clientId.isBlank() || current.savingIp != null) return
+        _state.update { it.copy(savingIp = ip, error = null) }
+        viewModelScope.launch {
+            try {
+                repository.setDeviceKind(current.clientId, ip, kind)
+                _state.update { it.copy(savingIp = null) }
+                load()
+            } catch (e: ApiException) {
+                _state.update { it.copy(savingIp = null, error = e.userMessage) }
+            } catch (e: IOException) {
+                _state.update { it.copy(savingIp = null, error = e.message ?: "Could not save the device pictogram.") }
+            }
+        }
+    }
+
     fun setName(ip: String, name: String) {
         val current = _state.value
         if (current.clientId.isBlank() || current.savingIp != null) return

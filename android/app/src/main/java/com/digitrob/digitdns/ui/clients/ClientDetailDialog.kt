@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreVert
@@ -58,6 +61,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -430,8 +435,17 @@ private fun ClientFilterProfileField(
         add("none" to "No filtering")
         profiles.filterNot { it.builtin }.forEach { add(it.id to it.name) }
     }
+    val colors = DigitDnsTheme.colors
+    // Same palette as the LAN-device row and the web card: Default cyan,
+    // No filtering amber, custom profiles purple.
+    fun visualFor(id: String): Pair<ImageVector, Color> = when (id) {
+        "default" -> Icons.Filled.Shield to colors.deviceCyan
+        "none" -> Icons.Filled.Block to colors.warning
+        else -> Icons.Filled.FilterAlt to colors.purple
+    }
     val selected = options.firstOrNull { it.first == value }?.second
         ?: if (value.isBlank()) "Default (all enabled blocklists)" else "$value (unavailable)"
+    val selectedVisual = visualFor(if (value.isBlank()) "default" else value)
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = it },
@@ -442,6 +456,14 @@ private fun ClientFilterProfileField(
             readOnly = true,
             singleLine = true,
             label = { Text("Filtering profile") },
+            leadingIcon = {
+                Icon(
+                    selectedVisual.first,
+                    contentDescription = null,
+                    tint = selectedVisual.second,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier.menuAnchor().fillMaxWidth(),
         )
@@ -451,8 +473,17 @@ private fun ClientFilterProfileField(
             modifier = Modifier.background(DigitDnsTheme.colors.bgCard),
         ) {
             options.forEach { (id, label) ->
+                val visual = visualFor(id)
                 DropdownMenuItem(
                     text = { Text(label) },
+                    leadingIcon = {
+                        Icon(
+                            visual.first,
+                            contentDescription = null,
+                            tint = visual.second,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
                     onClick = { expanded = false; onChange(id) },
                 )
             }

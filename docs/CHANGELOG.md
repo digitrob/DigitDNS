@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.23.0] — device pictograms and DNSSEC reverse-space fixes
+
+### Added
+- **LAN device pictograms (web + Android).** Each device row can be given a type — PC, Laptop, Phone, Tablet, TV, Server, Router, Printer, Camera, IoT, Speaker, Car, EV Charger, Vacuum Cleaner, Console, NAS or Other — with its own coloured icon. The choice is stored per device on the server, so both clients agree.
+- **Account pictograms (web + Android).** Users can pick the icon shown to the left of their name in the roster; both clients offer the same catalog.
+- **Iconed filtering-profile pickers.** The web LAN card and the user editor use the same pictogram menu as Android — inherit blue, default cyan, no filtering amber, custom purple — with the standard text colour on every item.
+
+### Changed
+- Device-type and profile icons now use dedicated identity hues that keep their colour in Dark, Grey and Light themes; the Android Grey theme no longer renders most device types as slate.
+- Android LAN type and filtering-profile pickers sit inline in the device row; the user roster icon shares the name's line.
+
+### Fixed
+- **DNSSEC: private/special-use reverse names** are treated as insecure rather than Bogus, ending the log spam and avoiding SERVFAIL when an upstream filters the no-DS proof (RFC 1918, loopback, link-local, CGNAT, ULA, documentation ranges).
+- **DNSSEC: delegation below an empty non-terminal** — the chain walk now descends through every label, so unsigned public reverse zones such as `4.4.8.8.in-addr.arpa` validate as insecure instead of SERVFAIL.
+- The web LAN card's Filtering Profile menu now opens; a duplicate click handler used to close it immediately.
+
+### Android
+- `android-v5.23.0`, version code 622.
+
+### Notes
+- No database schema migration is required: the new per-device and per-account icon fields are optional.
+
 ## 🏷️ [v5.22.0] — filtering-profile UI polish
 
 This release is a presentation pass over the filtering-profile, allowlist and per-device assignment surfaces. No API, database or behaviour changes.

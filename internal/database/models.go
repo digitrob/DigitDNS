@@ -40,11 +40,20 @@ type Client struct {
 	// the operator's friendly name; only explicitly named devices get an entry.
 	DeviceTracking string            `json:"device_tracking,omitempty"`
 	DeviceNames    map[string]string `json:"device_names,omitempty"`
+	// DeviceKinds maps a LAN device IP to its pictogram key (pc, laptop, phone,
+	// ...). Only an explicit choice gets an entry; a missing key falls back to
+	// the generic device icon. Sealed like DeviceNames: an address plus its type
+	// still describes a household device.
+	DeviceKinds map[string]string `json:"device_kinds,omitempty"`
 	// FilterProfileID is the account-level adblock policy. Empty means Default.
 	FilterProfileID string `json:"filter_profile_id,omitempty"`
 	// DeviceProfiles maps a LAN device IP to a FilterProfileID override. A
 	// missing or empty entry inherits FilterProfileID.
 	DeviceProfiles map[string]string `json:"device_profiles,omitempty"`
+	// Icon is the pictogram shown beside this account in the Users roster. It is
+	// a catalog key (user, phone, laptop, ...), not personal data, so it is kept
+	// in the clear beside FilterProfileID. Empty means the default person icon.
+	Icon string `json:"icon,omitempty"`
 
 	// RegisterSecret is the second credential the subscriber's IP-registration
 	// API (/ip/<token>) demands on top of the token in the path (v2.1.0 Phase B,

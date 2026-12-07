@@ -197,6 +197,14 @@ func (v *Validator) Validate(ctx context.Context, q dns.Question, resp *dns.Msg)
 	if q.Qtype == dns.TypeRRSIG || q.Qtype == dns.TypeANY {
 		return insecure()
 	}
+	// Private/special-use reverse space is not delegated to a signed zone, and
+	// resolvers such as Cloudflare, Google and Quad9 answer its DS lookup with a
+	// bare NXDOMAIN. There is no proof to verify, so the answer is insecure by
+	// definition — treating the filtered response as Bogus only spammed the log
+	// for ordinary LAN reverse lookups.
+	if SpecialUseName(q.Name) {
+		return insecure()
+	}
 
 	switch resp.Rcode {
 	case dns.RcodeSuccess:
@@ -320,11 +328,20 @@ func (v *Validator) walk(ctx context.Context, target string) ([]*dns.DNSKEY, str
 
 	zone := "."
 	keys := root
-	for depth := 0; depth < maxChainDepth; depth++ {
-		next := childTowards(zone, target)
-		if next == "" {
-			return keys, zone, Secure, nil
-		}
+	// Walk every label, not just the deepest one that answered DS. A zone can be
+	// delegated at a depth whose intermediate names do not exist: Google's
+	// public reverse zone 4.8.8.in-addr.arpa hangs directly off 8.in-addr.arpa,
+	// while 8.8.in-addr.arpa is only an empty non-terminal. Stopping at the first
+	// name without a DS treated that case as "target lives in the parent zone"
+	// and then demanded an RRSIG from a signed parent for an unsigned /24 —
+	// Bogus for every such reverse lookup. The absence of a DS at one label says
+	// nothing about the labels below it.
+	labels := dns.SplitDomainName(target)
+	if len(labels) > maxChainDepth {
+		return nil, "", Bogus, errors.New("DNSSEC chain too deep")
+	}
+	for i := 1; i <= len(labels); i++ {
+		next := strings.Join(labels[len(labels)-i:], ".") + "."
 
 		// A zone whose DNSKEY set is already proven needs no second DS walk.
 		// This is the common case: the signer of an answer is the zone itself,
@@ -367,7 +384,7 @@ func (v *Validator) walk(ctx context.Context, target string) ([]*dns.DNSKEY, str
 		}
 
 		// A name can be unsigned but still a delegation. In that case everything
-		// below it is insecure; otherwise target lives inside the current zone.
+		// below it is insecure.
 		nsResp, err := v.fetch.Fetch(ctx, next, dns.TypeNS)
 		if err != nil || nsResp == nil {
 			return nil, "", Bogus, fmt.Errorf("fetch NS %s: %w", next, err)
@@ -376,9 +393,11 @@ func (v *Validator) walk(ctx context.Context, target string) ([]*dns.DNSKEY, str
 			v.rememberInsecure(next, nsResp)
 			return nil, "", Insecure, nil
 		}
-		return keys, zone, Secure, nil
+		// Not a delegation either: an ordinary name inside the current zone (or
+		// an empty non-terminal). Keep descending; a delegation may still sit
+		// below it.
 	}
-	return nil, "", Bogus, errors.New("DNSSEC chain too deep")
+	return keys, zone, Secure, nil
 }
 
 // rootKeys validates the root DNSKEY RRset against the configured anchors.
