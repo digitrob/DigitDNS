@@ -23,6 +23,7 @@ require (
 	github.com/AdguardTeam/golibs v0.32.7 // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e // indirect
 	golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc // indirect
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

@@ -21,8 +21,8 @@ enum class CredentialMode {
  * A saved connection to one install.
  *
  * Every field is here because none of them can be guessed:
- *  - The panel port is operator-chosen (the deployed install uses 37586, not 443).
- *  - The admin path is a random per-install secret (`/ad90ecbb08bfa890/` on the
+ *  - The panel port is operator-chosen (the deployed install uses 8443, not 443).
+ *  - The admin path is a random per-install secret (`/deadbeefdeadbeef/` on the
  *    author's install); `openapi/v3.json` describes paths only *after* it, because
  *    the handler is mounted under it and the spec cannot know the value.
  *  - The certificate is self-signed until the operator configures a real domain.

@@ -59,7 +59,7 @@ allowlist it received.
 | Item | Requirement |
 | :--- | :--- |
 | Address | A public **IPv4** address. Agents are IPv4-only. |
-| Inbound | TCP **80** and **443** for relayed traffic. |
+| Inbound | TCP **80** and **443** for relayed traffic, plus **UDP 443** for the QUIC fast-fail guard. |
 | Outbound | HTTPS to the hub panel origin (the same URL you use in a browser). |
 | OS | Linux amd64 or arm64 for the binary; any Docker host for the image. |
 | Certificate | None on the agent. |
@@ -68,6 +68,13 @@ allowlist it received.
 
 Do not put the agent behind a TLS-terminating proxy or a CDN. It must receive
 the client connection and the destination's TLS bytes unchanged.
+
+UDP/443 is not another relay: the agent answers a QUIC Initial with a Version
+Negotiation packet so a client that cached HTTP/3 (`Alt-Svc: h3` or an
+HTTPS/SVCB record) falls back to TCP immediately instead of waiting out its own
+handshake timeout. It is enabled by default. If another service on the same host
+really serves HTTP/3 on UDP/443, run the agent with `-quic-reject=false`; the TCP
+relay itself is unaffected.
 
 ---
 
@@ -109,7 +116,9 @@ docker run -d --name digitdns-agent --network host --restart unless-stopped \
 ```
 
 - `--network host` is required. The agent must see the client's real address and
-  bind 80/443 without Docker port remapping.
+  bind 80/443 without Docker port remapping. Open **UDP 443** in the host
+  firewall and the provider's security group as well as TCP 80/443; the QUIC
+  guard is useless if the datagrams are dropped before the agent sees them.
 - `-hub` is the panel origin **including the hidden admin path**, with no
   trailing `/agent`. The agent appends `/agent/heartbeat` and
   `/agent/catalogue` itself.
@@ -307,8 +316,9 @@ On the hub card:
 In the agent log:
 
 ```
-[agent] v5.15.0-stable · country DE · IPv6 on · public IPv6 2001:db8::2 · listening :80,:443 · dialling http :80 / https :443
+[agent] v5.15.0-stable · country DE · IPv6 on · public IPv6 2001:db8::2 · QUIC guard on · listening :80,:443 · dialling http :80 / https :443
 [agent] 2 hosts allowed · 3 client entries · private guard blocked
+[agent] QUIC fast-fail guard listening on UDP 443
 ```
 
 `0 hosts allowed` or `0 client entries` means the catalogue is empty. Assign a
@@ -417,6 +427,7 @@ then stop and remove the container or unit and its state directory.
 | `-hosts` | — | Local host allowlist override, for testing. |
 | `-clients` | — | Local client allowlist override, for testing. |
 | `-allow-private` | off | Relay to private addresses. Testing only. |
+| `-quic-reject` | on | Answer QUIC/HTTP3 Initials on UDP with a fast-fail Version Negotiation so clients retry over TCP. |
 | `-config` | — | JSON config file with the same fields. |
 | `-write-config` | — | Write the effective config and exit. |
 | `-version` | — | Print the version and exit. |
@@ -434,7 +445,7 @@ production; the hub's catalogue is the authority.
 | `401` in the agent log | Key is wrong, rotated or disabled. Copy the current key and restart. |
 | Empty host allowlist | No active proxied domain or service default points at this agent. Assign one; it normally arrives in under a second. |
 | Empty client allowlist | Hub is in whitelist mode with no registered clients; add clients or use the intended access mode. |
-| Test connection fails | Advertised port is unreachable. Check TCP 80/443, host firewall and that `-listen` is not behind NAT. |
+| Test connection fails | Advertised port is unreachable. Check TCP 80/443, host firewall and that `-listen` is not behind NAT. QUIC clients also need UDP 443 open. |
 | Relay works but card is stale | Heartbeat path only; check outbound HTTPS and the hub clock. |
 | `409` when copying the key | Legacy key without encrypted copy storage. Rotate once, then copy. |
 | Agent refuses everything | Read the startup line: host/client counts and the private guard. |
@@ -457,7 +468,7 @@ sudo journalctl -u digitdns-agent -f
   a key on a process command line is visible to local users in `ps`.
 - The hub never puts a clear key in the agent list response. Copied keys come
   from an authenticated endpoint and are stored encrypted at rest.
-- The agent opens no admin port. Inbound 80/443 is the relay only.
+- The agent opens no admin port. Inbound 80/443 is the relay; UDP 443 only answers QUIC attempts with a fast-fail Version Negotiation.
 - Keep the host allowlist tight. The hub computes it from the domains assigned
   to the agent, so an unassigned agent refuses everything by design.
 - The private-address guard is on by default. Do not disable it on a public box.

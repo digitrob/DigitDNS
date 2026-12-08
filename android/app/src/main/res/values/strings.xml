@@ -173,6 +173,12 @@
     <string name="clients_lifetime">Lifetime</string>
     <string name="clients_link">Link</string>
     <string name="clients_copy_link">Copy link</string>
+    <string name="clients_show_qr">Show QR</string>
+    <string name="clients_qr_title">Subscription QR</string>
+    <string name="clients_qr_include_secret">Include registration secret</string>
+    <string name="clients_qr_secret_warning">Anyone who sees this QR can register an IP for this account.</string>
+    <string name="clients_qr_copy_secret">Copy secret</string>
+    <string name="clients_qr_no_origin">The subscription origin is not configured.</string>
     <string name="clients_telegram_card">Telegram bot card</string>
     <string name="clients_more_actions">More actions</string>
 
@@ -568,6 +574,7 @@
     <string name="subscriber_account_card">Account</string>
     <string name="subscriber_account_body">Signing out keeps the link saved on this device. Forgetting removes the link, the secret and this server\'s certificate pin.</string>
     <string name="subscriber_switch_admin">Switch to Admin</string>
+    <string name="subscriber_switch_subscription">Switch subscription</string>
     <string name="subscriber_no_admin">No admin account is signed in on this device.</string>
     <string name="subscriber_sign_out">Sign out</string>
     <string name="subscriber_forget">Forget subscription</string>
@@ -645,6 +652,10 @@
     <string name="subscriber_error_secret_required">Enter the registration secret to change this device\'s IP.</string>
     <string name="subscriber_msg_already_registered">That address is already registered.</string>
     <string name="subscriber_msg_registered">Registered %1$s.</string>
+    <string name="login_qr_invalid">That QR is not a DigitDNS code.</string>
+    <string name="login_qr_needs_password">This server needs your password and second factor; sign in with the form instead.</string>
+    <string name="login_scan_qr">Scan QR</string>
+    <string name="login_subscriber_ip_link">That is the IP registration link — paste the full https://host/sub/&lt;token&gt; subscription link instead.</string>
     <string name="login_subscriber_token_only">That looks like only the token — paste the full https://host/sub/&lt;token&gt; link.</string>
     <string name="login_subscriber_paste_link">Paste the full subscription link, e.g. https://host/sub/&lt;token&gt;.</string>
 
@@ -661,6 +672,9 @@
     <string name="servers_credential_api_key">Master API key</string>
     <string name="servers_open">Open</string>
     <string name="servers_remove_subscription">Remove subscription</string>
+    <string name="servers_subscription_not_saved">Not saved — this session only</string>
+    <string name="servers_rename_subscription">Rename subscription</string>
+    <string name="servers_subscription_name">Subscription name</string>
     <string name="servers_remove_subscription_title">Remove subscription?</string>
     <string name="servers_remove_subscription_body">%1$s and its registration secret are removed from this device. Your admin servers are not changed.</string>
     <string name="servers_remove_action">Remove</string>

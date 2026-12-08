@@ -147,7 +147,7 @@ class AppLockViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             authRepository.logout()
-            subscriberSession.forget()
+            subscriberSession.forgetAll()
             preferences.setSubscriberActive(false)
             preferences.setAppMode(AppMode.ADMIN)
             _message.value = null
@@ -157,7 +157,7 @@ class AppLockViewModel @Inject constructor(
     }
 
     private fun hasProtectedSession(): Boolean =
-        authRepository.hasCredential() || subscriberSession.currentLink() != null
+        authRepository.hasCredential() || subscriberSession.profiles.value.isNotEmpty()
 
     companion object {
         /** Returning within a minute of leaving the app does not re-prompt. */

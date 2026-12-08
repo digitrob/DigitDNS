@@ -182,10 +182,13 @@ func (h *Hub) FetchConditional(ctx context.Context, key, etag string, wait time.
 
 // RelayStats is the agent's local SNI-proxy snapshot sent with a heartbeat.
 type RelayStats struct {
-	Active     int64
-	Total      uint64
-	Refused    uint64
-	Unreadable uint64
+	Active       int64
+	Total        uint64
+	Refused      uint64
+	Unreadable   uint64
+	QUICRejected uint64
+	QUICIgnored  uint64
+	QUICLimited  uint64
 }
 
 // Heartbeat reports liveness, traffic totals and the agent's public IPv6, and
@@ -215,16 +218,19 @@ func (h *Hub) HeartbeatMirroredStats(key, version, publicIP, publicIPv6 string, 
 
 func (h *Hub) heartbeat(key, version, publicIP, publicIPv6 string, relayPort int, in, out uint64, catalogueRevision string, stats RelayStats, mirrored bool) (HeartbeatState, error) {
 	body := map[string]any{
-		"version":            version,
-		"relay_port":         relayPort,
-		"bytes_in":           in,
-		"bytes_out":          out,
-		"active_relays":      stats.Active,
-		"total_relays":       stats.Total,
-		"relays_refused":     stats.Refused,
-		"relays_unreadable":  stats.Unreadable,
-		"public_ipv6":        publicIPv6,
-		"catalogue_revision": catalogueRevision,
+		"version":             version,
+		"relay_port":          relayPort,
+		"bytes_in":            in,
+		"bytes_out":           out,
+		"active_relays":       stats.Active,
+		"total_relays":        stats.Total,
+		"relays_refused":      stats.Refused,
+		"relays_unreadable":   stats.Unreadable,
+		"relay_quic_rejected": stats.QUICRejected,
+		"relay_quic_ignored":  stats.QUICIgnored,
+		"relay_quic_limited":  stats.QUICLimited,
+		"public_ipv6":         publicIPv6,
+		"catalogue_revision":  catalogueRevision,
 	}
 	if mirrored {
 		body["mirrored"] = true

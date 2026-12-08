@@ -1018,7 +1018,7 @@ func (ws *WebServer) settingsView() serverSettingsView {
 		APIKey:             s.APIKey,
 		APIBind:            s.APIBind,
 		APIBindList:        s.APIBindList,
-		SessionIdleMinutes: s.SessionIdleMinutes,
+		SessionIdleMinutes: database.NormalizeSessionIdleMinutes(s.SessionIdleMinutes),
 		HideLANReverseLogs: s.HideLANReverseLogs,
 		AdminPath:          s.AdminPath,
 	}
@@ -1475,6 +1475,10 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	// 5. Authentication & Config Endpoints
 	mux.HandleFunc("/api/auth/login", ws.handleAuthLogin)
 	mux.HandleFunc("/api/auth/logout", ws.requireAuth(ws.handleAuthLogout))
+	// Phone pairing: minting and status are authenticated, exchange is ticket-gated.
+	mux.HandleFunc("/api/auth/pair", ws.requireAuth(ws.handleAuthPairTicket))
+	mux.HandleFunc("/api/auth/pair/status", ws.requireAuth(ws.handleAuthPairStatus))
+	mux.HandleFunc("/api/auth/pair/exchange", ws.handleAuthPairExchange)
 	// Unlock keeps the master-key path (requireAuthWithMasterKey): it is the
 	// lockout RECOVERY route — the operator who fat-fingers the dashboard five
 	// times reaches it through the root-local TUI, whose control client has no
@@ -1552,6 +1556,7 @@ func (ws *WebServer) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("/api/migrate/undo", ws.requireAuth(ws.handleMigrateUndo))
 	mux.HandleFunc("/api/migrate/report", ws.requireAuth(ws.handleMigrateReport))
 	mux.HandleFunc("/api/clients", ws.requireAuth(ws.agentMutation(ws.handleClients)))
+	mux.HandleFunc("/api/clients/qr", ws.requireAuth(ws.handleClientQR))
 	mux.HandleFunc("/api/clients/query_counts", ws.requireAuth(ws.handleClientsQueryCounts))
 	mux.HandleFunc("/api/clients/devices", ws.requireAuth(ws.handleClientDevices))
 	mux.HandleFunc("/api/clients/device_name", ws.requireAuth(ws.handleClientDeviceName))
@@ -3899,13 +3904,7 @@ func (ws *WebServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 		// told failed.
 		var idleMinutes int
 		if req.SessionIdleMinutes != nil {
-			idleMinutes = *req.SessionIdleMinutes
-			if idleMinutes < 5 {
-				idleMinutes = 5
-			}
-			if idleMinutes > 1440 {
-				idleMinutes = 1440
-			}
+			idleMinutes = database.NormalizeSessionIdleMinutes(*req.SessionIdleMinutes)
 		}
 
 		publicIP := strings.TrimSpace(req.PublicIP)

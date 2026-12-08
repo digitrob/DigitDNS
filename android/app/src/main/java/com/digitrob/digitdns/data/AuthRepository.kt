@@ -4,6 +4,7 @@ import com.digitrob.digitdns.core.network.ApiException
 import com.digitrob.digitdns.core.network.AuthApi
 import com.digitrob.digitdns.core.network.AuthState
 import com.digitrob.digitdns.core.network.LoginRequest
+import com.digitrob.digitdns.core.network.PairExchangeRequest
 import com.digitrob.digitdns.core.network.ServerUrlProvider
 import com.digitrob.digitdns.core.network.SessionRefresher
 import com.digitrob.digitdns.core.security.SecretStore
@@ -476,6 +477,30 @@ class AuthRepository @Inject constructor(
             Timber.w(e, "login transport failure")
             // A self-signed cert on first contact is not a transport failure to report
             // as one — it is a decision the operator has to make, so it is its own case.
+            TlsTrustFailure.find(e)
+                ?.let { return LoginResult.TrustRequired(it.fingerprint, it.changedFrom) }
+            LoginResult.Failure(connectionFailureMessage(e), transport = true)
+        }
+    }
+
+    /**
+     * Exchange a QR pairing ticket for a dashboard session. The staged connection
+     * (origin/admin path from the QR) must already be active; the exchange is what
+     * proves the ticket and mints the session.
+     */
+    suspend fun loginWithPairTicket(ticket: String): LoginResult {
+        authState.updateMode(CredentialMode.SESSION)
+        return try {
+            val response = authApi.pairExchange(PairExchangeRequest(ticket = ticket))
+            authState.updateSessionToken(response.token)
+            LoginResult.Success(
+                username = response.username.ifBlank { "admin" },
+                passwordWeak = false,
+            )
+        } catch (e: ApiException) {
+            LoginResult.Failure(httpFailureMessage(e))
+        } catch (e: IOException) {
+            Timber.w(e, "pairing exchange transport failure")
             TlsTrustFailure.find(e)
                 ?.let { return LoginResult.TrustRequired(it.fingerprint, it.changedFrom) }
             LoginResult.Failure(connectionFailureMessage(e), transport = true)

@@ -1,13 +1,16 @@
 package com.digitrob.digitdns.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DevicesOther
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Router
@@ -19,6 +22,8 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tablet
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,6 +51,7 @@ fun deviceIconOptions(): List<DeviceIconOption> {
         DeviceIconOption("laptop", "Laptop", Icons.Filled.Laptop, colors.deviceCyan),
         DeviceIconOption("phone", "Phone", Icons.Filled.Smartphone, colors.success),
         DeviceIconOption("tablet", "Tablet", Icons.Filled.Tablet, colors.purple),
+        DeviceIconOption("watch", "Smart Watch", Icons.Filled.Watch, colors.danger),
         DeviceIconOption("tv", "TV", Icons.Filled.Tv, colors.deviceOrange),
         DeviceIconOption("server", "Server", Icons.Filled.Dns, colors.deviceCyan),
         DeviceIconOption("router", "Router", Icons.Filled.Router, colors.warning),
@@ -53,6 +59,10 @@ fun deviceIconOptions(): List<DeviceIconOption> {
         DeviceIconOption("camera", "Camera", Icons.Filled.Videocam, colors.danger),
         DeviceIconOption("iot", "IoT", Icons.Filled.Sensors, colors.success),
         DeviceIconOption("speaker", "Speaker", Icons.Filled.Speaker, colors.purple),
+        DeviceIconOption("home", "Home", Icons.Filled.Home, colors.success),
+        DeviceIconOption("ac", "A/C", Icons.Filled.AcUnit, colors.deviceCyan),
+        DeviceIconOption("heating", "Heating", Icons.Filled.Whatshot, colors.deviceOrange),
+        DeviceIconOption("media", "Media", Icons.Filled.MusicNote, colors.purple),
         DeviceIconOption("car", "Car", Icons.Filled.DirectionsCar, colors.danger),
         DeviceIconOption("ev", "EV Charger", Icons.Filled.EvStation, colors.success),
         DeviceIconOption("vacuum", "Vacuum Cleaner", Icons.Filled.CleaningServices, colors.deviceCyan),

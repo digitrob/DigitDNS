@@ -56,6 +56,10 @@ type V3Backend interface {
 	// digitdns_session_ token on success. err is non-nil on any failure; the
 	// returned bool reports whether the failure was "second factor required".
 	Login(r *http.Request, username, password, code string) (token string, twoFactorRequired bool, err error)
+	// PairExchange consumes a one-time phone-pairing ticket and returns a session
+	// plus the connection coordinates to save. Unauthenticated by design: the
+	// ticket is the credential.
+	PairExchange(r *http.Request, ticket, device string) (map[string]any, error)
 	// Logout revokes the presented session token.
 	Logout(token string)
 	// AuthSnapshot returns the read-only auth state (2FA on/off/enrolling).
@@ -236,6 +240,7 @@ func (a *API) RegisterRoutesV3(mux *http.ServeMux) {
 
 	// Auth.
 	mux.HandleFunc("/api/v3/auth/login", a.BindGate(a.handleV3Login))
+	mux.HandleFunc("/api/v3/auth/pair/exchange", a.BindGate(a.handleV3PairExchange))
 	mux.HandleFunc("/api/v3/auth/logout", a.SecurityMiddlewareV3(a.handleV3Logout))
 	mux.HandleFunc("/api/v3/auth/me", a.SecurityMiddlewareV3(a.handleV3Me))
 	mux.HandleFunc("/api/v3/auth/unlock", a.SecurityMiddlewareV3MasterKey(a.handleV3Unlock))

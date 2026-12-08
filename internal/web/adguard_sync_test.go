@@ -12,7 +12,7 @@ import (
 )
 
 const adGuardSyncTestConfig = `# Streaming
-[/bbc.co.uk/*.bbci.co.uk/chatgpt.com/blocked.example/]https://norwich-vps.duckdns.org:8443/dns-query
+[/bbc.co.uk/*.bbci.co.uk/chatgpt.com/blocked.example/]https://dns.example.com:8443/dns-query
 # Regional
 [/kommersant.ru/]77.88.8.8
 `
@@ -161,7 +161,7 @@ func TestAdGuardSyncApplyProvenanceRemovalAndExport(t *testing.T) {
 	block := export["block"].(string)
 	for _, want := range []string{
 		"# BEGIN DIGITDNS SYNC — managed",
-		"[/already.example]https://norwich-vps.duckdns.org:8443/dns-query",
+		"[/already.example]https://dns.example.com:8443/dns-query",
 		"# END DIGITDNS SYNC — managed",
 	} {
 		if !strings.Contains(block, want) {
@@ -180,7 +180,7 @@ func TestAdGuardSyncApplyProvenanceRemovalAndExport(t *testing.T) {
 
 	// Dropping a domain from the source and applying synced_only removes only
 	// the row this source previously owned.
-	shorter := "# Streaming\n[/bbc.co.uk/]https://norwich-vps.duckdns.org:8443/dns-query\n"
+	shorter := "# Streaming\n[/bbc.co.uk/]https://dns.example.com:8443/dns-query\n"
 	preview3, err := ws.adGuardSyncPreview(map[string]any{"source_id": source.ID, "text": shorter})
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +305,7 @@ func TestAdGuardSyncSourceURLLosesCredentials(t *testing.T) {
 	src, err := ws.adGuardSyncSaveSource(map[string]any{
 		"name": "Private",
 		"url":  "https://admin:secret@example.test/adguard.txt",
-		"text": "[/example.com/]https://norwich-vps.duckdns.org:8443/dns-query",
+		"text": "[/example.com/]https://dns.example.com:8443/dns-query",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -62,7 +62,7 @@ class AuthInterceptorTest {
         val connection = Connection(
             host = server.hostName,
             port = server.port,
-            adminPath = "ad90ecbb08bfa890",
+            adminPath = "deadbeefdeadbeef",
             isHttps = false,
         )
         val authState = stubAuthState(connection)
@@ -78,7 +78,7 @@ class AuthInterceptorTest {
         val recorded = server.takeRequest()
         // The `api/v3` segment must be present: the server strips the admin prefix and
         // matches the rest against its route table, which only knows `/api/v3/...`.
-        assertEquals("/ad90ecbb08bfa890/api/v3/clients?limit=1", recorded.path)
+        assertEquals("/deadbeefdeadbeef/api/v3/clients?limit=1", recorded.path)
     }
 
     @Test
@@ -89,7 +89,7 @@ class AuthInterceptorTest {
         val connection = Connection(
             host = server.hostName,
             port = server.port,
-            adminPath = "ad90ecbb08bfa890",
+            adminPath = "deadbeefdeadbeef",
             isHttps = false,
         )
         val authState = stubAuthState(connection)
@@ -100,7 +100,7 @@ class AuthInterceptorTest {
         client.newCall(Request.Builder().url("https://127.0.0.1/auth/me").build()).execute().close()
 
         val recorded = server.takeRequest()
-        assertEquals("/ad90ecbb08bfa890/api/v3/auth/me", recorded.path)
+        assertEquals("/deadbeefdeadbeef/api/v3/auth/me", recorded.path)
     }
 
     @Test
@@ -170,7 +170,7 @@ class AuthInterceptorTest {
         val connection = Connection(
             host = server.hostName,
             port = server.port,
-            adminPath = "ad90ecbb08bfa890",
+            adminPath = "deadbeefdeadbeef",
             isHttps = false,
         )
         val authState = stubAuthState(connection)
@@ -178,11 +178,11 @@ class AuthInterceptorTest {
         val client = clientFor(connection, authState)
 
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
-        val absolute = server.url("/ad90ecbb08bfa890/api/v3/events/stream?ticket=abc")
+        val absolute = server.url("/deadbeefdeadbeef/api/v3/events/stream?ticket=abc")
         client.newCall(Request.Builder().url(absolute).build()).execute().close()
 
         assertEquals(
-            "/ad90ecbb08bfa890/api/v3/events/stream?ticket=abc",
+            "/deadbeefdeadbeef/api/v3/events/stream?ticket=abc",
             server.takeRequest().path,
         )
     }

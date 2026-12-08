@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"digitdns/internal/auth"
 	"digitdns/internal/crypto"
@@ -216,7 +217,7 @@ const documentSessionCookie = "hdns_doc_session"
 // subscriber portal; HttpOnly so script cannot read it; Secure whenever the
 // request arrived over TLS (the panel's normal mode) so it is not echoed on a
 // plaintext downgrade.
-func (ws *WebServer) setDocumentSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+func (ws *WebServer) setDocumentSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     documentSessionCookie,
 		Value:    token,
@@ -224,6 +225,7 @@ func (ws *WebServer) setDocumentSessionCookie(w http.ResponseWriter, r *http.Req
 		HttpOnly: true,
 		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteStrictMode,
+		MaxAge:   maxAge,
 	})
 }
 
@@ -283,6 +285,9 @@ func (ws *WebServer) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		// otherwise (an enrolled operator who has since disabled 2FA re-logs
 		// with their stored autofill intact).
 		Code string `json:"code"`
+		// Remember asks for the longer "keep me signed in" session. The browser
+		// stores only the resulting token; the password is never saved.
+		Remember bool `json:"remember"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid request format or payload too large")
@@ -344,7 +349,7 @@ func (ws *WebServer) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	// requireAuth middleware validates on every subsequent dashboard call.
 	var token string
 	if ws.sessions != nil {
-		token = ws.sessions.Create()
+		token = ws.sessions.CreateRemembered(req.Remember)
 	} else {
 		tokBytes := make([]byte, 16)
 		_, _ = rand.Read(tokBytes)
@@ -361,7 +366,11 @@ func (ws *WebServer) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	// The document-gate cookie rides alongside the JSON token: the JS uses the
 	// token for API calls, the cookie lets the server refuse the shell to an
 	// unauthenticated navigation without a flash.
-	ws.setDocumentSessionCookie(w, r, token)
+	docCookieMaxAge := 0
+	if req.Remember {
+		docCookieMaxAge = int(service.RememberedSessionTTL / time.Second)
+	}
+	ws.setDocumentSessionCookie(w, r, token, docCookieMaxAge)
 
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"token":    token,
@@ -567,7 +576,16 @@ func (ws *WebServer) handleConfigServer(w http.ResponseWriter, r *http.Request) 
 		// a stolen token stops working. The caller gets one replacement.
 		if ws.sessions != nil {
 			ws.sessions.DeleteAll()
-			resp["token"] = ws.sessions.Create()
+			// A credential change must also kill any pairing QR still on screen;
+			// otherwise it would mint a fresh session after the old one was revoked.
+			if ws.db != nil {
+				_ = ws.db.ClearPairTickets()
+			}
+			replacement := ws.sessions.Create()
+			resp["token"] = replacement
+			// The caller's old document-gate cookie was just invalidated with
+			// every other session; hand the replacement to the shell too.
+			ws.setDocumentSessionCookie(w, r, replacement, 0)
 		}
 		log.Printf("[Web] Admin password changed; all sessions invalidated")
 	}

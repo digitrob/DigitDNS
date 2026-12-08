@@ -12,6 +12,7 @@ const (
 	DeviceKindLaptop  = "laptop"
 	DeviceKindPhone   = "phone"
 	DeviceKindTablet  = "tablet"
+	DeviceKindWatch   = "watch"
 	DeviceKindTV      = "tv"
 	DeviceKindServer  = "server"
 	DeviceKindRouter  = "router"
@@ -19,6 +20,10 @@ const (
 	DeviceKindCamera  = "camera"
 	DeviceKindIoT     = "iot"
 	DeviceKindSpeaker = "speaker"
+	DeviceKindHome    = "home"
+	DeviceKindAC      = "ac"
+	DeviceKindHeating = "heating"
+	DeviceKindMedia   = "media"
 	DeviceKindCar     = "car"
 	DeviceKindEV      = "ev"
 	DeviceKindVacuum  = "vacuum"
@@ -34,6 +39,7 @@ var DeviceKinds = []string{
 	DeviceKindLaptop,
 	DeviceKindPhone,
 	DeviceKindTablet,
+	DeviceKindWatch,
 	DeviceKindTV,
 	DeviceKindServer,
 	DeviceKindRouter,
@@ -41,6 +47,10 @@ var DeviceKinds = []string{
 	DeviceKindCamera,
 	DeviceKindIoT,
 	DeviceKindSpeaker,
+	DeviceKindHome,
+	DeviceKindAC,
+	DeviceKindHeating,
+	DeviceKindMedia,
 	DeviceKindCar,
 	DeviceKindEV,
 	DeviceKindVacuum,

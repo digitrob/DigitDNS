@@ -31,6 +31,22 @@ class SubscriberLinkTest {
     }
 
     @Test
+    fun `accepts the registration endpoint as the same account`() {
+        val link = SubscriberLink.parse("https://dns.example.com:27586/ip/abcdef0123456789")!!
+        assertEquals("https://dns.example.com:27586", link.origin)
+        assertEquals("abcdef0123456789", link.token)
+        assertEquals("https://dns.example.com:27586/sub/abcdef0123456789", link.portalUrl)
+    }
+
+    @Test
+    fun `accepts the status endpoint as the same account`() {
+        val link = SubscriberLink.parse("https://dns.example.com:27586/api/sub/abcdef0123456789")!!
+        assertEquals("https://dns.example.com:27586", link.origin)
+        assertEquals("abcdef0123456789", link.token)
+        assertEquals("https://dns.example.com:27586/sub/abcdef0123456789", link.portalUrl)
+    }
+
+    @Test
     fun `rejects text that is not a subscription link`() {
         assertNull(SubscriberLink.parse(""))
         assertNull(SubscriberLink.parse("https://dns.example.com/"))

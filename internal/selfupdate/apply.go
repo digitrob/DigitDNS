@@ -11,9 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
+
+// backupRetention bounds the timestamped pre-update snapshots kept under the data
+// volume. A daily updater otherwise fills the disk with copies of the same three
+// files; the newest few are enough to roll back a bad release.
+const backupRetention = 5
 
 // ghRelease is the slice of the GitHub Releases API we consume.
 type ghRelease struct {
@@ -117,6 +123,7 @@ func (u *Updater) apply(ctx context.Context) error {
 	if err := u.backupData(); err != nil {
 		return fmt.Errorf("pre-update backup failed, aborting before any change: %w", err)
 	}
+	u.pruneBackups(backupRetention)
 
 	// 4. Swap the binary atomically (re-hashing first), keeping the old one as
 	//    .bak for rollback.
@@ -323,6 +330,31 @@ func (u *Updater) backupData() error {
 		}
 	}
 	return nil
+}
+
+// pruneBackups keeps the newest pre-update snapshots and removes the rest. The
+// timestamp is the directory suffix (`pre-update-20060102-150405`), so lexical
+// order is chronological. Best-effort: a failed removal must not fail an update
+// that already has a usable backup.
+func (u *Updater) pruneBackups(keep int) {
+	if keep <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(u.backupDir)
+	if err != nil {
+		return
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), "pre-update-") {
+			dirs = append(dirs, entry.Name())
+		}
+	}
+	sort.Strings(dirs)
+	for len(dirs) > keep {
+		_ = os.RemoveAll(filepath.Join(u.backupDir, dirs[0]))
+		dirs = dirs[1:]
+	}
 }
 
 // swapBinary re-reads and re-hashes the verified download (binding the bytes

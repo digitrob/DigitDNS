@@ -209,6 +209,9 @@ func (ws *WebServer) handleAuth2FAEnable(w http.ResponseWriter, r *http.Request)
 	if ws.sessions != nil {
 		ws.sessions.DeleteAll()
 	}
+	if ws.db != nil {
+		_ = ws.db.ClearPairTickets()
+	}
 	log.Printf("[Web] Two-factor authentication enabled; all sessions invalidated")
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
 }
@@ -250,6 +253,9 @@ func (ws *WebServer) handleAuth2FADisable(w http.ResponseWriter, r *http.Request
 	}
 	if ws.sessions != nil {
 		ws.sessions.DeleteAll()
+	}
+	if ws.db != nil {
+		_ = ws.db.ClearPairTickets()
 	}
 	log.Printf("[Web] Two-factor authentication disabled; all sessions invalidated")
 	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})

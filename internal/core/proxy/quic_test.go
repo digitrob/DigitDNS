@@ -82,8 +82,8 @@ func TestQUICRejectorAnswersAnInitial(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	rejector := newQUICRejector(server)
-	go rejector.run(context.Background())
+	rejector := NewQUICRejector(server)
+	go rejector.Run(context.Background())
 
 	client, err := net.DialUDP("udp", nil, server.LocalAddr().(*net.UDPAddr))
 	if err != nil {
@@ -109,7 +109,7 @@ func TestQUICRejectorAnswersAnInitial(t *testing.T) {
 	if got := int(reply[5]); got != len(scid) {
 		t.Fatalf("reply destination CID length = %d, want %d", got, len(scid))
 	}
-	if rejected, _, _ := rejector.stats(); rejected != 1 {
+	if rejected, _, _ := rejector.Stats(); rejected != 1 {
 		t.Fatalf("rejected = %d, want 1", rejected)
 	}
 }
@@ -120,8 +120,8 @@ func TestQUICRejectorMakesARealClientAbortFast(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	rejector := newQUICRejector(server)
-	go rejector.run(context.Background())
+	rejector := NewQUICRejector(server)
+	go rejector.Run(context.Background())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -141,7 +141,7 @@ func TestQUICRejectorMakesARealClientAbortFast(t *testing.T) {
 	if elapsed > 2*time.Second {
 		t.Fatalf("client waited %v for the handshake to fail; the guard did not fail fast", elapsed)
 	}
-	if rejected, _, _ := rejector.stats(); rejected == 0 {
+	if rejected, _, _ := rejector.Stats(); rejected == 0 {
 		t.Fatal("the client aborted but the guard counted no reply")
 	}
 }
@@ -152,8 +152,8 @@ func TestQUICRejectorIgnoresSmallPackets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	rejector := newQUICRejector(server)
-	go rejector.run(context.Background())
+	rejector := NewQUICRejector(server)
+	go rejector.Run(context.Background())
 
 	client, err := net.DialUDP("udp", nil, server.LocalAddr().(*net.UDPAddr))
 	if err != nil {
@@ -170,7 +170,7 @@ func TestQUICRejectorIgnoresSmallPackets(t *testing.T) {
 	if n, _, err := client.ReadFromUDP(make([]byte, 1500)); err == nil {
 		t.Fatalf("small datagram was answered with %d bytes", n)
 	}
-	if rejected, ignored, _ := rejector.stats(); ignored != 1 || rejected != 0 {
+	if rejected, ignored, _ := rejector.Stats(); ignored != 1 || rejected != 0 {
 		t.Fatalf("stats = ignored %d / rejected %d, want 1/0", ignored, rejected)
 	}
 }

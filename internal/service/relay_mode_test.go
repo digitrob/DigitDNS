@@ -245,7 +245,7 @@ func TestRelayModeMirrorsHealthyLocalAgentsToLinkedHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.TouchAgent(live.ID, "v5.14.1-stable", "77.90.63.9", "", 443, 12, 34, `"v-local"`); err != nil {
+	if _, err := db.TouchAgent(live.ID, "v5.14.1-stable", "192.0.2.12", "", 443, 12, 34, `"v-local"`); err != nil {
 		t.Fatal(err)
 	}
 	// An agent that never checked in must not be reported as alive elsewhere.
@@ -276,7 +276,7 @@ func TestRelayModeMirrorsHealthyLocalAgentsToLinkedHub(t *testing.T) {
 	if seen[0].version != "v5.14.1-stable" {
 		t.Fatalf("mirrored version = %q", seen[0].version)
 	}
-	if seen[0].publicIP != "77.90.63.9" {
+	if seen[0].publicIP != "192.0.2.12" {
 		t.Fatalf("mirrored public IP = %q, want the agent's own address", seen[0].publicIP)
 	}
 	if seen[0].revision != "" {

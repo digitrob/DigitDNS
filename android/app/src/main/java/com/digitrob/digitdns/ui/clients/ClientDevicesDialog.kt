@@ -367,8 +367,15 @@ private fun DeviceRow(
     val onSetKind = handlers.onSetKind
     val colors = DigitDnsTheme.colors
     val named = device.name.isNotBlank()
-    var editing by remember(device.ip, device.name) { mutableStateOf(false) }
-    var draft by remember(device.ip, device.name, editing) { mutableStateOf(device.name) }
+    // Keyed on the address alone: a pictogram or profile save replaces the
+    // device object without changing the name, and keying the draft on
+    // device.name/editing reinitialised it mid-edit. The effect syncs from the
+    // server only when the name actually changes outside an edit.
+    var editing by remember(device.ip) { mutableStateOf(false) }
+    var draft by remember(device.ip) { mutableStateOf(device.name) }
+    LaunchedEffect(device.name, editing) {
+        if (!editing) draft = device.name
+    }
     var kindMenu by remember(device.ip) { mutableStateOf(false) }
     val kindOptions = deviceIconOptions()
     val kindVisual = deviceIconOption(kindOptions, device.kind, fallback = "pc")
@@ -517,7 +524,7 @@ private fun DeviceRow(
                     }
                 }
                 if (named && !editing) {
-                    IconButton(onClick = { editing = true }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { draft = device.name; editing = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Filled.Edit,
                             contentDescription = "Rename device",

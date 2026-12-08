@@ -1,18 +1,29 @@
-# DigitDNS v5.23.0 — device pictograms and DNSSEC reverse-space fixes
+# DigitDNS v5.24.0 — QR pairing, durable sessions and a QUIC-fast relay agent
 
 ## Added
 
-- LAN devices can be given a type (PC, Laptop, Phone, Tablet, TV, Server, Router, Printer, Camera, IoT, Speaker, Car, EV Charger, Vacuum Cleaner, Console, NAS, Other) with a coloured icon, saved per device and shared by web and Android.
-- Users can choose the pictogram shown beside their name in the roster.
-- Filtering-profile pickers in the web LAN card and user editor now carry the same coloured icons as Android, with standard text colour.
+- **QR fast login** on web and Android: a one-time, two-minute pairing ticket, rendered server-side, signs the app in without exposing the password or API key. **Settings → Phone pairing** shows the same code.
+- **Subscription QR codes** in the user roster and user detail header. The plain `/sub/<token>` link is the default; including the registration secret is an explicit opt-in.
+- **Durable dashboard sessions**: session records are stored as SHA-256 hashes, so a restart or deploy no longer signs every browser out. **Keep me signed in** asks for a 30-day absolute / 7-day idle session.
+- **Multi-subscription Android client** with an in-app scanner, saved subscriptions and one-tap switching.
+- **QUIC fast-fail on relay agents**: UDP/443 answers a QUIC Initial with a Version Negotiation packet so clients with a cached `h3` hint retry over TCP immediately.
+- Smart Watch, Home, A/C, Heating and Media device pictograms on web and Android.
+
+## Changed
+
+- The dashboard idle default is now 24 hours; an ordinary session still has a 7-day absolute lifetime, and a remembered session uses 30 days.
+- The login form no longer stores the administrator password in localStorage.
+- Pre-update snapshots are pruned to the newest five, so the updater cannot fill the data volume.
+- The subscription QR card keeps a fixed size when the secret is toggled and shows the full subscription URL.
 
 ## Fixed
 
-- DNSSEC treats private and special-use reverse names as insecure instead of Bogus, so ordinary LAN reverse lookups no longer spam the log or fail when an upstream filters the proof.
-- DNSSEC validates delegations below empty non-terminals, fixing SERVFAIL for unsigned public reverse zones such as `4.4.8.8.in-addr.arpa`.
-- The web LAN card's Filtering Profile menu opens again (duplicate handler removed).
+- Clearing a LAN device name now actually clears it.
+- The Android scanner follows the display orientation and uses the square viewfinder as the framing target.
+- An expired dashboard session no longer flashes the dashboard before the login document loads.
 
 ## Upgrade
 
 - **Server:** pull the new image, or use **Settings → Server Update**.
-- **Android:** install the APK attached to this release (`android-v5.23.0`).
+- **Relay agents:** allow **UDP 443** in the host firewall and provider security group, then update to this release.
+- **Android:** install the APK attached to this release (`android-v5.24.0`, version code 623).

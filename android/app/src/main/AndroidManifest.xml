@@ -40,6 +40,15 @@
             android:label="@string/app_name"
             android:theme="@style/Theme.DigitDNS" />
 
+        <!-- QR scanner. The library's own CaptureActivity is landscape-only; this
+             subclass follows the display so an upright phone scans upright. -->
+        <activity
+            android:name=".ui.auth.QrCaptureActivity"
+            android:exported="false"
+            android:screenOrientation="fullSensor"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/zxing_CaptureTheme" />
+
         <activity-alias
             android:name="${applicationId}.LauncherColor"
             android:targetActivity=".MainActivity"

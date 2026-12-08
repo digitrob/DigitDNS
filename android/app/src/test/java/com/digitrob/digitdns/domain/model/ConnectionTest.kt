@@ -6,7 +6,7 @@ import org.junit.Test
 /**
  * `Connection.baseUrl` is the single place the install's address is assembled, and it
  * has to tolerate how an operator actually pastes a value — the deployed install's
- * admin path is `/ad90ecbb08bfa890/`, and a person copying it from the address bar
+ * admin path is `/deadbeefdeadbeef/`, and a person copying it from the address bar
  * will bring the slashes with them. Every one of those must resolve to the same URL,
  * or the app is unusable for the one install it is built for.
  */
@@ -14,8 +14,8 @@ class ConnectionTest {
 
     @Test
     fun buildsHttpsUrlWithAdminPath() {
-        val conn = Connection(host = "77.90.63.9", port = 37586, adminPath = "ad90ecbb08bfa890")
-        assertEquals("https://77.90.63.9:37586/ad90ecbb08bfa890/", conn.baseUrl)
+        val conn = Connection(host = "192.0.2.12", port = 8443, adminPath = "deadbeefdeadbeef")
+        assertEquals("https://192.0.2.12:8443/deadbeefdeadbeef/", conn.baseUrl)
     }
 
     @Test
@@ -49,9 +49,9 @@ class ConnectionTest {
     fun apiV3BaseUrlCarriesTheVersionSegmentUnderTheAdminPath() {
         // The single source of truth for where the server mounts v3: after the hidden
         // admin path, not at the install root. A missing `api/v3` is a silent 404.
-        val conn = Connection("77.90.63.9", 37586, "ad90ecbb08bfa890")
+        val conn = Connection("192.0.2.12", 8443, "deadbeefdeadbeef")
         assertEquals(
-            "https://77.90.63.9:37586/ad90ecbb08bfa890/api/v3/",
+            "https://192.0.2.12:8443/deadbeefdeadbeef/api/v3/",
             conn.apiV3BaseUrl,
         )
     }
@@ -63,10 +63,10 @@ class ConnectionTest {
 
     @Test
     fun streamUrlAppendsTheTicketToTheApiPath() {
-        val conn = Connection("77.90.63.9", 37586, "ad90ecbb08bfa890")
+        val conn = Connection("192.0.2.12", 8443, "deadbeefdeadbeef")
 
         assertEquals(
-            "https://77.90.63.9:37586/ad90ecbb08bfa890/api/v3/events/stream?ticket=abc123",
+            "https://192.0.2.12:8443/deadbeefdeadbeef/api/v3/events/stream?ticket=abc123",
             conn.streamUrl("abc123"),
         )
     }

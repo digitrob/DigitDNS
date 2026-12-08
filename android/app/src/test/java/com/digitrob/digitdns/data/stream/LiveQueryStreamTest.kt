@@ -30,7 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 class LiveQueryStreamTest {
 
-    private val connection = Connection(host = "vps.example", port = 37586, adminPath = "abc")
+    private val connection = Connection(host = "vps.example", port = 8443, adminPath = "abc")
 
     private val listeners = CopyOnWriteArrayList<LiveStreamClient.Listener>()
 

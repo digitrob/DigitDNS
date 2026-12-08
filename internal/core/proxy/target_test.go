@@ -143,9 +143,9 @@ func TestTargetGuardResolve(t *testing.T) {
 		"metadata.example":    {"169.254.169.254"},
 		"v6.example":          {"2606:4700:4700::1111"},
 		"mapped.example":      {"::ffff:127.0.0.1"},
-		"public-self.example": {"93.85.230.146"},
+		"public-self.example": {"8.8.8.8"},
 	}, []string{"45.33.32.156"})
-	g.setExtraSelf([]netip.Addr{netip.MustParseAddr("93.85.230.146")})
+	g.setExtraSelf([]netip.Addr{netip.MustParseAddr("8.8.8.8")})
 
 	name, addrs, err := g.resolve(context.Background(), "GOOD.example.")
 	if err != nil {

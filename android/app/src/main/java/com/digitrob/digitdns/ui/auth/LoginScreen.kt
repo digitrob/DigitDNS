@@ -1,5 +1,6 @@
 package com.digitrob.digitdns.ui.auth
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -68,6 +71,8 @@ import com.digitrob.digitdns.ui.components.PanelToggle
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.components.PanelDialog
 import com.digitrob.digitdns.ui.components.PanelSwitch
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 /**
  * The first screen: where the install is, and how the app authenticates to it.
@@ -104,6 +109,19 @@ fun LoginScreen(
         if (state.subscriberAuthenticated) onSubscriberAuthenticated()
     }
 
+    val scanOptions = remember {
+        ScanOptions().apply {
+            setCaptureActivity(QrCaptureActivity::class.java)
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("Scan a DigitDNS QR")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let(viewModel::onQrScanned)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -138,7 +156,29 @@ fun LoginScreen(
 
             // Also on the add-server screen: a subscriber may be signing in from that
             // entry point even though an admin session is what opened it.
-            RoleSwitch(state, viewModel)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    RoleSwitch(state, viewModel)
+                }
+                IconButton(
+                    onClick = { scanLauncher.launch(scanOptions) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DigitDnsTheme.colors.bgCard)
+                        .border(1.dp, DigitDnsTheme.colors.borderColor, RoundedCornerShape(12.dp)),
+                ) {
+                    Icon(
+                        Icons.Filled.QrCodeScanner,
+                        contentDescription = stringResource(R.string.login_scan_qr),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
 
             if (state.role == LoginRole.ADMIN) {
                 ConnectionFields(state, viewModel)

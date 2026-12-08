@@ -54,6 +54,29 @@ func (ws *WebServer) effectiveSubscriptionDomain() string {
 	return ""
 }
 
+// panelOrigin builds "scheme://host[:port]" for the dashboard/API listener. It
+// is deliberately separate from subscriptionOrigin: a pairing QR must reach the
+// admin API, which may live on a different port or certificate from the
+// subscriber portal.
+func (ws *WebServer) panelOrigin() string {
+	host := ws.effectivePanelDomain()
+	if host == "" {
+		host = ws.settings.GetPublicIP()
+	}
+	if host == "" {
+		return ""
+	}
+	scheme := "http"
+	if ws.tlsSettings != nil && ws.tlsSettings.PanelHTTPS && ws.effectivePanelDomain() != "" {
+		scheme = "https"
+	}
+	port := ws.settings.WebPort
+	if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) || port <= 0 {
+		return scheme + "://" + redirectHost(host)
+	}
+	return scheme + "://" + redirectHost(host) + ":" + strconv.Itoa(port)
+}
+
 // subscriptionOrigin builds "scheme://host[:port]" for the subscriber surface.
 // The scheme is the one the subscriber listener actually serves — a record with
 // its own certificate pair is HTTPS even when the panel itself is plain HTTP,

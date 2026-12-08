@@ -43,7 +43,7 @@ If you have looked at Pi-hole or AdGuard Home, DigitDNS covers the same ground �
 It is a fork of [HyperDNS](https://github.com/IzumiRain/HyperDNS) by HyperRAIN, maintained by [Digitrob](https://github.com/digitrob), free and open source under AGPL-3.0. Use it only on servers and networks you are allowed to operate.
 
 > [!NOTE]
-> **v5.22.0 is out.** Filtering profiles give different people and devices different ad-blocking policies from one server. Combine custom blocklists, presets and uploaded allowlists, switch a profile into allowlist-only mode, and assign policies per account or per LAN device on web and Android. v5.22.0 is a UI polish release: clearer profile rows, a sectioned editor with pinned actions, consistent allowlist rows, and a stable account/device assignment experience on web and Android. See the [changelog](docs/CHANGELOG.md) for every release.
+> **v5.24.0 is out.** QR fast login and subscription QR codes, durable dashboard sessions that survive a restart, a multi-subscription Android client with an in-app scanner, more LAN device pictograms, and a QUIC fast-fail guard on relay agents. See the [changelog](docs/CHANGELOG.md) for every release.
 
 ## Why people use it
 
@@ -60,6 +60,7 @@ The dashboard is a live view, not a static report: query rate, cache hits, memor
 
 - **Arrange it yourself.** Drag cards anywhere on a 12-column grid and resize them from any edge. The layout is stored on the server, so it follows you to another browser or device. On a phone, long-press a card to pick it up.
 - **Three themes.** Dark, Grey and Light, with the choice remembered through login and restarts. Android also offers Follow system.
+- **Stay signed in.** Sessions are persisted as SHA-256 hashes, so a restart or deploy does not sign every browser out. **Keep me signed in** asks for a 30-day absolute window with a 7-day idle window; the browser never stores the password.
 - **Engine ON/OFF.** Turn the whole rule engine off in one click: custom records, routing, proxying and ad blocking are bypassed and every query resolves normally. Access control and quotas stay enforced.
 - **Live Log and System Log.** The live query log streams in with quick actions. The system log keeps the daemon's own tail in a bounded buffer, with copy and export.
 - **First-run checklist.** The panel tells you what is still missing: password, 2FA, certificate, DNS listener, upstreams, first user.
@@ -132,7 +133,7 @@ Every client-facing transport lives in one place, with a port, endpoint, live li
 Domains marked as proxied resolve to your server. The device opens TLS to the server, which forwards the encrypted stream to the real host and back.
 
 - **No decryption.** The relay never holds the session keys or the plaintext, and the destination sees your server's IP. Up to 4,096 concurrent relays, with optional TLS fragmentation for DPI resistance.
-- **Geo relay agents.** A small agent in another country carries the encrypted stream. The hub still resolves the domain and enforces the client allowlist, so a box in a foreign datacentre holds no subscriber database and no panel credential. Agents need no domain or certificate, just a public IPv4, inbound TCP 80/443 and outbound HTTPS to the hub.
+- **Geo relay agents.** A small agent in another country carries the encrypted stream. The hub still resolves the domain and enforces the client allowlist, so a box in a foreign datacentre holds no subscriber database and no panel credential. Agents need no domain or certificate, just a public IPv4, inbound TCP 80/443, inbound UDP 443 for the QUIC fast-fail guard, and outbound HTTPS to the hub.
 - **Full-instance relay mode.** A complete DigitDNS instance can act as a relay for another hub while continuing to serve its own clients. Hub traffic and local proxying share the same 80/443 listeners, hub clients only reach hosts the hub approves, and a cached catalogue keeps the relay working during a hub outage.
 - **SOCKS5 and WireGuard egress.** Route the hub's outbound dial through a SOCKS5 proxy (remote DNS by default) or a userspace `wireguard-go` tunnel (paste or upload a `.conf`). Fail-closed is the default, and secrets are write-only.
 - **One card layout.** Relay agents, SOCKS5 and WireGuard share the same status, traffic, last-seen, ping badge and **Test connection** card, refreshed every 10 seconds.
@@ -147,6 +148,8 @@ Domains marked as proxied resolve to your server. The device opens TLS to the se
 - **Whitelist mode by default.** Unknown source addresses are refused. Public Mode is an explicit switch, and a server-wide resolver allowlist can serve anonymous ranges.
 - **Traffic metering** through the relay, persisted every 30 seconds, with quota and expiry enforcement.
 - **Registration secret** lets a subscriber rebind their IP without an admin. The provisioning card gives you a copy-ready subscription link for Telegram or your own bot.
+- **Subscription QR:** the roster and the user card render the `/sub/<token>` link as a server-side SVG. The registration secret is opt-in, so the default QR is read-only.
+- **Pair a phone:** a one-time, two-minute ticket signs the Android app in without exposing the password or API key. The QR is single-use and is revoked by a credential change.
 - **A private portal** at `https://your-server/sub/<token>`: Status (account, detected IP, traffic, quota, reset and expiry), Connect (every registered address plus DNS, DoH, DoT, DoQ and DoH3 endpoints) and Guide (complete setup steps for PlayStation, Xbox, Switch, Windows, iOS/macOS, Android and routers, using that subscription's live values).
 - **Make it yours.** Use a separate portal domain and custom CSS; the Android app keeps saved subscriptions with one-tap reopen and **Switch to Admin**.
 
@@ -166,7 +169,7 @@ The optional 90-day aggregate store answers "what did this server see last week?
 
 ### The Android app
 
-The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.22.0`) and is side-loaded; it is not on Play.
+The Android app is a native companion with the same control surface as the panel, plus the subscriber client area. It has its own version line (`android-v5.24.0`) and is side-loaded; it is not on Play.
 
 - **Admin parity:** dashboard, Domains and wildcards, Users and quotas, Live Log, System Log, Egress Options, upstream resolvers and policies, encrypted transports, DNSSEC, proxy leak protection, IPv6, traffic history, ad blocking, **Filtering Profiles**, relay agents, **DNS Rules (Custom Blocklist and DNS Rewrites)** under Settings, diagnostics, certificates, settings and server switching.
 - **Filtering profiles on Android:** a dedicated Settings page with profile editing, blocklist/preset picks, uploaded allowlists, allowlist-only mode, account assignment and per-device overrides.
@@ -248,7 +251,7 @@ The subscriber portal is a private link with the account status, every DNS endpo
 You need a Linux server (1 vCPU / 1 GB is enough for personal use), root access, and one hostname whose **A record points at the server**. The panel is HTTPS-only and obtains its own Let's Encrypt certificate, so the domain is not optional for a normal install.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.22.0/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.24.0/scripts/install.sh | sudo bash
 ```
 
 The installer sets up the service, firewall, certificate, admin password and a random panel port/path, then prints the login URL. Open it, sign in, and point a device at the server's IP on port 53 (UDP and TCP).
@@ -288,7 +291,7 @@ dig @YOUR_SERVER_IP example.com A
 
 **Relay agent (optional)**
 
-An agent needs a public IPv4, inbound TCP **80/443**, outbound HTTPS to the hub, and no domain or certificate. It is Linux amd64/arm64. The hub keeps all other requirements. Full manual: [docs/AGENT.md](docs/AGENT.md).
+An agent needs a public IPv4, inbound TCP **80/443**, inbound **UDP 443** for the QUIC fast-fail guard, outbound HTTPS to the hub, and no domain or certificate. It is Linux amd64/arm64. The hub keeps all other requirements. Full manual: [docs/AGENT.md](docs/AGENT.md).
 
 ## Installation
 
@@ -297,7 +300,7 @@ An agent needs a public IPv4, inbound TCP **80/443**, outbound HTTPS to the hub,
 Interactive (a terminal is present, so the first-run wizard runs before the service starts):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.22.0/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/digitrob/DigitDNS/v5.24.0/scripts/install.sh | sudo bash
 ```
 
 The wizard asks for the administrator account, the panel port and exposure, and the upstream resolvers. Nothing is written until you confirm the review screen.
@@ -431,7 +434,7 @@ docker run ... ghcr.io/digitrob/digitdns:latest \
 | Tag | Meaning |
 | :--- | :--- |
 | `latest` | Latest stable release |
-| `5.22.0` | Current release |
+| `5.24.0` | Current release |
 | `edge` | Nightly build from `main` — not for production |
 
 Every release also has its own immutable `vX.Y.Z` tag. See the [releases page](https://github.com/digitrob/DigitDNS/releases) for the full list.
@@ -458,7 +461,7 @@ Release binaries are Linux amd64 and arm64. Checksums are published as `checksum
 
 ```bash
 curl -fsSL -o digitdns \
-  https://github.com/digitrob/DigitDNS/releases/download/v5.22.0/digitdns-linux-amd64
+  https://github.com/digitrob/DigitDNS/releases/download/v5.24.0/digitdns-linux-amd64
 chmod +x digitdns
 sudo install -m 0755 digitdns /opt/digitdns/digitdns
 ```
@@ -510,7 +513,7 @@ The companion APKs are attached to every release. See [The Android app](#the-and
 
 ### 6. Relay agent (optional)
 
-An agent is a second, much smaller process on a public IPv4 in the country you want to exit from. It needs no domain, certificate, database or panel; only outbound HTTPS to the hub and inbound TCP **80/443** for relayed traffic.
+An agent is a second, much smaller process on a public IPv4 in the country you want to exit from. It needs no domain, certificate, database or panel; only outbound HTTPS to the hub and inbound TCP **80/443** plus inbound **UDP 443** (QUIC fast-fail) for relayed traffic.
 
 1. On the hub open **Egress Options → Relay Agents → Add agent**, choose the country, and copy the key shown after saving.
 2. Run the container on the agent VPS:
@@ -526,7 +529,7 @@ docker run -d --name digitdns-agent --network host --restart unless-stopped \
   -state /data/agent-state.json
 ```
 
-Host networking is required: the agent must see the real client address and bind 80/443 without port remapping. The `-hub` value is the same panel origin you use in a browser, including the hidden admin path.
+Host networking is required: the agent must see the real client address and bind 80/443 (plus UDP 443) without port remapping. The `-hub` value is the same panel origin you use in a browser, including the hidden admin path.
 
 3. Back on the hub, wait for the card to show **online**, press **Test connection**, then assign domains or a service default to the agent.
 
@@ -670,7 +673,7 @@ Enabled lists are pinned under **ACTIVE** at the top; the catalogue stays below.
 
 1. On the hub, open **Egress Options → Relay Agents → Add agent**, choose the country and copy the one-time key.
 2. On the agent VPS, run the `docker run` command above with that key and the hub URL including the admin path.
-3. Open TCP 80/443 on the agent and allow outbound HTTPS to the hub. No inbound admin port and no certificate are needed.
+3. Open TCP 80/443 and UDP 443 on the agent and allow outbound HTTPS to the hub. No inbound admin port and no certificate are needed.
 4. Wait for **online**, press **Test connection**, then assign domains or a service default.
 5. Rotate the key from the card if it is ever exposed; update the agent and restart it.
 
@@ -736,14 +739,14 @@ The panel's **System Log** shows the same daemon tail with copy and export.
 | Blank page or 404 at the hostname | You need the full hidden URL with the panel port and admin path |
 | Certificate issuance fails | A record points at this server; port 80 is open; Let's Encrypt rate limits |
 | `dig` times out | Port 53 UDP/TCP open in the firewall; the service is running |
-| DNS works but sites do not | Ports 80/443 must be reachable for the relay |
+| DNS works but sites do not | Ports 80/443 (TCP) and 443 (UDP for QUIC fast-fail) must be reachable for the relay |
 | Subscriber shows "not registered" | Their current public IP differs; register it with the secret |
 | Phone cannot use Private DNS | Use the hostname, not an IP; it needs a valid DoT certificate |
 | Locked out of the panel | Run `digitdns` over SSH → **Emergency admin reset** |
 | `master.key` lost | The database is unrecoverable; restore a backup |
 | Agent card says offline | Check its heartbeat: outbound HTTPS to the hub, the key, and the hub URL including the admin path |
 | Agent says empty host allowlist | No active proxied domain or service resolves to it; assign one and wait for the catalogue sync |
-| Agent test connection fails | The advertised relay port is not reachable: open TCP 80/443 and check the agent is binding `:80,:443` |
+| Agent test connection fails | The advertised relay port is not reachable: open TCP 80/443 and check the agent is binding `:80,:443`. Also open UDP 443 for the QUIC fast-fail guard. |
 | Agent card cannot copy the key | The key predates encrypted storage; use **Rotate key**, then copy the new one |
 
 ### Uninstall

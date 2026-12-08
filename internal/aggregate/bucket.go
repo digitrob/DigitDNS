@@ -419,7 +419,7 @@ func normalizeKey(s string) string {
 
 // isReverseDNSName reports whether name belongs to the IPv4 or IPv6 reverse DNS
 // tree. PTR lookups are infrastructure chatter — a busy resolver can produce
-// thousands of 77.90.63.9.in-addr.arpa names — and they bury the domains an
+// thousands of 192.0.2.12.in-addr.arpa names — and they bury the domains an
 // operator actually wants to see. They still count toward Queries and ByQType;
 // only the ranked domain tables skip them.
 func isReverseDNSName(name string) bool {

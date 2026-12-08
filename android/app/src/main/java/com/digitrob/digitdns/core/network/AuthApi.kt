@@ -18,6 +18,10 @@ interface AuthApi {
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
+    /** `POST /auth/pair/exchange` — consumes a one-time phone-pairing ticket. */
+    @POST("auth/pair/exchange")
+    suspend fun pairExchange(@Body request: PairExchangeRequest): PairExchangeResponse
+
     /** `POST /auth/logout` — revokes the presented session. */
     @POST("auth/logout")
     suspend fun logout(): LogoutResponse
@@ -51,6 +55,20 @@ data class LoginResponse(
     @SerialName("is_default_password") val isDefaultPassword: Boolean = false,
     /** Idle window in seconds; the session lapses if unused for this long. */
     @SerialName("expires_in") val expiresIn: Int = 0,
+)
+
+@Serializable
+data class PairExchangeRequest(
+    val ticket: String,
+    val device: String = "",
+)
+
+@Serializable
+data class PairExchangeResponse(
+    val token: String = "",
+    val origin: String = "",
+    @SerialName("admin_path") val adminPath: String = "",
+    val username: String = "",
 )
 
 @Serializable

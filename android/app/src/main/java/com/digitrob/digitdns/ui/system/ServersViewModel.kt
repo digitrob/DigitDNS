@@ -42,10 +42,15 @@ data class ServerEdit(
  * no credential mode and no probe — so it stays a distinct row type.
  */
 data class SubscriptionRow(
+    val id: String,
     val label: String,
     val authority: String,
     val maskedUrl: String,
-    /** null while probing, or when the status cannot be verified. */
+    /** Saved profiles survive a relaunch; session-only ones do not. */
+    val saved: Boolean,
+    /** True for the profile the subscriber surface currently opens. */
+    val isCurrent: Boolean,
+    /** null while probing, or when the account status cannot be verified. */
     val isActive: Boolean? = null,
 )
 
@@ -76,8 +81,8 @@ sealed interface ServerSwitchOutcome {
 /** What the Servers view shows, and whether a switch or removal is in flight. */
 data class ServersUiState(
     val servers: List<ServerRow> = emptyList(),
-    /** The subscriber session on this device, if one was opened. */
-    val subscription: SubscriptionRow? = null,
+    /** Every user subscription saved on this device, in add order. */
+    val subscriptions: List<SubscriptionRow> = emptyList(),
     /** Set when "Open" was pressed; the host navigates and consumes it. */
     val openSubscriber: Boolean = false,
     val isBusy: Boolean = false,
@@ -134,14 +139,17 @@ class ServersViewModel @Inject constructor(
         probeJob?.cancel()
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = userInitiated && it.servers.isNotEmpty()) }
-            val link = subscriberSession.currentLink()
-            val subscription = link?.let {
+            val profiles = subscriberSession.profiles.value
+            val activeProfileId = subscriberSession.activeId.value
+            val subscriptions = profiles.map { profile ->
                 SubscriptionRow(
-                    // The portal's account name arrives after the link is adopted;
-                    // until then the host is an honest stand-in.
-                    label = subscriberSession.currentLabel().ifBlank { it.host },
-                    authority = it.authority,
-                    maskedUrl = it.maskedPortalUrl,
+                    id = profile.id,
+                    // Operator name, then the portal's account name, then the host.
+                    label = profile.displayLabel,
+                    authority = profile.link.authority,
+                    maskedUrl = profile.link.maskedPortalUrl,
+                    saved = profile.saved,
+                    isCurrent = profile.id == activeProfileId,
                 )
             }
             val servers = try {
@@ -149,7 +157,7 @@ class ServersViewModel @Inject constructor(
                 val loaded = authRepository.listServers()
                 _state.update {
                     it.copy(
-                        subscription = subscription,
+                        subscriptions = subscriptions,
                         servers = loaded.map { c ->
                             ServerRow(
                                 id = c.id,
@@ -173,18 +181,22 @@ class ServersViewModel @Inject constructor(
                 val results = servers.map { connection ->
                     async { connection.id to authRepository.probeServer(connection) }
                 }.awaitAll().toMap()
-                // The subscription's own status is a second, independent probe: it
+                // Each subscription's own status is a second, independent probe: it
                 // answers over the portal origin, not the admin session, and may
                 // require a certificate trust the popup cannot ask for. An
                 // unverifiable answer stays null (muted dot) rather than claiming
                 // the account is down.
-                val subscriptionActive = probeSubscription(link)
+                val subscriptionResults = profiles.map { profile ->
+                    async { profile.id to probeSubscription(profile.link) }
+                }.awaitAll().toMap()
                 _state.update { state ->
                     state.copy(
                         servers = state.servers.map { row ->
                             row.copy(isOnline = results[row.id])
                         },
-                        subscription = state.subscription?.copy(isActive = subscriptionActive),
+                        subscriptions = state.subscriptions.map { row ->
+                            row.copy(isActive = subscriptionResults[row.id])
+                        },
                     )
                 }
             }
@@ -208,6 +220,12 @@ class ServersViewModel @Inject constructor(
         _state.update { it.copy(isBusy = true, busyId = id, error = null, switchOutcome = null) }
         viewModelScope.launch {
             val result = authRepository.switchToServer(id)
+            if (result is ServerSwitchResult.Ready) {
+                // An admin switch leaves the subscriber surface: the user roster is
+                // a separate list, and the next subscription tap sets the mode back.
+                appPreferences.setAppMode(AppMode.ADMIN)
+                appPreferences.setSubscriberActive(false)
+            }
             _state.update {
                 it.copy(
                     isBusy = false,
@@ -228,11 +246,11 @@ class ServersViewModel @Inject constructor(
     fun consumeSwitchOutcome() = _state.update { it.copy(switchOutcome = null) }
 
     /**
-     * Open the subscriber surface. The admin session stays saved and active, so the
-     * way back is a mode change, not a login.
+     * Open one subscription. The admin session stays saved and active, so the way
+     * back is a mode change, not a login.
      */
-    fun openSubscriber() {
-        if (_state.value.subscription == null) return
+    fun openSubscriber(id: String) {
+        if (!subscriberSession.switchTo(id)) return
         viewModelScope.launch {
             appPreferences.setAppMode(AppMode.SUBSCRIBER)
             appPreferences.setSubscriberActive(true)
@@ -242,12 +260,22 @@ class ServersViewModel @Inject constructor(
 
     fun consumeOpenSubscriber() = _state.update { it.copy(openSubscriber = false) }
 
-    /** Forget the saved subscription, its secret and this host's certificate pin. */
-    fun removeSubscriber() {
+    /** Rename one subscription in this device's roster. Display-only. */
+    fun renameSubscriber(id: String, label: String) {
         viewModelScope.launch {
-            subscriberSession.forget()
-            appPreferences.setSubscriberActive(false)
-            appPreferences.setAppMode(AppMode.ADMIN)
+            subscriberSession.rename(id, label)
+            refresh()
+        }
+    }
+
+    /** Forget one subscription; the others, and every admin server, stay saved. */
+    fun removeSubscriber(id: String) {
+        viewModelScope.launch {
+            subscriberSession.remove(id)
+            if (subscriberSession.currentLink() == null) {
+                appPreferences.setSubscriberActive(false)
+                appPreferences.setAppMode(AppMode.ADMIN)
+            }
             refresh()
         }
     }

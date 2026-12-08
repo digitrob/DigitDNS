@@ -200,6 +200,12 @@ var featherInterpSources = map[string]struct {
 		},
 		why: "both names are literals after the ternary inside the expression",
 	},
+	"clientDetailSecretVisible ? 'eye-off' : 'eye'": {
+		names: func(_ *testing.T, _, expr string) []string {
+			return values(featherJSLiteralRe, expr)
+		},
+		why: "the secret reveal toggle picks between two literal eye glyphs",
+	},
 }
 
 // TestEveryFeatherIconNameIsOneTheBundleCanRender sweeps both assets and resolves every name,

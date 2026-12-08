@@ -46,6 +46,7 @@ func main() {
 		httpsPort    = flag.Int("port", 0, "TLS port dialled on the far side (default 443)")
 		httpPort     = flag.Int("http-port", 0, "plain HTTP port dialled on the far side (default 80)")
 		allowPrivate = flag.Bool("allow-private", false, "relay to private addresses too - TESTING ONLY")
+		quicReject   = flag.Bool("quic-reject", true, "answer HTTP/3/QUIC attempts on UDP with a fast-fail Version Negotiation so clients retry over TCP")
 		writeDefault = flag.String("write-config", "", "write the effective config to this path and exit")
 		hubURL       = flag.String("hub", "", "control plane base URL, e.g. https://hub.example:8080")
 		token        = flag.String("token", "", "one-time enrolment token (first run only)")
@@ -68,6 +69,13 @@ func main() {
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("[agent] %v", err)
+	}
+	if cfg.QUICReject == nil {
+		enabled := true
+		cfg.QUICReject = &enabled
+	}
+	if flagWasSet("quic-reject") {
+		cfg.QUICReject = quicReject
 	}
 
 	if *listen != "" {
@@ -306,9 +314,9 @@ func main() {
 	if cfg.IPv6Enabled {
 		displayIPv6 = orDash(cfg.PublicIPv6)
 	}
-	log.Printf("[agent] %s · country %s · IPv6 %s · public IPv6 %s · listening %s · dialling http :%d / https :%d",
+	log.Printf("[agent] %s · country %s · IPv6 %s · public IPv6 %s · QUIC guard %s · listening %s · dialling http :%d / https :%d",
 		version.Display(), orDash(cfg.Country), onOff(cfg.IPv6Enabled),
-		displayIPv6, cfg.Listen, cfg.HTTPPort, cfg.HTTPSPort)
+		displayIPv6, onOff(cfg.QUICRejectEnabled()), cfg.Listen, cfg.HTTPPort, cfg.HTTPSPort)
 	log.Printf("[agent] %d hosts allowed · %d client entries · private guard %s",
 		srv.Allowlist().Len(), srv.ClientList().Len(), guardState(cfg.AllowPrivate))
 	if srv.Allowlist().Len() == 0 {
@@ -461,11 +469,15 @@ func main() {
 					publicIPv6 = cfg.PublicIPv6
 				}
 				active, total, _, _ := srv.Stats()
+				quicRejected, quicIgnored, quicLimited := srv.QUICStats()
 				relayStats := agent.RelayStats{
-					Active:     active,
-					Total:      uint64(total),
-					Refused:    uint64(srv.ActionableRefused()),
-					Unreadable: uint64(srv.KnownUnreadable()),
+					Active:       active,
+					Total:        uint64(total),
+					Refused:      uint64(srv.ActionableRefused()),
+					Unreadable:   uint64(srv.KnownUnreadable()),
+					QUICRejected: quicRejected,
+					QUICIgnored:  quicIgnored,
+					QUICLimited:  quicLimited,
 				}
 				worst := 0
 				for i, h := range hubs {
@@ -679,6 +691,20 @@ func logSummary(srv *agent.Server) {
 	for _, h := range srv.Counters().Snapshot() {
 		log.Printf("[agent]   %-40s %s", h.Host, humanBytes(h.Bytes))
 	}
+}
+
+// flagWasSet reports whether the operator named this flag explicitly. The
+// config file is authoritative when a flag is left at its default; without this
+// check a stored "quic_reject": false would be overwritten by the flag's true
+// default on every restart.
+func flagWasSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 func loadConfig(path string) (agent.Config, error) {

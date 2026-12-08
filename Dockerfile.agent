@@ -35,6 +35,11 @@ COPY --from=builder /out/digitdns-agent /usr/local/bin/digitdns-agent
 # address and bind 80/443. The agent runs as root in the container for the same
 # reason the hub does — binding privileged ports inside a host-network container
 # otherwise needs an extra capability the operator has to remember.
+#
+# UDP/443 is the QUIC fast-fail guard: clients that cached an h3 Alt-Svc hint
+# send their first QUIC Initial here and are told to retry over TCP at once.
+EXPOSE 80/tcp 443/tcp 443/udp
+
 VOLUME ["/data"]
 
 ENTRYPOINT ["/usr/local/bin/digitdns-agent"]

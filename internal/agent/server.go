@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,6 +86,19 @@ type Config struct {
 	// IPv4 listeners, skips IPv6 detection and reports no IPv6 in its heartbeat.
 	// The hub per-agent switch and the global Proxy IPv6 switch both feed this.
 	IPv6Enabled bool `json:"ipv6_enabled"`
+
+	// QUICReject answers HTTP/3 attempts on UDP with a Version Negotiation
+	// packet, so a client with a cached Alt-Svc/h3 hint falls back to TCP at
+	// once. Nil means enabled: an older config or an upgraded agent keeps the
+	// guard on without an operator action. A pointer is the explicit opt-out for
+	// an agent that really runs HTTP/3 on the same UDP port.
+	QUICReject *bool `json:"quic_reject,omitempty"`
+}
+
+// QUICRejectEnabled reports whether the agent should bind the UDP fast-fail
+// guard. Absent configuration is the recommended, enabled default.
+func (c Config) QUICRejectEnabled() bool {
+	return c.QUICReject == nil || *c.QUICReject
 }
 
 // Server is the agent relay.
@@ -96,9 +110,15 @@ type Server struct {
 
 	listeners []net.Listener
 	// listenersMu guards rebinding the relay between IPv4-only and dual-stack
-	// when the hub changes the effective IPv6 policy.
+	// when the hub changes the effective IPv6 policy. It also guards the QUIC
+	// fast-fail socket, which is rebuilt with the listeners.
 	listenersMu sync.Mutex
 	ipv6Enabled bool
+	// quic is the UDP companion to the HTTPS listener. Clients that learned h3
+	// from a cached Alt-Svc or an HTTPS record send QUIC here; the guard answers
+	// with a Version Negotiation packet so they retry over TCP immediately.
+	quic     *proxy.QUICRejector
+	quicConn *net.UDPConn
 	// mu guards the two allowlists, which a sync may replace while connections
 	// are in flight.
 	mu      sync.RWMutex
@@ -266,6 +286,7 @@ func (s *Server) bindListenersLocked(enabled bool) error {
 		s.listeners = append(s.listeners, ln)
 		go s.acceptLoop(ln)
 	}
+	s.startQUICLocked(enabled)
 	s.ipv6Enabled = enabled
 	return nil
 }
@@ -312,6 +333,7 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) closeListenersLocked() error {
+	s.stopQUICLocked()
 	var first error
 	for _, ln := range s.listeners {
 		if err := ln.Close(); err != nil && first == nil {
@@ -320,6 +342,98 @@ func (s *Server) closeListenersLocked() error {
 	}
 	s.listeners = nil
 	return first
+}
+
+// startQUICLocked binds the UDP fast-fail guard next to the TLS listener. A
+// bind failure is a warning, never fatal: the TCP relay still works, and a
+// client with no cached h3 hint is unaffected. The address is taken from the
+// listen list so a test agent on an ephemeral port can bind its own guard and a
+// production agent on :443 gets :443.
+func (s *Server) startQUICLocked(ipv6 bool) {
+	if !s.cfg.QUICRejectEnabled() {
+		return
+	}
+	host, port, ok := quicListenAddress(s.cfg.Listen, ipv6)
+	if !ok {
+		return
+	}
+	var (
+		conn *net.UDPConn
+		err  error
+	)
+	if ipv6 {
+		conn, err = proxy.ListenQUICRejector(host, port)
+	} else {
+		conn, err = proxy.ListenQUICRejector4(host, port)
+	}
+	if err != nil {
+		log.Printf("[agent] Warning: QUIC fast-fail guard could not bind UDP %d: %v (QUIC clients will wait for their own timeout)", port, err)
+		return
+	}
+	s.quicConn = conn
+	s.quic = proxy.NewQUICRejector(conn)
+	log.Printf("[agent] QUIC fast-fail guard listening on UDP %s", conn.LocalAddr())
+	go s.quic.Run(context.Background())
+}
+
+func (s *Server) stopQUICLocked() {
+	if s.quicConn != nil {
+		_ = s.quicConn.Close()
+		s.quicConn = nil
+	}
+	s.quic = nil
+}
+
+// QUICStats reports the fast-fail guard counters. They are zero when the guard
+// is disabled or its bind failed.
+func (s *Server) QUICStats() (rejected, ignored, limited uint64) {
+	s.listenersMu.Lock()
+	defer s.listenersMu.Unlock()
+	if s.quic == nil {
+		return 0, 0, 0
+	}
+	return s.quic.Stats()
+}
+
+// quicListenAddress picks the local port the guard should share with the TLS
+// relay. Port 443 is the browser default and wins when present; otherwise the
+// first configured listener is used, which keeps custom and test agents working.
+func quicListenAddress(listen string, ipv6 bool) (host string, port int, ok bool) {
+	addrs := listenAddresses(listen, ipv6)
+	if len(addrs) == 0 {
+		return "", 0, false
+	}
+	chosen := addrs[0]
+	custom := ""
+	for _, addr := range addrs {
+		_, p, err := net.SplitHostPort(addr)
+		if err != nil {
+			continue
+		}
+		if p == "443" {
+			chosen = addr
+			break
+		}
+		// No 443 in the list: a custom TLS port is a better guess than the
+		// plain-HTTP listener, which is almost always 80.
+		if custom == "" && p != "80" {
+			custom = addr
+		}
+	}
+	if custom != "" {
+		if _, p, err := net.SplitHostPort(chosen); err != nil || p == "80" {
+			chosen = custom
+		}
+	}
+	h, p, err := net.SplitHostPort(chosen)
+	if err != nil {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 65535 {
+		return "", 0, false
+	}
+	return h, n, true
 }
 
 // refusalLog throttles the refusal lines that a public agent attracts. A

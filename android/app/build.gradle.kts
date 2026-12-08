@@ -14,8 +14,8 @@ plugins {
 // The app carries its own version, independent of the server's v3.2.x line: a
 // panel release and an app release are different products on different cadences,
 // and tying them would make every server patch look like an app release.
-val appVersionName: String = "5.23.0"
-val appVersionCode: Int = 622
+val appVersionName: String = "5.24.0"
+val appVersionCode: Int = 623
 
 android {
     namespace = "com.digitrob.digitdns"
@@ -191,6 +191,7 @@ dependencies {
     implementation(libs.vico.compose.m3)
     implementation(libs.accompanist.permissions)
     implementation(libs.zxing.core)
+    implementation(libs.zxing.embedded)
     implementation(libs.coil.compose)
     implementation(libs.coil.svg)
 

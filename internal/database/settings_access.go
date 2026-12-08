@@ -98,23 +98,41 @@ type MutableSettings struct {
 	HideLANReverseLogs bool
 }
 
+// Dashboard session idle-window bounds. The panel contract used to default to
+// 15 minutes, which signed a home computer out between tasks; a full day is
+// long enough to be invisible while still bounding an unattended tab, and the
+// absolute lifetime in cmd/digitdns (7 days) keeps a stolen token finite.
+const (
+	DefaultSessionIdleMinutes = 1440
+	MinSessionIdleMinutes     = 5
+	MaxSessionIdleMinutes     = 1440
+)
+
+// NormalizeSessionIdleMinutes applies the panel's clamping rules to a stored
+// idle window. Zero means "not configured" and takes the default. It is shared
+// by the settings accessor, the settings response and the save handler so all
+// three report the same number.
+func NormalizeSessionIdleMinutes(mins int) int {
+	if mins == 0 {
+		return DefaultSessionIdleMinutes
+	}
+	if mins < MinSessionIdleMinutes {
+		return MinSessionIdleMinutes
+	}
+	if mins > MaxSessionIdleMinutes {
+		return MaxSessionIdleMinutes
+	}
+	return mins
+}
+
 // GetSessionIdleMinutes returns the configured dashboard idle window in
-// minutes, clamped into [5, 1440]; 0 (not configured) keeps the 15-minute
-// default the panel contract names.
+// minutes, clamped into [5, 1440]; 0 (not configured) keeps the 24-hour
+// default.
 func (s *ServerSettings) GetSessionIdleMinutes() int {
 	s.mu.RLock()
 	mins := s.SessionIdleMinutes
 	s.mu.RUnlock()
-	if mins == 0 {
-		return 15
-	}
-	if mins < 5 {
-		return 5
-	}
-	if mins > 1440 {
-		return 1440
-	}
-	return mins
+	return NormalizeSessionIdleMinutes(mins)
 }
 
 // GetAPIKey returns the master REST key in force, or "" if settings are missing.

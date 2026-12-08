@@ -35,12 +35,12 @@ class ClientLinksTest {
     @Test
     fun subscriptionOriginTrailingSlashDoesNotDoubleThePath() {
         assertEquals(
-            "https://dns.example.com:37586/sub/token-1",
-            ClientLinks.subscriptionLink("https://dns.example.com:37586/", client),
+            "https://dns.example.com:8443/sub/token-1",
+            ClientLinks.subscriptionLink("https://dns.example.com:8443/", client),
         )
         assertEquals(
-            "https://dns.example.com:37586/ip/token-1",
-            ClientLinks.registrationEndpoint("https://dns.example.com:37586", client),
+            "https://dns.example.com:8443/ip/token-1",
+            ClientLinks.registrationEndpoint("https://dns.example.com:8443", client),
         )
     }
 
@@ -65,25 +65,25 @@ class ClientLinksTest {
     fun botCardCarriesTheFieldsTheSubscriberActsOn() {
         val message = ClientLinks.telegramBotCard(
             client = client,
-            origin = "https://dns.example.com:37586",
-            dnsAddress = "77.90.63.9",
+            origin = "https://dns.example.com:8443",
+            dnsAddress = "192.0.2.12",
             expiresLabel = "Lifetime (No Expiry)",
         )
 
         assertTrue(message.contains("Client ID : client-1"))
         assertTrue(message.contains("Plan expires : Lifetime (No Expiry)"))
-        assertTrue(message.contains("https://dns.example.com:37586/sub/token-1"))
-        assertTrue(message.contains("Primary : 77.90.63.9"))
+        assertTrue(message.contains("https://dns.example.com:8443/sub/token-1"))
+        assertTrue(message.contains("Primary : 192.0.2.12"))
         assertTrue(message.contains("Secondary : 1.1.1.1"))
         assertTrue(message.contains("secret-1"))
-        assertTrue(message.contains("https://dns.example.com:37586/ip/token-1"))
+        assertTrue(message.contains("https://dns.example.com:8443/ip/token-1"))
     }
 
     @Test
     fun botCardExplainsMissingSecretInsteadOfPrintingBlank() {
         val message = ClientLinks.telegramBotCard(
             client = client.copy(registerSecret = ""),
-            origin = "https://dns.example.com:37586",
+            origin = "https://dns.example.com:8443",
             dnsAddress = "",
             expiresLabel = "Lifetime (No Expiry)",
         )

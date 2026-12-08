@@ -83,21 +83,30 @@ func TestLoginDocumentHasAccessibleHeadingAndEmbeddedFavicon(t *testing.T) {
 	}
 }
 
-// TestLoginDocumentsOfferRememberMe: both sign-in surfaces must carry the tick and
-// read the same storage key, or a login remembered on the standalone page would
-// not come back in the dashboard's own overlay.
+// TestLoginDocumentsOfferRememberMe: the standalone page owns the only real
+// sign-in form. "Keep me signed in" asks the server for a longer session; it
+// must never store the password, and the dashboard must not retain the retired
+// plaintext pair either.
 func TestLoginDocumentsOfferRememberMe(t *testing.T) {
-	for _, name := range []string{"login.html", "index.html"} {
-		doc := readAsset(t, name)
-		if !strings.Contains(doc, `id="login-remember"`) {
-			t.Errorf("%s has no remember-me tick", name)
-		}
+	doc := readAsset(t, "login.html")
+	if !strings.Contains(doc, `id="login-remember"`) {
+		t.Error("login.html has no keep-me-signed-in tick")
 	}
-	for _, name := range []string{"login.html", "js/app.js"} {
-		doc := readAsset(t, name)
-		if !strings.Contains(doc, "digitdns_remember") {
-			t.Errorf("%s does not read the digitdns_remember key", name)
-		}
+	if !strings.Contains(doc, "remember: !!(rememberBox") {
+		t.Error("login.html does not send the remember flag to the server")
+	}
+	if strings.Contains(doc, "setItem('digitdns_remember'") {
+		t.Error("login.html still writes the retired plaintext password pair")
+	}
+	if strings.Contains(doc, "saved.p") {
+		t.Error("login.html still prefills a stored password")
+	}
+	if !strings.Contains(doc, "digitdns_last_user") {
+		t.Error("login.html no longer remembers the username for prefill")
+	}
+	app := readAsset(t, "js/app.js")
+	if strings.Contains(app, "digitdns_remember") {
+		t.Error("js/app.js still references the retired plaintext password key")
 	}
 }
 

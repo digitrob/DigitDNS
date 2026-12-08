@@ -41,10 +41,25 @@ class SecretStore @Inject constructor(
         // The subscriber portal link is a read credential too (its path carries the
         // token), so it lives here beside the operator's session rather than in a
         // plain preference file. The registration secret is the write credential.
+        //
+        // A device can be signed in to several subscriptions (one account per saved
+        // install, or several accounts on one install), so the credential fields are
+        // keyed by a stable profile id. The id list and the active id are locators,
+        // not secrets, but keeping them in the same synchronous store lets
+        // SubscriberSession load its roster before the first frame.
+        const val SUBSCRIBER_IDS = "subscriber_ids"
+        const val SUBSCRIBER_ACTIVE_ID = "subscriber_active_id"
+        const val SUBSCRIBER_LINK_PREFIX = "subscriber_link_"
+        const val SUBSCRIBER_SECRET_PREFIX = "subscriber_secret_"
+        const val SUBSCRIBER_LABEL_PREFIX = "subscriber_label_"
+        // An operator-chosen display name, kept separately from the portal's
+        // account name so a status refresh cannot overwrite it.
+        const val SUBSCRIBER_CUSTOM_LABEL_PREFIX = "subscriber_custom_label_"
+
+        // Legacy single-subscription keys, migrated under a generated id on first
+        // launch so an existing install keeps its session.
         const val SUBSCRIBER_LINK = "subscriber_link"
         const val SUBSCRIBER_SECRET = "subscriber_secret"
-        // The account name the portal reports, kept beside the link so the saved
-        // subscription reads as a name rather than a hostname in the server list.
         const val SUBSCRIBER_LABEL = "subscriber_label"
 
         // Legacy single-connection keys, read once so an existing install keeps its
@@ -107,26 +122,106 @@ class SecretStore @Inject constructor(
         }?.apply()
     }
 
-    fun subscriberLink(): String? = prefs?.getString(Keys.SUBSCRIBER_LINK, null)
+    /** The saved subscription profiles, in add order. */
+    fun subscriberProfileIDs(): List<String> =
+        prefs?.getString(Keys.SUBSCRIBER_IDS, null)
+            ?.split('\n')
+            ?.map(String::trim)
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
 
-    fun setSubscriberLink(link: String?) = put(Keys.SUBSCRIBER_LINK, link)
+    fun setSubscriberProfileIDs(ids: List<String>) {
+        val value = ids.joinToString("\n")
+        put(Keys.SUBSCRIBER_IDS, value.ifBlank { null })
+    }
 
-    fun subscriberSecret(): String? = prefs?.getString(Keys.SUBSCRIBER_SECRET, null)
+    fun activeSubscriberID(): String? = prefs?.getString(Keys.SUBSCRIBER_ACTIVE_ID, null)
 
-    fun setSubscriberSecret(secret: String?) = put(Keys.SUBSCRIBER_SECRET, secret)
+    fun setActiveSubscriberID(id: String?) = put(Keys.SUBSCRIBER_ACTIVE_ID, id)
 
-    fun subscriberLabel(): String? = prefs?.getString(Keys.SUBSCRIBER_LABEL, null)
+    fun subscriberLink(id: String): String? =
+        prefs?.getString(Keys.SUBSCRIBER_LINK_PREFIX + id, null)
 
-    fun setSubscriberLabel(label: String?) = put(Keys.SUBSCRIBER_LABEL, label)
+    fun setSubscriberLink(id: String, link: String?) =
+        put(Keys.SUBSCRIBER_LINK_PREFIX + id, link)
 
-    /** Forget the saved subscription link, its secret, and this host's certificate pin. */
-    fun clearSubscriber(host: String? = null) {
+    fun subscriberSecret(id: String): String? =
+        prefs?.getString(Keys.SUBSCRIBER_SECRET_PREFIX + id, null)
+
+    fun setSubscriberSecret(id: String, secret: String?) =
+        put(Keys.SUBSCRIBER_SECRET_PREFIX + id, secret)
+
+    fun subscriberLabel(id: String): String? =
+        prefs?.getString(Keys.SUBSCRIBER_LABEL_PREFIX + id, null)
+
+    fun setSubscriberLabel(id: String, label: String?) =
+        put(Keys.SUBSCRIBER_LABEL_PREFIX + id, label)
+
+    fun subscriberCustomLabel(id: String): String? =
+        prefs?.getString(Keys.SUBSCRIBER_CUSTOM_LABEL_PREFIX + id, null)
+
+    fun setSubscriberCustomLabel(id: String, label: String?) =
+        put(Keys.SUBSCRIBER_CUSTOM_LABEL_PREFIX + id, label)
+
+    /** Forget one profile's link, secret and labels. The host pin is shared by
+     * every account on that host, so it is deliberately left in place. */
+    fun clearSubscriberProfile(id: String) {
         prefs?.edit()?.apply {
-            remove(Keys.SUBSCRIBER_LINK)
-            remove(Keys.SUBSCRIBER_SECRET)
-            remove(Keys.SUBSCRIBER_LABEL)
-            if (!host.isNullOrBlank()) remove(Keys.PIN_PREFIX + host)
+            remove(Keys.SUBSCRIBER_LINK_PREFIX + id)
+            remove(Keys.SUBSCRIBER_SECRET_PREFIX + id)
+            remove(Keys.SUBSCRIBER_LABEL_PREFIX + id)
+            remove(Keys.SUBSCRIBER_CUSTOM_LABEL_PREFIX + id)
         }?.apply()
+    }
+
+    /** Sign out of every subscription on this device. Host pins are kept. */
+    fun clearAllSubscriberProfiles() {
+        val store = prefs ?: return
+        val editor = store.edit()
+        store.all.keys
+            .filter {
+                it.startsWith(Keys.SUBSCRIBER_LINK_PREFIX) ||
+                    it.startsWith(Keys.SUBSCRIBER_SECRET_PREFIX) ||
+                    it.startsWith(Keys.SUBSCRIBER_LABEL_PREFIX) ||
+                    it.startsWith(Keys.SUBSCRIBER_CUSTOM_LABEL_PREFIX)
+            }
+            .forEach { editor.remove(it) }
+        editor.remove(Keys.SUBSCRIBER_IDS)
+        editor.remove(Keys.SUBSCRIBER_ACTIVE_ID)
+        editor.remove(Keys.SUBSCRIBER_LINK)
+        editor.remove(Keys.SUBSCRIBER_SECRET)
+        editor.remove(Keys.SUBSCRIBER_LABEL)
+        editor.apply()
+    }
+
+    /**
+     * Carry a pre-multi-subscription install forward. The old single link becomes
+     * the first profile under a generated id, and the legacy keys are removed.
+     * Returns the new id, or null when there was nothing to migrate (or the roster
+     * already exists, in which case the leftover keys are simply dropped).
+     */
+    fun migrateLegacySubscriberIfNeeded(): String? {
+        val store = prefs ?: return null
+        return store.getString(Keys.SUBSCRIBER_LINK, null)?.let { legacyLink ->
+            val migrated = if (subscriberProfileIDs().isEmpty()) {
+                val id = java.util.UUID.randomUUID().toString()
+                setSubscriberLink(id, legacyLink)
+                setSubscriberSecret(id, store.getString(Keys.SUBSCRIBER_SECRET, null))
+                setSubscriberLabel(id, store.getString(Keys.SUBSCRIBER_LABEL, null))
+                setSubscriberProfileIDs(listOf(id))
+                setActiveSubscriberID(id)
+                id
+            } else {
+                // A roster already exists: the legacy keys are a stale duplicate.
+                null
+            }
+            store.edit()
+                .remove(Keys.SUBSCRIBER_LINK)
+                .remove(Keys.SUBSCRIBER_SECRET)
+                .remove(Keys.SUBSCRIBER_LABEL)
+                .apply()
+            migrated
+        }
     }
 
     fun pinnedFingerprint(host: String): String? =

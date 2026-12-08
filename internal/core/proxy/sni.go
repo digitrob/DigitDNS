@@ -170,7 +170,7 @@ type Server struct {
 	listeners      []net.Listener
 	// quic is the fast-fail guard bound to the HTTPS relay's UDP port, and
 	// quicConn is the socket Stop closes to end its read loop.
-	quic     *quicRejector
+	quic     *QUICRejector
 	quicConn *net.UDPConn
 	mu       sync.Mutex
 	cancel   context.CancelFunc
@@ -1334,7 +1334,7 @@ func (s *Server) GuardStatsDetail() GuardStatsDetail {
 	s.mu.Lock()
 	q := s.quic
 	s.mu.Unlock()
-	quicRejected, quicIgnored, quicLimited := q.stats()
+	quicRejected, quicIgnored, quicLimited := q.Stats()
 	return GuardStatsDetail{
 		Refused:         s.refused.Load(),
 		Unreadable:      s.unreadable.Load(),

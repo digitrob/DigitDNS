@@ -174,7 +174,20 @@ let streamPendingDropped = [];
 // streamSort is the live log's order. It lives with the buffer rather than in the
 // render call because pushStreamQuery has to consult it to decide where an arriving
 // row belongs, and the sort control only has to assign it and redraw.
-let streamSort = 'time-desc';
+let streamSort = storedFilter('digitdns_stream_sort', 'time-desc') || 'time-desc';
+
+function storedFilter(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function storeFilter(key, value) {
+  try { localStorage.setItem(key, value == null ? '' : String(value)); } catch (e) { /* storage blocked */ }
+}
 // streamRefreshTimer bounds a manual refresh: the reconnect itself is async and a
 // lost ticket must not leave the button spinning forever.
 let streamRefreshTimer = null;
@@ -663,33 +676,6 @@ document.addEventListener('submit', (e) => {
 // #login-form; binding that stale markup here lets it finish a sign-in instead
 // of stranding the operator. The current document has no such form, so nothing
 // here recreates the second login UI.
-const REMEMBER_KEY = 'digitdns_remember';
-
-function readRememberedLogin() {
-  try {
-    const raw = localStorage.getItem(REMEMBER_KEY);
-    if (!raw) return null;
-    const saved = JSON.parse(raw);
-    if (!saved || typeof saved.u !== 'string' || typeof saved.p !== 'string') return null;
-    return saved;
-  } catch (e) {
-    // A corrupt or unreadable entry is treated as "nothing remembered".
-    return null;
-  }
-}
-
-function saveRememberedLogin(username, password) {
-  try {
-    localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u: username, p: password }));
-  } catch (e) {
-    // Blocked or full storage: the sign-in still worked, only the convenience is lost.
-  }
-}
-
-function forgetRememberedLogin() {
-  try { localStorage.removeItem(REMEMBER_KEY); } catch (e) {}
-}
-
 // Built from a suffix so the current document, which has no login form, never
 // advertises a dead literal lookup to the static ID checks. Only a cached old
 // document supplies the elements this legacy handler reads.
@@ -737,9 +723,6 @@ function bindLegacyLoginForm() {
       const data = await res.json();
       authToken = data.token;
       localStorage.setItem('digitdns_token', authToken);
-      const rememberBox = document.getElementById('login-remember');
-      if (rememberBox && rememberBox.checked) saveRememberedLogin(u, p);
-      else forgetRememberedLogin();
       clearSettingsDirty();
       window.location.reload();
     } catch (err) {
@@ -854,12 +837,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.token) {
           authToken = data.token;
           localStorage.setItem('digitdns_token', authToken);
-        }
-        // A remembered login is only useful while it matches the live credentials;
-        // a rotated password or renamed account would otherwise leave the next
-        // visit prefilled with values that cannot work.
-        if ((newPassword || newUsername) && readRememberedLogin()) {
-          saveRememberedLogin(data.username || newUsername || liveUser, newPassword || currentPassword);
         }
         // Keep the local copy in step so the Settings card and the next open of
         // this modal show the name that is now in force.
@@ -1056,13 +1033,52 @@ function hideChangePwdModal() {
 // button whenever the modal is forced, and modalCloseControl below returns null for a hidden
 // control — so Escape is a no-op in exactly the mode where cancelling is not offered, and the
 // two can never drift apart.
-const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'client-devices-modal', 'filtering-profile-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
+const MODAL_IDS = ['login-modal', 'change-pwd-modal', 'diagnostics-modal', 'edit-client-modal', 'add-client-modal', 'client-created-modal', 'client-ip-modal', 'client-assign-modal', 'client-detail-modal', 'client-qr-modal', 'pair-phone-modal', 'client-devices-modal', 'filtering-profile-modal', 'bulk-import-modal', 'migrate-modal', 'diff-modal'];
 
 // Every one of these modals is shown and hidden by toggling .hidden, so reading the class is
 // both the truth and cheap enough for a keydown handler.
 function isShown(el) {
   return !!el && !el.classList.contains('hidden');
 }
+
+// Dirty-form protection for the editors that hold operator text. The settings
+// cards already warn about unsaved changes, but closing a modal discarded the
+// Edit User form, a bulk import or a filtering-profile edit with no prompt. The
+// baseline is captured after the open path populates the fields, so a freshly
+// opened form is never dirty.
+function modalFormSnapshot(modal) {
+  if (!modal) return '';
+  return Array.from(modal.querySelectorAll('input, select, textarea'))
+    .map((el) => `${el.id || el.name}:${el.type === 'checkbox' ? (el.checked ? '1' : '0') : (el.value || '')}`)
+    .join('\n');
+}
+
+function markModalBaseline(modal) {
+  if (modal) modal.dataset.dirtyBaseline = modalFormSnapshot(modal);
+}
+
+function modalHasUnsavedChanges(modal) {
+  return !!modal && typeof modal.dataset.dirtyBaseline === 'string' &&
+    modal.dataset.dirtyBaseline !== modalFormSnapshot(modal);
+}
+
+// Capture phase, so a guarded Cancel/close never reaches its own hide handler
+// until the operator has answered. Backdrop clicks and Escape both dispatch a
+// click on the modal's data-modal-close control, so this one listener covers
+// every way out.
+document.addEventListener('click', (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  const control = target.closest(
+    '[data-modal-close], #close-edit-client-btn, #cancel-edit-client-btn, ' +
+    '#bulk-import-cancel-btn, #bulk-import-cancel-btn-bottom, #filtering-profile-close',
+  );
+  const modal = control?.closest('[data-dirty-guard="1"]');
+  if (!modal || !modalHasUnsavedChanges(modal)) return;
+  if (window.confirm('Discard unsaved changes?')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 
 // The topmost open modal, in document order. Nothing stacks two static modals today, but
 // Escape has to pick one, and document order is the right tiebreak: they all carry z-50, and
@@ -2236,6 +2252,14 @@ function renderConfig(cfg) {
   }
   currentConfig = cfg;
 
+  // A persisted service filter may name a service deleted on another tab or
+  // device; dropping it is better than opening the Domains page empty.
+  if (activeService && activeService !== '__none__' &&
+      !((cfg.rules && cfg.rules.services) || {})[activeService]) {
+    activeService = '';
+    storeFilter('digitdns_domains_service', '');
+  }
+
   // Normalize config structures to prevent runtime crashes on missing fields
   if (!cfg.rules || typeof cfg.rules !== 'object') cfg.rules = {};
   ['custom_proxied', 'custom_proxied_disabled', 'custom_blocked', 'custom_direct', 'manual_overrides'].forEach(k => {
@@ -2379,11 +2403,11 @@ function renderConfig(cfg) {
   const apiBindList = (cfg.server && Array.isArray(cfg.server.api_bind_list)) ? cfg.server.api_bind_list : [];
   const hasList = apiBindList.length > 0;
   // Phase D: reflect the live idle window (the accessor clamps; 0 here means
-  // the default 15 the server applies).
+  // the default 1440 (24 h) the server applies).
   const idleEl = document.getElementById('session-idle-minutes');
   if (idleEl) {
     const live = Number(cfg.server?.session_idle_minutes);
-    idleEl.value = Number.isFinite(live) && live > 0 ? live : 15;
+    idleEl.value = Number.isFinite(live) && live > 0 ? live : 1440;
   }
   renderProxyIPv6Controls();
   const apiBindBadge = document.getElementById('api-bind-badge');
@@ -3684,11 +3708,11 @@ const PROXIED_BATCH = 50;
 let proxiedSort = 'added-desc';
 // null means all statuses; the chips toggle one of these on and off. The default
 // view shows everything, with active rules first and paused rows sorted last.
-let proxiedStatusFilter = null;
+let proxiedStatusFilter = storedFilter('digitdns_domains_status', '') || null;
 // '' = every relay, '__local__' = This Server, '__none__' = blocked/direct rows,
 // otherwise an agent id or an "egress:<id>" value. The key is the *effective*
 // relay: a per-domain override wins over a service default.
-let proxiedRelayFilter = '';
+let proxiedRelayFilter = storedFilter('digitdns_domains_relay', '');
 let proxiedVisible = PROXIED_BATCH;
 let proxiedHasMore = false;
 // Created once and left watching the sentinel. It is not rebuilt on render,
@@ -5739,7 +5763,10 @@ function renderRelayFilterOptions() {
     const known = proxiedRelayFilter === '__local__' || proxiedRelayFilter === '__none__' ||
       (agentsCache || []).some((a) => a.id === proxiedRelayFilter) ||
       (egressesCache || []).some((e) => egressValue(e) === proxiedRelayFilter);
-    if (!known) proxiedRelayFilter = '';
+    if (!known) {
+      proxiedRelayFilter = '';
+      storeFilter('digitdns_domains_relay', '');
+    }
   }
   const label = document.getElementById('proxied-relay-filter-label');
   if (label) label.textContent = proxiedRelayFilter ? proxiedRelayLabel(proxiedRelayFilter) : 'All relays';
@@ -12090,6 +12117,7 @@ const ICON_CATALOG = [
   { key: 'laptop', label: 'Laptop', icon: 'laptop', svg: true, tone: 'is-kind-laptop' },
   { key: 'phone', label: 'Phone', icon: 'smartphone', tone: 'is-kind-phone' },
   { key: 'tablet', label: 'Tablet', icon: 'tablet', tone: 'is-kind-tablet' },
+  { key: 'watch', label: 'Smart Watch', icon: 'watch', tone: 'is-kind-watch' },
   { key: 'tv', label: 'TV', icon: 'tv', tone: 'is-kind-tv' },
   { key: 'server', label: 'Server', icon: 'server', tone: 'is-kind-server' },
   { key: 'router', label: 'Router', icon: 'wifi', tone: 'is-kind-router' },
@@ -12097,6 +12125,10 @@ const ICON_CATALOG = [
   { key: 'camera', label: 'Camera', icon: 'camera', tone: 'is-kind-camera' },
   { key: 'iot', label: 'IoT', icon: 'cpu', tone: 'is-kind-iot' },
   { key: 'speaker', label: 'Speaker', icon: 'speaker', tone: 'is-kind-speaker' },
+  { key: 'home', label: 'Home', icon: 'home', tone: 'is-kind-home' },
+  { key: 'ac', label: 'A/C', icon: 'wind', tone: 'is-kind-ac' },
+  { key: 'heating', label: 'Heating', icon: 'thermometer', tone: 'is-kind-heating' },
+  { key: 'media', label: 'Media', icon: 'music', tone: 'is-kind-media' },
   { key: 'car', label: 'Car', icon: 'truck', tone: 'is-kind-car' },
   { key: 'ev', label: 'EV Charger', icon: 'battery-charging', tone: 'is-kind-ev' },
   { key: 'vacuum', label: 'Vacuum Cleaner', icon: 'disc', tone: 'is-kind-vacuum' },
@@ -12164,6 +12196,57 @@ function openIconPicker(target, trigger) {
   menu.style.top = `${r.bottom + 4 + mh > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4}px`;
 }
 
+// A pictogram save must not re-fetch and re-render the LAN table: the row may
+// hold an unsaved friendly name, and rebuilding the modal from server state
+// discarded it. These helpers update the one cached device and repaint only its
+// glyph, so every other field keeps what the operator typed.
+function patchDeviceKindRow(ip, kind) {
+  if (clientDevicesData && Array.isArray(clientDevicesData.devices)) {
+    const device = clientDevicesData.devices.find((d) => d.ip === ip);
+    if (device) device.kind = kind || '';
+  }
+  const btn = document.querySelector(`[data-device-kind-btn="${CSS.escape(ip)}"]`);
+  if (!btn) return;
+  const item = iconCatalogItem(kind || 'pc');
+  btn.innerHTML = iconCatalogIconHTML(item, 'device-kind-glyph');
+  btn.title = `Device type: ${item.label}`;
+  btn.setAttribute('aria-label', `Device type for ${ip}: ${item.label}`);
+  safeFeatherReplace(btn);
+}
+
+function patchDeviceProfileRow(ip, profile) {
+  if (clientDevicesData && Array.isArray(clientDevicesData.devices)) {
+    const device = clientDevicesData.devices.find((d) => d.ip === ip);
+    if (device) device.profile = profile || '';
+  }
+  const btn = document.querySelector(`[data-device-profile-btn="${CSS.escape(ip)}"]`);
+  if (!btn) return;
+  const visual = deviceProfileVisual(profile || '');
+  btn.innerHTML =
+    `<i data-feather="${escapeHTML(visual.icon)}" class="device-profile-glyph ${escapeHTML(visual.tone)}"></i>` +
+    '<span class="device-profile-label"></span>' +
+    '<i data-feather="chevron-down" class="device-profile-chevron"></i>';
+  const label = btn.querySelector('.device-profile-label');
+  if (label) label.textContent = visual.label;
+  btn.title = 'Filtering profile for this device';
+  btn.setAttribute('aria-label', `Filtering profile for ${ip}: ${visual.label}`);
+  safeFeatherReplace(btn);
+}
+
+function patchClientIconRow(id, icon) {
+  const client = clientsDataCache && Array.isArray(clientsDataCache.clients)
+    ? clientsDataCache.clients.find((c) => c.id === id)
+    : null;
+  if (client) client.icon = icon || '';
+  const btn = document.querySelector(`[data-client-icon-btn="${CSS.escape(id)}"]`);
+  if (!btn) return;
+  const item = iconCatalogItem(icon || 'user');
+  btn.innerHTML = iconCatalogIconHTML(item, 'client-icon-glyph');
+  btn.title = 'User pictogram';
+  btn.setAttribute('aria-label', `User pictogram for ${client?.name || 'user'}: ${item.label}`);
+  safeFeatherReplace(btn);
+}
+
 async function saveDeviceKind(ip, kind) {
   if (!clientDevicesId) return false;
   try {
@@ -12176,8 +12259,7 @@ async function saveDeviceKind(ip, kind) {
       showToast(await errorMessage(res, 'Could not save the device pictogram'), 'error');
       return false;
     }
-    await loadClients();
-    await loadClientDevices();
+    patchDeviceKindRow(ip, kind);
     return true;
   } catch (e) {
     showToast(e.message || 'Could not save the device pictogram.', 'error');
@@ -12197,7 +12279,7 @@ async function saveClientIcon(id, icon) {
       return false;
     }
     showToast('User pictogram saved.', 'success');
-    await loadClients();
+    patchClientIconRow(id, icon);
     return true;
   } catch (e) {
     showToast(e.message || 'Could not save the user pictogram.', 'error');
@@ -12675,8 +12757,10 @@ function openFilteringProfileEditor(profile) {
   document.getElementById('filtering-profile-status').textContent = '';
   filteringProfileEditingID = profile ? profile.id : '';
   renderFilteringProfiles();
-  document.getElementById('filtering-profile-modal')?.classList.remove('hidden');
-  safeFeatherReplace(document.getElementById('filtering-profile-modal'));
+  const profileModal = document.getElementById('filtering-profile-modal');
+  markModalBaseline(profileModal);
+  profileModal?.classList.remove('hidden');
+  safeFeatherReplace(profileModal);
 }
 
 function closeFilteringProfileEditor() {
@@ -12995,7 +13079,7 @@ function initFiltering() {
  * services[id] = name, domain_services[domain] = id - which is the same shape
  * custom_records and custom_domain_added already use.
  */
-let activeService = '';   // '' = all, '__none__' = unlabelled
+let activeService = storedFilter('digitdns_domains_service', '');   // '' = all, '__none__' = unlabelled
 
 function serviceName(id) {
   const services = (currentConfig && currentConfig.rules && currentConfig.rules.services) || {};
@@ -13202,6 +13286,7 @@ function setActiveService(id) {
   // separate "All domains" row to go back to.
   const next = id || '';
   activeService = activeService === next ? '' : next;
+  storeFilter('digitdns_domains_service', activeService);
   renderServices();
   renderProxiedList();
 }
@@ -13304,7 +13389,10 @@ async function deleteService(id) {
   rules.service_agents = serviceAgents;
 
   await saveRules();
-  if (activeService === id) activeService = '';
+  if (activeService === id) {
+    activeService = '';
+    storeFilter('digitdns_domains_service', '');
+  }
   renderServices();
   renderProxiedList();
 }
@@ -13504,6 +13592,9 @@ function openRelayDomains(key) {
   proxiedRelayFilter = String(key || '');
   proxiedStatusFilter = null;
   activeService = '';
+  storeFilter('digitdns_domains_relay', proxiedRelayFilter);
+  storeFilter('digitdns_domains_status', '');
+  storeFilter('digitdns_domains_service', '');
   const search = document.getElementById('proxied-search');
   if (search) search.value = '';
   const add = document.getElementById('new-proxied-input');
@@ -17117,6 +17208,97 @@ async function testAlerts() {
   }
 }
 
+// Phone pairing. The QR is a server-rendered SVG for a two-minute, single-use
+// ticket; the password never enters the browser flow. The poll only reports
+// waiting/paired/expired, so it cannot be used to probe ticket existence.
+let pairPollTimer = null;
+let pairTickTimer = null;
+let pairTicket = '';
+let pairExpiresAt = 0;
+
+function stopPairingTimers() {
+  if (pairPollTimer) clearInterval(pairPollTimer);
+  if (pairTickTimer) clearInterval(pairTickTimer);
+  pairPollTimer = null;
+  pairTickTimer = null;
+}
+
+function closePairPhone() {
+  stopPairingTimers();
+  pairTicket = '';
+  document.getElementById('pair-phone-modal')?.classList.add('hidden');
+}
+
+function updatePairCountdown() {
+  const el = document.getElementById('pair-phone-countdown');
+  if (!el) return;
+  const left = Math.max(0, Math.ceil((pairExpiresAt - Date.now()) / 1000));
+  el.textContent = left > 0 ? `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Expired';
+}
+
+async function pollPairStatus() {
+  if (!pairTicket) return;
+  try {
+    const res = await fetch(api(`/api/auth/pair/status?ticket=${encodeURIComponent(pairTicket)}`), {
+      headers: { Authorization: `Bearer ${authToken}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const status = document.getElementById('pair-phone-status');
+    if (data.state === 'paired') {
+      stopPairingTimers();
+      pairTicket = '';
+      if (status) status.textContent = 'Paired — the phone is signing in.';
+      document.getElementById('pair-phone-countdown')?.replaceChildren();
+    } else if (data.state === 'expired') {
+      stopPairingTimers();
+      if (status) status.textContent = 'This code expired. Close and start again.';
+    }
+  } catch (e) {
+    // A transient poll failure is not evidence the ticket died; the countdown
+    // still runs and the next tick retries.
+  }
+}
+
+async function startPairPhone() {
+  stopPairingTimers();
+  pairTicket = '';
+  pairExpiresAt = 0;
+  const modal = document.getElementById('pair-phone-modal');
+  const qr = document.getElementById('pair-phone-qr');
+  const status = document.getElementById('pair-phone-status');
+  const countdown = document.getElementById('pair-phone-countdown');
+  if (qr) qr.textContent = 'Creating…';
+  if (status) status.textContent = 'Creating a one-time code…';
+  if (countdown) countdown.textContent = '';
+  if (modal) modal.classList.remove('hidden');
+  try {
+    const res = await fetch(api('/api/auth/pair'), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not create a pairing code'));
+    const data = await res.json();
+    pairTicket = String(data.ticket || '');
+    pairExpiresAt = Date.parse(data.expires_at || '') || (Date.now() + 120000);
+    if (qr) qr.innerHTML = String(data.qr_svg || '');
+    if (status) status.textContent = 'Scan the code with the DigitDNS Android app.';
+    updatePairCountdown();
+    pairTickTimer = setInterval(updatePairCountdown, 1000);
+    pairPollTimer = setInterval(pollPairStatus, 1500);
+  } catch (e) {
+    if (qr) qr.textContent = 'Could not create a code';
+    if (status) status.textContent = e.message || 'Could not create a pairing code';
+  }
+}
+
+function initPhonePairing() {
+  document.getElementById('pair-phone-btn')?.addEventListener('click', startPairPhone);
+  document.getElementById('pair-phone-close')?.addEventListener('click', closePairPhone);
+  document.getElementById('pair-phone-done')?.addEventListener('click', closePairPhone);
+}
+
 function initAlerts() {
   // The two ways out of the shared type menu, matching the other panel menus. The
   // items carry their own handlers, so there is no per-open state to reset here.
@@ -17283,6 +17465,13 @@ function initCommandPalette() {
 }
 
 function initEventListeners() {
+  // Restore the live-log filters before the first frame of the table. The buffer
+  // is empty on boot, so setting the controls is enough; the first arriving query
+  // is filtered by the same predicate a manual change uses.
+  const streamFilterEl = document.getElementById('stream-filter');
+  if (streamFilterEl) streamFilterEl.value = storedFilter('digitdns_stream_action', 'ALL') || 'ALL';
+  const streamSortEl = document.getElementById('stream-sort');
+  if (streamSortEl) streamSortEl.value = streamSort;
   initUpstreamAddressScroll();
   initUpstreamPresetBrowser();
   initServices();
@@ -17291,6 +17480,7 @@ function initEventListeners() {
   initSystemLogPage();
   initExplainTool();
   initToolsPage();
+  initPhonePairing();
   initAlerts();
   initCommandPalette();
   initOnboarding();
@@ -17936,7 +18126,10 @@ function initEventListeners() {
     const fileEl = document.getElementById('bulk-import-file');
     if (fileEl) fileEl.value = '';
     setBulkImportStatus('');
-    if (bulkImportModal) bulkImportModal.classList.remove('hidden');
+    if (bulkImportModal) {
+      markModalBaseline(bulkImportModal);
+      bulkImportModal.classList.remove('hidden');
+    }
     if (ta) ta.focus();
   }
 
@@ -18078,6 +18271,7 @@ function initEventListeners() {
     const option = e.target.closest('[data-relay-filter]');
     if (!option) return;
     proxiedRelayFilter = option.dataset.relayFilter || '';
+    storeFilter('digitdns_domains_relay', proxiedRelayFilter);
     closeRelayFilterMenu();
     proxiedResetSlice();
   });
@@ -19260,10 +19454,11 @@ function initEventListeners() {
     if (!chip) return;
     const status = chip.dataset.status;
     proxiedStatusFilter = proxiedStatusFilter === status ? null : status;
+    storeFilter('digitdns_domains_status', proxiedStatusFilter || '');
     proxiedVisible = PROXIED_BATCH;
     renderProxiedList();
   });
-  document.getElementById('stream-filter')?.addEventListener('change', renderQueryStream);
+  document.getElementById('stream-filter')?.addEventListener('change', (e) => { storeFilter('digitdns_stream_action', e.target.value || 'ALL'); renderQueryStream(); });
   document.getElementById('stream-follow-btn')?.addEventListener('click', jumpToLatestStream);
   let savedDense = false;
   try { savedDense = localStorage.getItem('digitdns_stream_dense') === '1'; } catch (e) {}
@@ -19299,6 +19494,7 @@ function initEventListeners() {
   // same streamSort when it inserts an arriving row, so the two stay in agreement.
   document.getElementById('stream-sort')?.addEventListener('change', (e) => {
     streamSort = e.target.value || 'time-desc';
+    storeFilter('digitdns_stream_sort', streamSort);
     renderQueryStream();
   });
 
@@ -20178,14 +20374,17 @@ function renderClientsView(data) {
       <td class="clients-col-seen py-2.5 px-3 text-center text-slate-400">
         <div class="clients-cell"><div class="clients-cell-main" title="${escapeHTML(lastSeenTitle)}">${escapeHTML(lastSeenText)}</div></div>
       </td>
-      <!-- The action cell is fixed-width and shrink-proof: edit, pause/delete and
-           the shared more-actions menu stay on screen at every viewport. -->
+      <!-- The action cell is fixed-width and shrink-proof: edit, QR, pause/delete
+           and the shared more-actions menu stay on screen at every viewport. -->
       <td class="clients-col-actions py-2.5 px-3">
         <div class="clients-cell">
           <div class="clients-cell-main">
             <div class="flex items-center justify-center gap-1">
               <button class="edit-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User">
                 <i data-feather="edit-2" class="w-3.5 h-3.5"></i>
+              </button>
+              <button class="client-qr-btn p-1.5 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Subscription QR" aria-label="Show subscription QR for ${escapeHTML(c.name)}">
+                <i data-feather="grid" class="w-3.5 h-3.5"></i>
               </button>
               <button class="toggle-client-btn p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-cyan-400 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" data-enabled="${!c.enabled}" title="${c.enabled ? 'Disable Client' : 'Enable Client'}">
                 <i data-feather="${c.enabled ? 'pause' : 'play'}" class="w-3.5 h-3.5"></i>
@@ -20503,8 +20702,7 @@ async function saveClientDeviceProfile(ip, profile) {
       return false;
     }
     showToast(profile ? 'Device filtering profile saved.' : 'Device now inherits the account profile.', 'success');
-    await loadClients();
-    await loadClientDevices();
+    patchDeviceProfileRow(ip, profile);
     return true;
   } catch (e) {
     showToast(e.message || 'Could not save the device filtering profile.', 'error');
@@ -20517,10 +20715,90 @@ async function saveClientDeviceProfile(ip, profile) {
 // editable form. Its controls reuse the same classes the row and old card use,
 // so the existing copy/IP/renew handlers keep working unchanged.
 let clientDetailId = null;
+// The registration secret is masked in the detail card until the operator asks
+// for it, matching the Android card. The copy button always copies the full
+// value, so revealing is only for eyeballing it.
+let clientDetailSecretVisible = false;
 
 function clientDetailClient() {
   if (!clientDetailId || !clientsDataCache) return null;
   return (clientsDataCache.clients || []).find((c) => c.id === clientDetailId) || null;
+}
+
+// Subscription QR. The SVG is rendered by the authenticated server endpoint, so
+// neither the subscription token nor the optional registration secret ever goes
+// into an image URL, a third-party renderer or the access log.
+let clientQrId = null;
+let clientQrIncludeSecret = false;
+let clientQrRenderSeq = 0;
+
+function clientSubscriptionUrl(id) {
+  const client = (clientsDataCache?.clients || []).find((c) => c.id === id);
+  if (!client) return '';
+  const origin = currentConfig?.subscription_origin || window.location.origin;
+  return `${origin}/sub/${client.token}`;
+}
+
+function closeClientQR() {
+  document.getElementById('client-qr-modal')?.classList.add('hidden');
+  clientQrId = null;
+  clientQrIncludeSecret = false;
+  clientQrRenderSeq++; // a late response from the closed card is ignored
+}
+
+async function renderClientQR() {
+  const id = clientQrId;
+  const box = document.getElementById('client-qr-svg');
+  if (!id || !box) return;
+  // Keep the old code on screen while the new one renders. Clearing the box (or
+  // swapping in a "Rendering…" label) resized the card and made the secret toggle
+  // feel like a jump; a sequence token also drops a stale response when the
+  // operator toggles quickly.
+  const seq = ++clientQrRenderSeq;
+  box.classList.add('is-loading');
+  try {
+    const query = `id=${encodeURIComponent(id)}&kind=sub${clientQrIncludeSecret ? '&secret=1' : ''}`;
+    const res = await fetch(api(`/api/clients/qr?${query}`), {
+      headers: { Authorization: `Bearer ${authToken}` },
+      cache: 'no-store',
+    });
+    if (seq !== clientQrRenderSeq) return;
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not render the QR code'));
+    const svg = await res.text();
+    if (seq !== clientQrRenderSeq) return;
+    box.innerHTML = svg;
+    const link = document.getElementById('client-qr-link');
+    if (link) link.textContent = clientSubscriptionUrl(id);
+  } catch (e) {
+    if (seq !== clientQrRenderSeq) return;
+    // Keep the previous code visible; report the failure without collapsing the
+    // card into a text node that changes its height.
+    if (!box.querySelector('svg')) box.textContent = e.message || 'Could not render the QR code';
+    showToast(e.message || 'Could not render the QR code', 'error');
+  } finally {
+    if (seq === clientQrRenderSeq) box.classList.remove('is-loading');
+  }
+}
+
+async function openClientQR(id) {
+  const client = (clientsDataCache?.clients || []).find((c) => c.id === id);
+  if (!client) return;
+  clientQrId = id;
+  clientQrIncludeSecret = false;
+  const modal = document.getElementById('client-qr-modal');
+  const subtitle = document.getElementById('client-qr-subtitle');
+  const secret = document.getElementById('client-qr-secret');
+  const warning = document.getElementById('client-qr-warning');
+  if (subtitle) subtitle.textContent = `Scan with the DigitDNS Android app · ${client.name || client.id}`;
+  if (secret) secret.checked = false;
+  if (warning) warning.classList.add('invisible');
+  // The box is a fixed 260x260 square, so this first paint cannot resize the
+  // card; after that the previous code stays visible while a new one renders.
+  const box = document.getElementById('client-qr-svg');
+  if (box) box.textContent = 'Rendering…';
+  if (modal) modal.classList.remove('hidden');
+  safeFeatherReplace(modal);
+  await renderClientQR();
 }
 
 function openClientDetail(id) {
@@ -20533,6 +20811,7 @@ function openClientDetail(id) {
     return;
   }
   clientDetailId = id;
+  clientDetailSecretVisible = false;
   body.innerHTML = renderClientDetailCard(c);
   modal.classList.remove('hidden');
   safeFeatherReplace(body);
@@ -20573,6 +20852,10 @@ function renderClientDetailCard(c) {
 
   const subUrl = `${currentOrigin}/sub/${c.token}`;
   const regApiUrl = `${currentOrigin}/ip/${c.token}`;
+  const registerSecret = c.register_secret || '';
+  const secretDisplay = registerSecret
+    ? (clientDetailSecretVisible ? registerSecret : '••••••••••••')
+    : 'No secret on file';
   const currentIP = (c.allowed_ips && c.allowed_ips.length > 0) ? c.allowed_ips[0] : '';
   const statusBadge = clientStatusBadgeHTML(c);
 
@@ -20649,6 +20932,9 @@ function renderClientDetailCard(c) {
         </div>
         <div class="flex items-center gap-1 shrink-0">
           ${clientDeviceButtonHTML(c, 'p-2')}
+          <button class="client-qr-btn p-2 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Subscription QR" aria-label="Show subscription QR">
+            <i data-feather="grid" class="w-4 h-4"></i>
+          </button>
           <button class="edit-client-btn p-2 rounded-lg bg-slate-900 hover:bg-cyan-500/20 text-slate-400 hover:text-cyan-300 border border-slate-800 transition" data-id="${escapeHTML(c.id)}" title="Edit User" aria-label="Edit user">
             <i data-feather="edit-2" class="w-4 h-4"></i>
           </button>
@@ -20665,6 +20951,28 @@ function renderClientDetailCard(c) {
         <span class="text-slate-500 font-semibold shrink-0">UUID:</span>
         <span class="text-cyan-300 truncate select-all" title="${escapeHTML(c.uuid)}">${escapeHTML(c.uuid) || 'N/A'}</span>
         <button class="copy-uuid-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-uuid="${escapeHTML(c.uuid)}" title="Copy UUID" aria-label="Copy UUID">
+          <i data-feather="copy" class="w-3 h-3"></i>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2 text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+        <span class="text-slate-500 font-semibold shrink-0">REG. SECRET:</span>
+        <span class="text-amber-300 truncate select-all flex-1 min-w-0" title="${registerSecret ? 'Registration secret' : 'No secret on file'}">${escapeHTML(secretDisplay)}</span>
+        ${registerSecret ? `
+        <div class="flex items-center gap-0.5 shrink-0">
+          <button class="reveal-secret-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-secret="${escapeHTML(registerSecret)}" title="${clientDetailSecretVisible ? 'Hide secret' : 'Show secret'}" aria-label="${clientDetailSecretVisible ? 'Hide registration secret' : 'Show registration secret'}">
+            <i data-feather="${clientDetailSecretVisible ? 'eye-off' : 'eye'}" class="w-3 h-3"></i>
+          </button>
+          <button class="copy-secret-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-secret="${escapeHTML(registerSecret)}" title="Copy registration secret" aria-label="Copy registration secret">
+            <i data-feather="copy" class="w-3 h-3"></i>
+          </button>
+        </div>` : ''}
+      </div>
+
+      <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-slate-950/80 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+        <span class="text-slate-500 font-semibold shrink-0">REG. LINK:</span>
+        <span class="text-cyan-300 truncate select-all" title="${escapeHTML(regApiUrl)}">${escapeHTML(regApiUrl)}</span>
+        <button class="copy-reg-api-btn inline-flex items-center justify-center w-6 h-6 shrink-0 rounded text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10 transition" data-url="${escapeHTML(regApiUrl)}" title="Copy registration link" aria-label="Copy registration link">
           <i data-feather="copy" class="w-3 h-3"></i>
         </button>
       </div>
@@ -20714,7 +21022,7 @@ function renderClientDetailCard(c) {
       <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80 text-xs">
         <button class="copy-reg-link-btn py-1.5 px-2 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold font-heading flex items-center justify-center gap-1 transition truncate" data-url="${escapeHTML(subUrl)}">
           <i data-feather="link" class="w-3 h-3 flex-shrink-0"></i>
-          <span>Reg Link</span>
+          <span>Sub Link</span>
         </button>
         <button class="copy-telegram-card-btn py-1.5 px-2 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[11px] font-bold font-heading flex items-center justify-center gap-1 transition truncate"
           data-id="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name)}" data-exp="${escapeHTML(expText)}" data-url="${escapeHTML(subUrl)}" data-reg-url="${escapeHTML(regApiUrl)}" data-secret="${escapeHTML(c.register_secret || '')}" data-ip="${escapeHTML(dnsPrimaryIP)}" data-uuid="${escapeHTML(c.uuid)}">
@@ -22059,6 +22367,16 @@ function showToast(msg, type = 'info') {
   const resetTrafficBtn = document.getElementById('edit-client-reset-traffic-btn');
   const enabledCheckbox = document.getElementById('edit-client-enabled');
   const statusLabel = document.getElementById('edit-client-status-label');
+  const copyEditSecretBtn = document.getElementById('edit-client-copy-secret');
+
+  // The edit form's Registration Secret is a read-only field; the copy action
+  // reads its current value so a regenerate is reflected without re-binding.
+  if (copyEditSecretBtn) {
+    copyEditSecretBtn.addEventListener('click', () => {
+      const value = document.getElementById('edit-client-secret')?.value || '';
+      if (value) copyText(value, copyEditSecretBtn);
+    });
+  }
 
   if (closeEditClientBtn) {
     closeEditClientBtn.addEventListener('click', () => {
@@ -22071,6 +22389,20 @@ function showToast(msg, type = 'info') {
       if (editClientModal) editClientModal.classList.add('hidden');
     });
   }
+
+  document.getElementById('client-qr-close')?.addEventListener('click', closeClientQR);
+  document.getElementById('client-qr-done')?.addEventListener('click', closeClientQR);
+  document.getElementById('client-qr-copy')?.addEventListener('click', () => {
+    const url = clientSubscriptionUrl(clientQrId);
+    if (url) copyText(url, document.getElementById('client-qr-copy'));
+  });
+  document.getElementById('client-qr-secret')?.addEventListener('change', (e) => {
+    clientQrIncludeSecret = !!e.target.checked;
+    // invisible, not hidden: the warning slot keeps its height so only the QR
+    // image changes when the secret is included.
+    document.getElementById('client-qr-warning')?.classList.toggle('invisible', !clientQrIncludeSecret);
+    renderClientQR();
+  });
 
   if (enabledCheckbox && statusLabel) {
     enabledCheckbox.addEventListener('change', () => {
@@ -22113,6 +22445,12 @@ function showToast(msg, type = 'info') {
       return;
     }
 
+    const qrBtn = e.target.closest('.client-qr-btn');
+    if (qrBtn) {
+      openClientQR(qrBtn.getAttribute('data-id'));
+      return;
+    }
+
     const editBtn = e.target.closest('.edit-client-btn');
     if (editBtn) {
       closeClientDetail();
@@ -22125,6 +22463,11 @@ function showToast(msg, type = 'info') {
       document.getElementById('edit-client-name').value = client.name || '';
       document.getElementById('edit-client-uuid').value = client.uuid || '';
       document.getElementById('edit-client-secret').value = client.register_secret || '';
+      const editRegLink = document.getElementById('edit-client-copy-reg-link');
+      if (editRegLink) {
+        const origin = currentConfig?.subscription_origin || window.location.origin;
+        editRegLink.dataset.url = `${origin}/ip/${client.token}`;
+      }
       document.getElementById('edit-client-ip').value = (client.allowed_ips && client.allowed_ips.length > 0) ? client.allowed_ips.join(', ') : '';
       document.getElementById('edit-client-traffic').value = client.traffic_limit_gb || '';
       document.getElementById('edit-client-max-devices').value =
@@ -22158,7 +22501,10 @@ function showToast(msg, type = 'info') {
         enabledCheckbox.dispatchEvent(new Event('change'));
       }
 
-      if (editClientModal) editClientModal.classList.remove('hidden');
+      if (editClientModal) {
+        markModalBaseline(editClientModal);
+        editClientModal.classList.remove('hidden');
+      }
       safeFeatherReplace();
     }
 
@@ -22171,6 +22517,37 @@ function showToast(msg, type = 'info') {
         showToast('UUID copied to clipboard!', 'success');
         flashCopied(copyUuidBtn);
       }
+    }
+
+    // The registration secret is copyable while masked: data-secret carries the
+    // full value, so the operator never has to reveal it on screen.
+    const copySecretBtn = e.target.closest('.copy-secret-btn');
+    if (copySecretBtn) {
+      const secret = copySecretBtn.getAttribute('data-secret') || '';
+      if (secret) copyText(secret, copySecretBtn);
+      return;
+    }
+
+    const copyEditRegLink = e.target.closest('#edit-client-copy-reg-link');
+    if (copyEditRegLink) {
+      const url = copyEditRegLink.dataset.url || '';
+      if (url) copyText(url, copyEditRegLink);
+      return;
+    }
+
+    // The /ip/<token> endpoint that a scripted client uses to bind an address.
+    const copyRegApiBtn = e.target.closest('.copy-reg-api-btn');
+    if (copyRegApiBtn) {
+      const url = copyRegApiBtn.getAttribute('data-url') || '';
+      if (url) copyText(url, copyRegApiBtn);
+      return;
+    }
+
+    const revealSecretBtn = e.target.closest('.reveal-secret-btn');
+    if (revealSecretBtn) {
+      clientDetailSecretVisible = !clientDetailSecretVisible;
+      refreshOpenClientDetail();
+      return;
     }
   });
 

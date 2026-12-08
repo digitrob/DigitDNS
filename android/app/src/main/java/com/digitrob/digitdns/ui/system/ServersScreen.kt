@@ -66,6 +66,7 @@ import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
  * the switch target and deletion stays a separate, deliberate gesture — the reverse would
  * make an accidental sign-out one stray tap away.
  */
+@Suppress("LongMethod") // The list, its three dialogs and the mode-change effects are one state machine.
 @Composable
 fun ServersScreen(
     onLoggedOut: () -> Unit,
@@ -80,22 +81,28 @@ fun ServersScreen(
     // The edit dialog's target, or null while none is open. The dialog owns its
     // text fields: the screen remembers only which row opened it.
     var editing by remember { mutableStateOf<ServerRow?>(null) }
-    var removingSubscription by remember { mutableStateOf(false) }
+    var removingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
+    var renamingSubscription by remember { mutableStateOf<SubscriptionRow?>(null) }
 
     ServersDialogs(
         editing = editing,
-        subscriptionLabel = state.subscription?.label.orEmpty(),
         removingSubscription = removingSubscription,
+        renamingSubscription = renamingSubscription,
         onEditConfirm = { target, edited ->
             viewModel.editServer(target.id, edited)
             editing = null
         },
         onEditDismiss = { editing = null },
-        onRemoveCancel = { removingSubscription = false },
+        onRemoveCancel = { removingSubscription = null },
         onRemoveConfirm = {
-            removingSubscription = false
-            viewModel.removeSubscriber()
+            removingSubscription?.let { viewModel.removeSubscriber(it.id) }
+            removingSubscription = null
         },
+        onRenameConfirm = { target, label ->
+            viewModel.renameSubscriber(target.id, label)
+            renamingSubscription = null
+        },
+        onRenameDismiss = { renamingSubscription = null },
     )
 
     // Reload when the section is opened: a subscriber sign-in from Add server happens
@@ -136,7 +143,8 @@ fun ServersScreen(
             onRemove = viewModel::remove,
             onEdit = { editing = it },
             onOpenSubscription = viewModel::openSubscriber,
-            onRemoveSubscriber = { removingSubscription = true },
+            onRemoveSubscriber = { removingSubscription = it },
+            onRenameSubscriber = { renamingSubscription = it },
             modifier = Modifier.fillMaxWidth(),
             embedded = true,
         )
@@ -154,7 +162,8 @@ fun ServersScreen(
                 onRemove = viewModel::remove,
                 onEdit = { editing = it },
                 onOpenSubscription = viewModel::openSubscriber,
-                onRemoveSubscriber = { removingSubscription = true },
+                onRemoveSubscriber = { removingSubscription = it },
+                onRenameSubscriber = { renamingSubscription = it },
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -164,16 +173,19 @@ fun ServersScreen(
     }
 }
 
-/** The manager's two confirmations, kept out of the screen body so it stays readable. */
+/** The manager's confirmations, kept out of the screen body so it stays readable. */
+@Suppress("LongParameterList") // Each dialog has its own confirm/cancel pair; grouping them would obscure the wiring.
 @Composable
 private fun ServersDialogs(
     editing: ServerRow?,
-    subscriptionLabel: String,
-    removingSubscription: Boolean,
+    removingSubscription: SubscriptionRow?,
+    renamingSubscription: SubscriptionRow?,
     onEditConfirm: (ServerRow, ServerEdit) -> Unit,
     onEditDismiss: () -> Unit,
     onRemoveCancel: () -> Unit,
     onRemoveConfirm: () -> Unit,
+    onRenameConfirm: (SubscriptionRow, String) -> Unit,
+    onRenameDismiss: () -> Unit,
 ) {
     editing?.let { target ->
         EditServerDialog(
@@ -182,11 +194,18 @@ private fun ServersDialogs(
             onDismiss = onEditDismiss,
         )
     }
-    if (removingSubscription) {
+    removingSubscription?.let { subscription ->
         RemoveSubscriptionDialog(
-            label = subscriptionLabel,
+            label = subscription.label,
             onCancel = onRemoveCancel,
             onConfirm = onRemoveConfirm,
+        )
+    }
+    renamingSubscription?.let { subscription ->
+        RenameSubscriptionDialog(
+            subscription = subscription,
+            onConfirm = { label -> onRenameConfirm(subscription, label) },
+            onDismiss = onRenameDismiss,
         )
     }
 }
@@ -200,8 +219,9 @@ private fun ServersBody(
     onSwitch: (String) -> Unit,
     onRemove: (String) -> Unit,
     onEdit: (ServerRow) -> Unit,
-    onOpenSubscription: () -> Unit,
-    onRemoveSubscriber: () -> Unit,
+    onOpenSubscription: (String) -> Unit,
+    onRemoveSubscriber: (SubscriptionRow) -> Unit,
+    onRenameSubscriber: (SubscriptionRow) -> Unit,
     modifier: Modifier,
     embedded: Boolean = false,
 ) {
@@ -209,17 +229,6 @@ private fun ServersBody(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        state.subscription?.let { subscription ->
-            Text(stringResource(R.string.servers_subscriptions), style = MaterialTheme.typography.titleMedium)
-            SubscriptionCard(
-                subscription = subscription,
-                onOpen = onOpenSubscription,
-                onRemove = onRemoveSubscriber,
-            )
-        }
-
-        Text(stringResource(R.string.servers_saved), style = MaterialTheme.typography.titleMedium)
-
         state.error?.let { message ->
             Text(
                 text = message,
@@ -229,14 +238,14 @@ private fun ServersBody(
         }
 
         if (embedded) {
-            // The saved list takes the dialog's leftover height and is the only region
-            // that scrolls: three uniform cards rest inside it, a fourth turns the list
-            // into its own gentle scroll. The tail below (add-server, session box,
-            // sign-out) then sits on the card's bottom edge, right above the Cancel/Done
-            // footer, and the fixed-height card never scrolls as a whole. This scroll
-            // never competes with the dialog's card scroll because that mode passes
-            // scrollable = false (nested vertical scrolls are the runtime crash the
-            // panel already met).
+            // The roster takes the dialog's leftover height and is the only region
+            // that scrolls: subscriptions and saved servers share one scroll, so a
+            // fourth card does not push the fixed footer out of the card. The tail
+            // below (add-server, session box, sign-out) then sits on the card's bottom
+            // edge, right above the Cancel/Done footer, and the fixed-height card never
+            // scrolls as a whole. This scroll never competes with the dialog's card
+            // scroll because that mode passes scrollable = false (nested vertical
+            // scrolls are the runtime crash the panel already met).
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,9 +253,13 @@ private fun ServersBody(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                SubscriptionList(state.subscriptions, onOpenSubscription, onRemoveSubscriber, onRenameSubscriber)
+                Text(stringResource(R.string.servers_saved), style = MaterialTheme.typography.titleMedium)
                 SavedServersList(state, onSwitch, onRemove, onEdit)
             }
         } else {
+            SubscriptionList(state.subscriptions, onOpenSubscription, onRemoveSubscriber, onRenameSubscriber)
+            Text(stringResource(R.string.servers_saved), style = MaterialTheme.typography.titleMedium)
             SavedServersList(state, onSwitch, onRemove, onEdit)
         }
 
@@ -260,6 +273,26 @@ private fun ServersBody(
         }
 
         SessionScreen(onLoggedOut = onLoggedOut)
+    }
+}
+
+/** Every saved user subscription, in add order. The active profile is checked. */
+@Composable
+private fun SubscriptionList(
+    subscriptions: List<SubscriptionRow>,
+    onOpen: (String) -> Unit,
+    onRemove: (SubscriptionRow) -> Unit,
+    onRename: (SubscriptionRow) -> Unit,
+) {
+    if (subscriptions.isEmpty()) return
+    Text(stringResource(R.string.servers_subscriptions), style = MaterialTheme.typography.titleMedium)
+    subscriptions.forEach { subscription ->
+        SubscriptionCard(
+            subscription = subscription,
+            onOpen = { onOpen(subscription.id) },
+            onRemove = { onRemove(subscription) },
+            onRename = { onRename(subscription) },
+        )
     }
 }
 
@@ -423,8 +456,14 @@ private fun SubscriptionCard(
     subscription: SubscriptionRow,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
+    onRename: () -> Unit,
 ) {
     Card(
+        colors = if (subscription.isCurrent) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+        } else {
+            CardDefaults.cardColors()
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onOpen),
@@ -437,8 +476,12 @@ private fun SubscriptionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
-                Icons.Filled.Person,
-                contentDescription = null,
+                imageVector = if (subscription.isCurrent) Icons.Filled.Check else Icons.Filled.Person,
+                contentDescription = if (subscription.isCurrent) {
+                    stringResource(R.string.servers_active)
+                } else {
+                    null
+                },
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
@@ -466,8 +509,22 @@ private fun SubscriptionCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!subscription.saved) {
+                    Text(
+                        text = stringResource(R.string.servers_subscription_not_saved),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             TextButton(onClick = onOpen) { Text(stringResource(R.string.servers_open)) }
+            IconButton(onClick = onRename) {
+                Icon(
+                    Icons.Filled.Edit,
+                    contentDescription = stringResource(R.string.servers_rename_subscription),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             IconButton(onClick = onRemove) {
                 Icon(
                     Icons.Filled.Delete,
@@ -504,6 +561,36 @@ private fun RemoveSubscriptionDialog(
             }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+/** Local display name for one subscription; empty falls back to the portal account. */
+@Composable
+private fun RenameSubscriptionDialog(
+    subscription: SubscriptionRow,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(subscription.id) { mutableStateOf(subscription.label) }
+    PanelDialog(
+        onDismissRequest = onDismiss,
+        solid = true,
+        title = { Text(stringResource(R.string.servers_rename_subscription)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.servers_subscription_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 

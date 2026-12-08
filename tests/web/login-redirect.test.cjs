@@ -14,8 +14,8 @@ test('the SPA has only a sign-in hand-off, not a second credential form', () => 
   assert.doesNotMatch(html, /id="login-username"/);
   assert.doesNotMatch(html, /id="login-password"/);
   assert.doesNotMatch(html, /id="login-code"/);
-  assert.match(html, /id="login-remember"[^>]*aria-hidden="true"/,
-    'the legacy remember-me anchor must stay inert');
+  assert.doesNotMatch(html, /id="login-remember"/,
+    'the retired password-remember anchor is gone; the standalone page owns the tick');
   assert.match(login, /id="login-form"/, 'the standalone page must keep the one canonical form');
 });
 
@@ -35,16 +35,15 @@ test('every auth gate navigates to the standalone login route', () => {
     '401/no-token handlers must call redirectToLogin directly');
 
   // No handler may reveal a credential form any more: the retained id is only
-  // the brief "opening sign in" panel. The one inert remember-me checkbox is a
-  // compatibility anchor for the legacy static contract, not a sign-in control.
+  // the brief "opening sign in" panel. It carries no input at all now that the
+  // remember-me password pair is gone.
   const start = html.indexOf('id="login-modal"');
   const end = html.indexOf('<!-- ADMIN CREDENTIAL CHANGE MODAL', start);
   const handoff = html.slice(start, end > start ? end : start + 1200);
   assert.doesNotMatch(handoff, /<form|placeholder=/);
-  assert.doesNotMatch(handoff, /id="login-(username|password|code)"/);
+  assert.doesNotMatch(handoff, /id="login-(username|password|code|remember)"/);
   const inputs = handoff.match(/<input\b/g) || [];
-  assert.equal(inputs.length, 1, 'the hand-off must not contain a credential form');
-  assert.match(handoff, /<input[^>]*id="login-remember"[^>]*aria-hidden="true"[^>]*>/);
+  assert.equal(inputs.length, 0, 'the hand-off must not contain a credential form or an inert input');
 });
 
 test('a safe dashboard return path survives the hand-off', () => {

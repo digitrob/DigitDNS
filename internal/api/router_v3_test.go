@@ -39,6 +39,9 @@ func (f *fakeV3Backend) Login(r *http.Request, username, password, code string) 
 	}
 	return f.loginToken, false, nil
 }
+func (f *fakeV3Backend) PairExchange(r *http.Request, ticket, device string) (map[string]any, error) {
+	return map[string]any{"token": "digitdns_session_paired", "origin": "https://example", "admin_path": "abc", "username": "admin"}, nil
+}
 func (f *fakeV3Backend) Logout(token string) { f.loggedOut = token }
 func (f *fakeV3Backend) PersistUpstreams(list []string) error {
 	f.persisted = append(f.persisted, append([]string(nil), list...))

@@ -84,18 +84,36 @@ class ClientDevicesViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Patch one device row without re-fetching the roster.
+     *
+     * A kind or profile save used to call [load] so the row would repaint from
+     * the server. That replaced the whole list on every tap, which discarded an
+     * unsaved friendly name in the same row (and reset every other row's draft).
+     * The mutation returns no device list, so updating the one field locally is
+     * both cheaper and the behaviour the operator expects.
+     */
+    private fun patchDevice(ip: String, transform: (ClientDeviceDto) -> ClientDeviceDto) {
+        _state.update { state ->
+            state.copy(devices = state.devices.map { if (it.ip == ip) transform(it) else it })
+        }
+    }
+
     fun setProfile(ip: String, profile: String) {
         val current = _state.value
         if (current.clientId.isBlank() || current.savingIp != null) return
+        val previous = current.devices.firstOrNull { it.ip == ip }?.profile
         _state.update { it.copy(savingIp = ip, error = null) }
+        patchDevice(ip) { it.copy(profile = profile) }
         viewModelScope.launch {
             try {
                 repository.setDeviceProfile(current.clientId, ip, profile)
                 _state.update { it.copy(savingIp = null, message = "Device filtering profile saved.") }
-                load()
             } catch (e: ApiException) {
+                patchDevice(ip) { it.copy(profile = previous.orEmpty()) }
                 _state.update { it.copy(savingIp = null, error = e.userMessage) }
             } catch (e: IOException) {
+                patchDevice(ip) { it.copy(profile = previous.orEmpty()) }
                 _state.update { it.copy(savingIp = null, error = e.message ?: "Could not save the device profile.") }
             }
         }
@@ -104,15 +122,18 @@ class ClientDevicesViewModel @Inject constructor(
     fun setKind(ip: String, kind: String) {
         val current = _state.value
         if (current.clientId.isBlank() || current.savingIp != null) return
+        val previous = current.devices.firstOrNull { it.ip == ip }?.kind
         _state.update { it.copy(savingIp = ip, error = null) }
+        patchDevice(ip) { it.copy(kind = kind) }
         viewModelScope.launch {
             try {
                 repository.setDeviceKind(current.clientId, ip, kind)
                 _state.update { it.copy(savingIp = null) }
-                load()
             } catch (e: ApiException) {
+                patchDevice(ip) { it.copy(kind = previous.orEmpty()) }
                 _state.update { it.copy(savingIp = null, error = e.userMessage) }
             } catch (e: IOException) {
+                patchDevice(ip) { it.copy(kind = previous.orEmpty()) }
                 _state.update { it.copy(savingIp = null, error = e.message ?: "Could not save the device pictogram.") }
             }
         }

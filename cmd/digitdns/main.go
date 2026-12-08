@@ -643,9 +643,10 @@ func main() {
 
 	// Phase D: the operator's configured idle window wins when present, and it
 	// is re-applied live from the dashboard (SessionManager.SetIdleTimeout).
-	// 24h absolute lifetime is unchanged: the idle window is what the flowchart
-	// calls "active session in the last N minutes".
-	sessionManager := service.NewSessionManager(24 * time.Hour)
+	// The idle window is what the flowchart calls "active session in the last N
+	// minutes"; the 7-day absolute ceiling caps a token that keeps being used
+	// (and a stolen one) without forcing a fresh login every day.
+	sessionManager := service.NewSessionManagerWithStore(7*24*time.Hour, 24*time.Hour, db)
 	if idleMin := serverSettings.GetSessionIdleMinutes(); idleMin > 0 {
 		sessionManager.SetIdleTimeout(time.Duration(idleMin) * time.Minute)
 	}

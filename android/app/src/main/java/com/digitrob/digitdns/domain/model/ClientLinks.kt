@@ -21,7 +21,7 @@ object ClientExpiry {
  */
 object ClientLinks {
 
-    /** The read-only subscription page, e.g. `https://dns.example.com:37586/sub/TOKEN`. */
+    /** The read-only subscription page, e.g. `https://dns.example.com:8443/sub/TOKEN`. */
     fun subscriptionLink(origin: String, token: String): String = "${trimOrigin(origin)}/sub/$token"
 
     /** The scripted IP-registration endpoint, e.g. `…/ip/TOKEN`. */

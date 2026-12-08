@@ -95,6 +95,17 @@ func (nopCloser) Close() error { return nil }
 // tracker, TOTP validation and replay guard, then mints a session. It mirrors
 // handleAuthLogin's checks so the two cannot diverge on what a valid credential
 // is.
+// PairExchange consumes a QR pairing ticket minted by the panel. The web layer
+// owns the ticket store and the session manager, so the v3 route is a thin
+// adapter over the same exchange the panel uses.
+func (b *v3Backend) PairExchange(r *http.Request, ticket, device string) (map[string]any, error) {
+	out, err := b.ws.exchangePairTicket(ticket, device)
+	if err != nil {
+		return nil, api.V3Error(api.ErrV3Unauthorized, err.Error())
+	}
+	return out, nil
+}
+
 func (b *v3Backend) Login(r *http.Request, username, password, code string) (string, bool, error) {
 	ws := b.ws
 	clientIP := peerFor(ws, r)

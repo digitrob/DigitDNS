@@ -41,6 +41,14 @@ var (
 	// bucketAllowlistSources holds uploaded/URL allowlist files separately from
 	// the manual allowlist text, so each imported list can be counted and removed.
 	bucketAllowlistSources = []byte("allowlist_sources")
+	// bucketSessions persists dashboard sessions by the SHA-256 hash of the
+	// bearer token, so a daemon restart or deploy does not sign every browser
+	// out. The token itself is never stored.
+	bucketSessions = []byte("sessions")
+	// bucketPairTickets holds short-lived, single-use phone-pairing tickets,
+	// also keyed by hash. They are deliberately separate from sessions so a
+	// ticket sweep can never touch a live login.
+	bucketPairTickets = []byte("pair_tickets")
 )
 
 // bucketsInUse is everything a v1.5.0 database actually holds.
@@ -53,7 +61,7 @@ var (
 // daemon does not make; they are dropped rather than carried forward and audited
 // again at every release.
 var (
-	bucketsInUse   = [][]byte{bucketClients, bucketPolicies, bucketSettings, bucketCustomGroups, bucketGroupIcons, bucketAgents, bucketAgentTokens, bucketFilterLists, bucketFilterSources, bucketPresetCounts, bucketFilterProfiles, bucketAllowlistSources}
+	bucketsInUse   = [][]byte{bucketClients, bucketPolicies, bucketSettings, bucketCustomGroups, bucketGroupIcons, bucketAgents, bucketAgentTokens, bucketFilterLists, bucketFilterSources, bucketPresetCounts, bucketFilterProfiles, bucketAllowlistSources, bucketSessions, bucketPairTickets}
 	bucketsRetired = [][]byte{bucketLogs, bucketUpstreams}
 )
 

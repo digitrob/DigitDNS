@@ -2,10 +2,14 @@ package service
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"log"
 	"strings"
 	"sync"
 	"time"
+
+	"digitdns/internal/database"
 )
 
 // SessionTokenPrefix is the marker every dashboard session token carries. It is
@@ -28,6 +32,17 @@ const sessionTokenBytes = 32
 // through a settings change is never logged out mid-task.
 const DefaultSessionIdleTimeout = 2 * time.Hour
 
+// A "keep me signed in" session gets a longer absolute and idle window. The
+// ordinary dashboard default is 24 h idle / 7 days absolute; the remembered one
+// survives a long weekend and is the replacement for the old form that stored the
+// administrator password in localStorage.
+const (
+	// RememberedSessionTTL is the absolute lifetime of a "keep me signed in"
+	// session. Exported so the document-gate cookie can use the same window.
+	RememberedSessionTTL  = 30 * 24 * time.Hour
+	rememberedIdleTimeout = 7 * 24 * time.Hour
+)
+
 // sessionTouchInterval is how stale lastSeen may get before Validate writes it
 // back. Without it every authenticated request would take the write lock; with
 // it, a busy dashboard takes it at most once a minute per session. It is capped
@@ -41,11 +56,15 @@ type session struct {
 	expires time.Time
 	// lastSeen slides forward as the session is used and drives the idle timeout.
 	lastSeen time.Time
+	// remembered marks a "keep me signed in" session, which uses the longer idle
+	// and absolute windows.
+	remembered bool
 }
 
-// SessionManager holds server-side dashboard login sessions.
-// Session tokens are only valid while present in this in-memory store
-// and are wiped on daemon restart, forcing re-authentication.
+// SessionManager holds server-side dashboard login sessions. The map is keyed by
+// the SHA-256 hash of the token, not the token itself, because the same hashes are
+// what the optional database store persists. Validate hashes the presented token
+// and looks the hash up.
 type SessionManager struct {
 	mu       sync.RWMutex
 	sessions map[string]session
@@ -53,8 +72,11 @@ type SessionManager struct {
 	idleTTL  time.Duration
 	// touchAfter is the resolved lastSeen write-back interval, derived from idleTTL.
 	touchAfter time.Duration
-	stop       chan struct{}
-	stopOnce   sync.Once
+	// store persists hashes so a restart or deploy does not sign every dashboard
+	// out. Nil keeps the historical memory-only behaviour for tests.
+	store    *database.DB
+	stop     chan struct{}
+	stopOnce sync.Once
 }
 
 func NewSessionManager(ttl time.Duration) *SessionManager {
@@ -65,6 +87,17 @@ func NewSessionManager(ttl time.Duration) *SessionManager {
 // idle timeout longer than the absolute lifetime is clamped, since it could never
 // fire.
 func NewSessionManagerWithIdle(ttl, idleTTL time.Duration) *SessionManager {
+	return newSessionManager(ttl, idleTTL, nil)
+}
+
+// NewSessionManagerWithStore is NewSessionManagerWithIdle plus durable session
+// storage. The store holds only SHA-256 hashes, so a copied database cannot be
+// replayed as a live dashboard session.
+func NewSessionManagerWithStore(ttl, idleTTL time.Duration, store *database.DB) *SessionManager {
+	return newSessionManager(ttl, idleTTL, store)
+}
+
+func newSessionManager(ttl, idleTTL time.Duration, store *database.DB) *SessionManager {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
@@ -86,10 +119,52 @@ func NewSessionManagerWithIdle(ttl, idleTTL time.Duration) *SessionManager {
 		ttl:        ttl,
 		idleTTL:    idleTTL,
 		touchAfter: touchAfter,
+		store:      store,
 		stop:       make(chan struct{}),
 	}
+	s.loadPersisted()
 	go s.cleanupLoop()
 	return s
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// loadPersisted restores unexpired sessions from the store. Expired records are
+// removed from the store rather than merely ignored.
+func (s *SessionManager) loadPersisted() {
+	if s.store == nil {
+		return
+	}
+	recs, err := s.store.LoadSessions()
+	if err != nil {
+		log.Printf("[Sessions] could not load persisted sessions: %v", err)
+		return
+	}
+	now := time.Now()
+	var stale []string
+	s.mu.Lock()
+	for hash, rec := range recs {
+		idleTTL := s.idleTTL
+		if rec.Remembered && rememberedIdleTimeout > idleTTL {
+			idleTTL = rememberedIdleTimeout
+		}
+		if now.After(rec.Expires) || now.Sub(rec.LastSeen) > idleTTL {
+			stale = append(stale, hash)
+			continue
+		}
+		s.sessions[hash] = session{
+			expires:    rec.Expires,
+			lastSeen:   rec.LastSeen,
+			remembered: rec.Remembered,
+		}
+	}
+	s.mu.Unlock()
+	for _, hash := range stale {
+		_ = s.store.DeleteSession(hash)
+	}
 }
 
 // Create mints a new random session token prefixed with digitdns_session_.
@@ -99,14 +174,29 @@ func NewSessionManagerWithIdle(ttl, idleTTL time.Duration) *SessionManager {
 // entropy source is broken. A silent short read — a token an attacker could
 // guess — is therefore not a state this function can reach.
 func (s *SessionManager) Create() string {
+	return s.CreateRemembered(false)
+}
+
+// CreateRemembered mints a session with the ordinary or the "keep me signed in"
+// lifetime. The token is the only credential returned; the persisted record is a
+// hash of it.
+func (s *SessionManager) CreateRemembered(remember bool) string {
 	b := make([]byte, sessionTokenBytes)
 	rand.Read(b) //nolint:errcheck // cannot fail; panics instead (Go >= 1.24)
 	token := sessionPrefix + hex.EncodeToString(b)
+	hash := hashToken(token)
 
 	now := time.Now()
+	ttl := s.ttl
+	if remember {
+		ttl = RememberedSessionTTL
+	}
+	sess := session{expires: now.Add(ttl), lastSeen: now, remembered: remember}
+
 	s.mu.Lock()
-	s.sessions[token] = session{expires: now.Add(s.ttl), lastSeen: now}
+	s.sessions[hash] = sess
 	s.mu.Unlock()
+	s.persist(hash, sess)
 	return token
 }
 
@@ -117,13 +207,17 @@ func (s *SessionManager) Validate(token string) bool {
 	if !strings.HasPrefix(token, sessionPrefix) {
 		return false
 	}
+	hash := hashToken(token)
 	s.mu.RLock()
-	sess, ok := s.sessions[token]
+	sess, ok := s.sessions[hash]
 	idleTTL := s.idleTTL
 	touchAfter := s.touchAfter
 	s.mu.RUnlock()
 	if !ok {
 		return false
+	}
+	if sess.remembered && rememberedIdleTimeout > idleTTL {
+		idleTTL = rememberedIdleTimeout
 	}
 
 	now := time.Now()
@@ -135,11 +229,13 @@ func (s *SessionManager) Validate(token string) bool {
 	if now.Sub(sess.lastSeen) >= touchAfter {
 		s.mu.Lock()
 		// Re-read: the session may have been revoked while the lock was released.
-		if cur, still := s.sessions[token]; still {
+		if cur, still := s.sessions[hash]; still {
 			cur.lastSeen = now
-			s.sessions[token] = cur
+			s.sessions[hash] = cur
+			sess = cur
 		}
 		s.mu.Unlock()
+		s.persist(hash, sess)
 	}
 	return true
 }
@@ -149,13 +245,22 @@ func (s *SessionManager) DeleteAll() {
 	s.mu.Lock()
 	s.sessions = make(map[string]session)
 	s.mu.Unlock()
+	if s.store != nil {
+		if err := s.store.ClearSessions(); err != nil {
+			log.Printf("[Sessions] could not clear persisted sessions: %v", err)
+		}
+	}
 }
 
 // Delete revokes a single session token (logout / expiry).
 func (s *SessionManager) Delete(token string) {
+	hash := hashToken(token)
 	s.mu.Lock()
-	delete(s.sessions, token)
+	delete(s.sessions, hash)
 	s.mu.Unlock()
+	if s.store != nil {
+		_ = s.store.DeleteSession(hash)
+	}
 }
 
 // Count returns the number of stored sessions, expired ones included until the
@@ -171,7 +276,8 @@ func (s *SessionManager) Count() int {
 // minute keeps a zero/negative save from turning the panel into an immediate
 // log-out loop; the ceiling stays clamped to the absolute lifetime as in the
 // constructor. The touch interval rides along, so a shorter window still gets
-// refreshed often enough to behave as an idle timeout.
+// refreshed often enough to behave as an idle timeout. Remembered sessions keep
+// their longer window.
 func (s *SessionManager) SetIdleTimeout(idleTTL time.Duration) {
 	if idleTTL < time.Minute {
 		idleTTL = time.Minute
@@ -204,6 +310,19 @@ func (s *SessionManager) Close() {
 	s.stopOnce.Do(func() { close(s.stop) })
 }
 
+func (s *SessionManager) persist(hash string, sess session) {
+	if s.store == nil {
+		return
+	}
+	if err := s.store.SaveSession(hash, database.SessionRecord{
+		Expires:    sess.expires,
+		LastSeen:   sess.lastSeen,
+		Remembered: sess.remembered,
+	}); err != nil {
+		log.Printf("[Sessions] could not persist session: %v", err)
+	}
+}
+
 func (s *SessionManager) cleanupLoop() {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
@@ -212,13 +331,24 @@ func (s *SessionManager) cleanupLoop() {
 		case <-s.stop:
 			return
 		case now := <-ticker.C:
+			var expired []string
 			s.mu.Lock()
-			for tok, sess := range s.sessions {
-				if now.After(sess.expires) || now.Sub(sess.lastSeen) > s.idleTTL {
-					delete(s.sessions, tok)
+			for hash, sess := range s.sessions {
+				idleTTL := s.idleTTL
+				if sess.remembered && rememberedIdleTimeout > idleTTL {
+					idleTTL = rememberedIdleTimeout
+				}
+				if now.After(sess.expires) || now.Sub(sess.lastSeen) > idleTTL {
+					delete(s.sessions, hash)
+					expired = append(expired, hash)
 				}
 			}
 			s.mu.Unlock()
+			if s.store != nil {
+				for _, hash := range expired {
+					_ = s.store.DeleteSession(hash)
+				}
+			}
 		}
 	}
 }

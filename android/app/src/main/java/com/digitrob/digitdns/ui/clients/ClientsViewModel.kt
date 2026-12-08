@@ -302,18 +302,37 @@ class ClientsViewModel @Inject constructor(
      */
     fun setIcon(client: Client, icon: String) {
         if (_state.value.busyId != null) return
-        _state.update { it.copy(busyId = client.id, error = null) }
+        val previous = client.icon
+        // Patch the one row instead of re-listing the roster: the icon is the
+        // only field that changed, and a full refresh would discard any unsaved
+        // inline edit elsewhere on the screen.
+        _state.update { state ->
+            state.copy(
+                busyId = client.id,
+                error = null,
+                clients = state.clients.map { if (it.id == client.id) it.copy(icon = icon) else it },
+            )
+        }
         viewModelScope.launch {
             try {
                 clientsRepository.setIcon(client.id, icon)
-                val snapshot = clientsRepository.listAll()
-                _state.update {
-                    it.copy(clients = snapshot.clients, allowAll = snapshot.allowAll, busyId = null)
-                }
+                _state.update { it.copy(busyId = null) }
             } catch (e: ApiException) {
-                _state.update { it.copy(busyId = null, error = e.userMessage) }
+                _state.update { state ->
+                    state.copy(
+                        busyId = null,
+                        error = e.userMessage,
+                        clients = state.clients.map { if (it.id == client.id) it.copy(icon = previous) else it },
+                    )
+                }
             } catch (e: IOException) {
-                _state.update { it.copy(busyId = null, error = e.message ?: "Could not save the pictogram.") }
+                _state.update { state ->
+                    state.copy(
+                        busyId = null,
+                        error = e.message ?: "Could not save the pictogram.",
+                        clients = state.clients.map { if (it.id == client.id) it.copy(icon = previous) else it },
+                    )
+                }
             }
         }
     }

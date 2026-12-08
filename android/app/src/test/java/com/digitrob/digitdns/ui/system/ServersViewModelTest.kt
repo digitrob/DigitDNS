@@ -7,6 +7,7 @@ import com.digitrob.digitdns.data.AuthRepository
 import com.digitrob.digitdns.data.ServerSwitchResult
 import com.digitrob.digitdns.core.network.SubscriberStatusDto
 import com.digitrob.digitdns.data.SubscriberRepository
+import com.digitrob.digitdns.data.SubscriberProfile
 import com.digitrob.digitdns.data.SubscriberResult
 import com.digitrob.digitdns.data.SubscriberSession
 import com.digitrob.digitdns.domain.model.Connection
@@ -17,6 +18,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -55,6 +57,8 @@ class ServersViewModelTest {
         // Both are relaxed mocks: these tests exercise the admin list, and the
         // subscription row stays null unless a test says otherwise.
         subscriberSession = mockk(relaxed = true)
+        every { subscriberSession.profiles } returns MutableStateFlow<List<SubscriberProfile>>(emptyList())
+        every { subscriberSession.activeId } returns MutableStateFlow<String?>(null)
         appPreferences = mockk(relaxed = true)
         subscriberRepository = mockk(relaxed = true)
     }
@@ -193,38 +197,54 @@ class ServersViewModelTest {
     }
 
     @Test
-    fun aSubscriberSessionAppearsAboveTheSavedServers() = runTest(dispatcher) {
+    fun subscriptionsAppearAboveTheSavedServers() = runTest(dispatcher) {
         val link = SubscriberLink.parse("https://norwich.example:27586/sub/abcdef1234567890")
         assertNotNull(link)
-        every { subscriberSession.currentLink() } returns link
-        every { subscriberSession.currentLabel() } returns "Norwich UI probe"
-        coEvery { subscriberRepository.loadStatus(link!!) } returns
+        val moscow = SubscriberLink.parse("https://minsk.example:27586/sub/9999999999999999")
+        assertNotNull(moscow)
+        val profiles = listOf(
+            SubscriberProfile("sub-norwich", link!!, "", "Norwich UI probe", "", true),
+            SubscriberProfile("sub-minsk", moscow!!, "", "Minsk probe", "", true),
+        )
+        every { subscriberSession.profiles } returns MutableStateFlow(profiles)
+        every { subscriberSession.activeId } returns MutableStateFlow("sub-norwich")
+        coEvery { subscriberRepository.loadStatus(link) } returns
             SubscriberResult.Ok(SubscriberStatusDto(status = "active"))
+        coEvery { subscriberRepository.loadStatus(moscow) } returns
+            SubscriberResult.Ok(SubscriberStatusDto(status = "suspended"))
         coEvery { authRepository.currentConnection() } returns activeConnection()
         coEvery { authRepository.listServers() } returns listOf(activeConnection())
 
         val viewModel = ServersViewModel(authRepository, subscriberSession, appPreferences, subscriberRepository)
         advanceUntilIdle()
 
-        val row = viewModel.state.value.subscription
-        assertNotNull(row)
-        assertEquals("Norwich UI probe", row?.label)
-        assertEquals("norwich.example:27586", row?.authority)
-        assertEquals("https://norwich.example:27586/sub/abcdef…7890", row?.maskedUrl)
-        assertEquals(true, row?.isActive)
+        val rows = viewModel.state.value.subscriptions
+        assertEquals(2, rows.size)
+        assertEquals("Norwich UI probe", rows[0].label)
+        assertEquals("norwich.example:27586", rows[0].authority)
+        assertEquals("https://norwich.example:27586/sub/abcdef…7890", rows[0].maskedUrl)
+        assertTrue(rows[0].isCurrent)
+        assertEquals(true, rows[0].isActive)
+        assertEquals("Minsk probe", rows[1].label)
+        assertEquals(false, rows[1].isCurrent)
+        assertEquals(false, rows[1].isActive)
     }
 
     @Test
-    fun openingTheSubscriptionSwitchesToSubscriberMode() = runTest(dispatcher) {
-        every { subscriberSession.currentLink() } returns
-            SubscriberLink.parse("https://norwich.example:27586/sub/abcdef1234567890")
-        every { subscriberSession.currentLabel() } returns "Norwich UI probe"
+    fun openingOneSubscriptionSwitchesToSubscriberMode() = runTest(dispatcher) {
+        val link = SubscriberLink.parse("https://norwich.example:27586/sub/abcdef1234567890")
+        assertNotNull(link)
+        every { subscriberSession.profiles } returns MutableStateFlow(
+            listOf(SubscriberProfile("sub-norwich", link!!, "", "Norwich UI probe", "", true)),
+        )
+        every { subscriberSession.activeId } returns MutableStateFlow("sub-norwich")
+        every { subscriberSession.switchTo("sub-norwich") } returns true
         coEvery { authRepository.currentConnection() } returns activeConnection()
         coEvery { authRepository.listServers() } returns emptyList()
 
         val viewModel = ServersViewModel(authRepository, subscriberSession, appPreferences, subscriberRepository)
         advanceUntilIdle()
-        viewModel.openSubscriber()
+        viewModel.openSubscriber("sub-norwich")
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value.openSubscriber)

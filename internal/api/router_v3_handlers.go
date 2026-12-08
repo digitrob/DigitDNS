@@ -68,6 +68,34 @@ func (a *API) handleV3Login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleV3PairExchange is the phone half of the QR pairing handshake. It is
+// keyless by design — the one-time ticket is the credential — and is gated only
+// by the REST exposure rule, like login.
+func (a *API) handleV3PairExchange(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	if a.v3Backend == nil {
+		v3BackendUnavailable(w, r)
+		return
+	}
+	var req struct {
+		Ticket string `json:"ticket"`
+		Device string `json:"device"`
+	}
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	data, err := a.v3Backend.PairExchange(r, req.Ticket, req.Device)
+	if err != nil {
+		writeProblemAt(w, r, http.StatusUnauthorized, "unauthorized", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(data)
+}
+
 func (a *API) handleV3Logout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeProblemAt(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")

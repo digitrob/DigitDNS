@@ -1,16 +1,20 @@
 package com.digitrob.digitdns.ui.clients
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,11 +26,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -38,8 +45,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,14 +60,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.digitrob.digitdns.R
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -75,6 +89,7 @@ import com.digitrob.digitdns.ui.components.PanelRefreshBox
 import com.digitrob.digitdns.ui.components.PanelScreenHeader
 import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.PanelToggle
+import com.digitrob.digitdns.ui.components.QrCode
 import com.digitrob.digitdns.ui.components.SwipeToDeleteRow
 import com.digitrob.digitdns.ui.components.QuotaBar
 import com.digitrob.digitdns.ui.components.StatusBadge
@@ -295,6 +310,7 @@ private fun ClientRow(
     actions: ClientRowActions,
 ) {
     var showBotCard by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
 
     PanelCard(
         modifier = Modifier.fillMaxWidth().clickableText(actions.onOpen),
@@ -307,6 +323,7 @@ private fun ClientRow(
                 busy = busy,
                 actions = actions,
                 onShowBotCard = { showBotCard = true },
+                onShowQr = { showQr = true },
             )
             ClientRowSummary(
                 client = client,
@@ -326,6 +343,15 @@ private fun ClientRow(
             onCopy = actions.onCopy,
         )
     }
+
+    if (showQr) {
+        ClientQrDialog(
+            client = client,
+            origin = origin,
+            onCopy = actions.onCopy,
+            onDismiss = { showQr = false },
+        )
+    }
 }
 
 /** Name, status and the kebab menu — the top line of a roster row. */
@@ -336,6 +362,7 @@ private fun ClientRowHeading(
     busy: Boolean,
     actions: ClientRowActions,
     onShowBotCard: () -> Unit,
+    onShowQr: () -> Unit,
 ) {
     val colors = DigitDnsTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -387,6 +414,7 @@ private fun ClientRowHeading(
             busy = busy,
             actions = actions,
             onShowBotCard = onShowBotCard,
+            onShowQr = onShowQr,
         )
     }
 }
@@ -449,7 +477,8 @@ private fun ClientIconPicker(client: Client, onSetIcon: (String) -> Unit) {
     }
 }
 
-/** The row menu: link, bot, +30 days and lifetime, plus the link preview popup. */
+/** The row menu: link, QR, bot, +30 days and lifetime, plus the link preview popup. */
+@Suppress("LongMethod") // One menu with its anchored link-preview popup; splitting hides the grouping.
 @Composable
 private fun ClientRowMenu(
     client: Client,
@@ -457,6 +486,7 @@ private fun ClientRowMenu(
     busy: Boolean,
     actions: ClientRowActions,
     onShowBotCard: () -> Unit,
+    onShowQr: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
@@ -480,6 +510,15 @@ private fun ClientRowMenu(
                 onClick = {
                     menuOpen = false
                     showLink = true
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clients_show_qr)) },
+                leadingIcon = { Icon(Icons.Filled.QrCode2, contentDescription = null) },
+                enabled = origin.isNotBlank(),
+                onClick = {
+                    menuOpen = false
+                    onShowQr()
                 },
             )
             DropdownMenuItem(
@@ -633,6 +672,186 @@ private fun clientActivityLine(client: Client, query: ClientQueryWindow): String
     val queries = "$count queries"
     val seen = client.lastSeen?.let { "last seen ${relayRelativeAge(it.toString())}" } ?: "never seen"
     return "$queries · $seen"
+}
+
+/** The QR bitmap is fixed so toggling the secret only redraws it, never resizes the card. */
+private val QR_SIZE = 200.dp
+private val QR_WARNING_HEIGHT = 30.dp
+
+/** The subscription QR, with the same "include secret" option as the web card. */
+@Suppress("LongMethod") // The QR, link, toggle, fixed warning slot and copy actions are one card.
+@Composable
+private fun ClientQrDialog(
+    client: Client,
+    origin: String,
+    onCopy: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var includeSecret by remember { mutableStateOf(false) }
+    val link = if (origin.isBlank()) "" else ClientLinks.subscriptionLink(origin, client)
+    val secret = client.registerSecret
+    val content = when {
+        link.isBlank() -> ""
+        includeSecret && secret.isNotBlank() ->
+            "digitdns://sub?link=${Uri.encode(link)}&secret=${Uri.encode(secret)}"
+        else -> link
+    }
+    // A hand-rolled dialog instead of PanelDialog/AlertDialog: the stock title,
+    // text and action slots add ~80dp of empty padding around what is really just
+    // a QR square and two short rows. Every slot below has a fixed height, so
+    // toggling the secret only redraws the QR bitmap -- the card never resizes.
+    val container = DigitDnsTheme.colors.bgCard.compositeOver(DigitDnsTheme.colors.bgMain)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 300.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = container,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.clients_qr_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.size(QR_SIZE).clip(RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (content.isNotBlank()) {
+                            QrCode(content = content, size = QR_SIZE)
+                        } else {
+                            Text(
+                                text = stringResource(R.string.clients_qr_no_origin),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DigitDnsTheme.colors.warning,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    Text(
+                        text = link,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PanelMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // Full URL, wrapped: truncating it with an ellipsis hid the
+                        // token, and the wrapped lines give the card its taller,
+                        // portrait-rectangle shape.
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = secret.isNotBlank()) { includeSecret = !includeSecret },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // A hand-drawn checkbox: material's has a mandatory 48dp
+                        // touch target, which would be taller than this whole row.
+                        val accent = MaterialTheme.colorScheme.primary
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (includeSecret) accent else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (includeSecret) accent else DigitDnsTheme.colors.borderColor,
+                                    RoundedCornerShape(4.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (includeSecret) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = DigitDnsTheme.colors.knob,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.clients_qr_include_secret),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // Fixed-height warning slot so the message appearing cannot move
+                    // the QR, the link or the buttons.
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(QR_WARNING_HEIGHT),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (includeSecret && secret.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.clients_qr_secret_warning),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DigitDnsTheme.colors.warning,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onCopy(link, "Subscription link") },
+                            enabled = link.isNotBlank(),
+                            modifier = Modifier.height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.clients_copy_link),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onCopy(secret, "Registration secret") },
+                            enabled = includeSecret && secret.isNotBlank(),
+                            modifier = Modifier.height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.clients_qr_copy_secret),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** The bot provisioning text, shown whole: it is meant to be copied, not read in the app. */

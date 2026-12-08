@@ -59,7 +59,7 @@ class RelayAgentsViewModelTest {
         serverUrlProvider = mockk(relaxed = true)
         every { serverUrlProvider.current() } returns Connection(
             host = "panel.example",
-            port = 37586,
+            port = 8443,
             adminPath = "secret-admin",
             label = "Home",
         )

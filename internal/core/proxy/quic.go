@@ -56,7 +56,7 @@ const (
 // quicRejector owns the UDP socket bound alongside the TCP relay. One goroutine
 // reads it; the counters are atomic so the stats service can read them at any
 // time.
-type quicRejector struct {
+type QUICRejector struct {
 	conn *net.UDPConn
 
 	rejected atomic.Uint64
@@ -75,9 +75,9 @@ type quicSource struct {
 	last   time.Time
 }
 
-func newQUICRejector(conn *net.UDPConn) *quicRejector {
+func NewQUICRejector(conn *net.UDPConn) *QUICRejector {
 	now := time.Now()
-	return &quicRejector{
+	return &QUICRejector{
 		conn:      conn,
 		sources:   make(map[netip.Addr]*quicSource),
 		lastSweep: now,
@@ -87,7 +87,7 @@ func newQUICRejector(conn *net.UDPConn) *quicRejector {
 }
 
 // run reads datagrams until the context ends or the socket is closed by Stop.
-func (q *quicRejector) run(ctx context.Context) {
+func (q *QUICRejector) Run(ctx context.Context) {
 	buf := make([]byte, 64*1024)
 	for {
 		// The deadline makes context cancellation observable without closing the
@@ -115,7 +115,7 @@ func (q *quicRejector) run(ctx context.Context) {
 	}
 }
 
-func (q *quicRejector) handle(pkt []byte, addr netip.AddrPort) {
+func (q *QUICRejector) handle(pkt []byte, addr netip.AddrPort) {
 	if len(pkt) < quicMinInitialPacket {
 		q.ignored.Add(1)
 		return
@@ -134,7 +134,7 @@ func (q *quicRejector) handle(pkt []byte, addr netip.AddrPort) {
 }
 
 // allow applies the per-source and global token buckets.
-func (q *quicRejector) allow(ip netip.Addr) bool {
+func (q *QUICRejector) allow(ip netip.Addr) bool {
 	now := time.Now()
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -174,7 +174,7 @@ func (q *quicRejector) allow(ip netip.Addr) bool {
 
 // sweepLocked drops idle sources. force bounds the map even when every tracked
 // source is recent: only the map-size path passes true.
-func (q *quicRejector) sweepLocked(now time.Time, force bool) {
+func (q *QUICRejector) sweepLocked(now time.Time, force bool) {
 	q.lastSweep = now
 	for ip, g := range q.sources {
 		if now.Sub(g.last) > quicRejectSourceTTL {
@@ -192,11 +192,34 @@ func (q *quicRejector) sweepLocked(now time.Time, force bool) {
 	}
 }
 
-func (q *quicRejector) stats() (rejected, ignored, limited uint64) {
+func (q *QUICRejector) Stats() (rejected, ignored, limited uint64) {
 	if q == nil {
 		return 0, 0, 0
 	}
 	return q.rejected.Load(), q.ignored.Load(), q.limited.Load()
+}
+
+// Close stops the reader by closing its socket. Run observes net.ErrClosed and
+// returns; calling Close on a nil or already-closed guard is harmless.
+func (q *QUICRejector) Close() error {
+	if q == nil || q.conn == nil {
+		return nil
+	}
+	return q.conn.Close()
+}
+
+// ListenQUICRejector4 is the IPv4-only companion to ListenQUICRejector. The
+// relay agent rebinds in this mode when the hub turns IPv6 off, and a plain
+// "udp" wildcard would still accept IPv6 on some platforms.
+func ListenQUICRejector4(host string, port int) (*net.UDPConn, error) {
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "0.0.0.0"
+	}
+	addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	return net.ListenUDP("udp4", addr)
 }
 
 // parseQUICLongHeader extracts the connection IDs from a QUIC long-header
@@ -260,27 +283,27 @@ func (s *Server) startQUICRejector(ctx context.Context) {
 		host = "0.0.0.0"
 	}
 
-	conn, err := listenQUICRejector(host, port)
+	conn, err := ListenQUICRejector(host, port)
 	if err != nil {
 		log.Printf("[SNI Proxy] Warning: QUIC fast-fail guard could not bind UDP %d: %v (QUIC clients will wait for their own timeout)", port, err)
 		return
 	}
 
-	rejector := newQUICRejector(conn)
+	rejector := NewQUICRejector(conn)
 	s.mu.Lock()
 	s.quic = rejector
 	s.quicConn = conn
 	s.mu.Unlock()
 
 	log.Printf("[SNI Proxy] QUIC fast-fail guard listening on UDP %d", port)
-	go rejector.run(ctx)
+	go rejector.Run(ctx)
 }
 
-// listenQUICRejector binds the wildcard exactly as the TCP listeners do: the
+// ListenQUICRejector binds the wildcard exactly as the TCP listeners do: the
 // unspecified "0.0.0.0" becomes "::" so a dual-stack host answers QUIC on both
 // families, while an explicitly named address keeps its own family. A host with
 // IPv6 disabled falls back to IPv4.
-func listenQUICRejector(host string, port int) (*net.UDPConn, error) {
+func ListenQUICRejector(host string, port int) (*net.UDPConn, error) {
 	listenHost := host
 	if host == "0.0.0.0" {
 		listenHost = "::"

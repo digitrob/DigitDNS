@@ -337,6 +337,10 @@ private fun DigitDnsGraph(
                 onSignedOut = goToLogin,
                 onForgotten = goToLogin,
                 onSwitchToAdmin = goToDashboard,
+                onLoginRequired = goToLogin,
+                onAddServer = {
+                    navController.navigate(Routes.LOGIN_ADD) { launchSingleTop = true }
+                },
             )
         }
         composable(Routes.DASHBOARD) {

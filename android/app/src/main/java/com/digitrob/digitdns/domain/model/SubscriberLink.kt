@@ -56,15 +56,34 @@ data class SubscriberLink(
             if (scheme != "http" && scheme != "https") return null
             val authority = uri.rawAuthority?.takeIf { it.isNotBlank() } ?: return null
             val path = uri.path ?: return null
-            val marker = path.indexOf("/sub/")
-            if (marker < 0) return null
-            val token = path.substring(marker + "/sub/".length).trim().trim('/').substringBefore('/')
-            if (token.isBlank() || token.any { it.isWhitespace() }) return null
+            val token = subscriptionTokenFromPath(path) ?: return null
             return SubscriberLink(
                 origin = "$scheme://$authority",
                 token = token,
                 host = uri.host ?: authority.substringBefore(':').removeSurrounding("[", "]"),
             )
+        }
+
+        /**
+         * The token from either link the panel issues for the same account: the
+         * read-only portal (/sub/<token>) or the IP-registration endpoint
+         * (/ip/<token>). An operator copying "the link" from the user card can
+         * easily pick the latter; both carry the same token, so the subscriber
+         * surface can derive the portal URL from either. The path segment is
+         * matched case-insensitively so a hand-typed /SUB/ link still works.
+         */
+        private fun subscriptionTokenFromPath(path: String): String? {
+            val lowerPath = path.lowercase(Locale.ROOT)
+            val marker = when {
+                lowerPath.contains("/sub/") -> "/sub/"
+                lowerPath.contains("/ip/") -> "/ip/"
+                else -> return null
+            }
+            val token = path.substring(lowerPath.indexOf(marker) + marker.length)
+                .trim()
+                .trim('/')
+                .substringBefore('/')
+            return token.takeIf { it.isNotBlank() && it.none(Char::isWhitespace) }
         }
     }
 }

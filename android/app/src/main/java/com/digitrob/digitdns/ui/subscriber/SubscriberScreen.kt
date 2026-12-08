@@ -73,6 +73,7 @@ import com.digitrob.digitdns.ui.components.PanelSectionTitle
 import com.digitrob.digitdns.ui.components.PanelSnackbarHost
 import com.digitrob.digitdns.ui.components.showPanelToast
 import com.digitrob.digitdns.ui.components.StatusBadge
+import com.digitrob.digitdns.ui.system.ServerSwitcherDialog
 import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.theme.PanelMono
 
@@ -97,11 +98,14 @@ internal data class RegisterForm(
  * is kept compact so each tab fits a phone without scrolling where the text scale
  * allows it; a scroll is still there as the fallback for large fonts.
  */
+@Suppress("LongMethod") // Three tabs, the trust prompt and the subscription switcher share one screen state.
 @Composable
 fun SubscriberScreen(
     onSignedOut: () -> Unit,
     onForgotten: () -> Unit,
     onSwitchToAdmin: () -> Unit,
+    onLoginRequired: () -> Unit,
+    onAddServer: () -> Unit,
     viewModel: SubscriberViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -109,6 +113,7 @@ fun SubscriberScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(SubscriberTab.STATUS) }
+    var showServerSwitcher by rememberSaveable { mutableStateOf(false) }
     val onCopy: (String) -> Unit = { value ->
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText("DigitDNS", value))
@@ -174,6 +179,7 @@ fun SubscriberScreen(
                         viewModel = viewModel,
                         onCopy = onCopy,
                         onSwitchToAdmin = viewModel::switchToAdmin,
+                        onSwitchSubscription = { showServerSwitcher = true },
                     )
                 }
             }
@@ -185,6 +191,28 @@ fun SubscriberScreen(
             prompt = prompt,
             onTrust = viewModel::trustCurrentHost,
             onDismiss = viewModel::dismissTrust,
+        )
+    }
+
+    if (showServerSwitcher) {
+        ServerSwitcherDialog(
+            onDismiss = { showServerSwitcher = false },
+            onAddServer = {
+                showServerSwitcher = false
+                onAddServer()
+            },
+            onLoginRequired = {
+                showServerSwitcher = false
+                onLoginRequired()
+            },
+            onSwitched = {
+                showServerSwitcher = false
+                onSwitchToAdmin()
+            },
+            onOpenSubscriber = {
+                showServerSwitcher = false
+                viewModel.onActiveSubscriptionChanged()
+            },
         )
     }
 }

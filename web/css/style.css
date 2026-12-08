@@ -7073,7 +7073,7 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 .clients-col-expiry { width: 11rem; }
 .clients-col-queries { width: 8rem; }
 .clients-col-seen { width: 6rem; }
-.clients-col-actions { width: 9.5rem; }
+.clients-col-actions { width: 11rem; }
 /* A fixed slot for the status pill keeps the LAN-device icon beside it from
  * shifting when the label changes between ACTIVE, EXPIRED, DISABLED and
  * NO QUOTA. The pill right-aligns inside the slot. */
@@ -7879,6 +7879,21 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
   line-height: 0;
 }
 .client-icon-btn:hover { border-color: rgba(34, 211, 238, 0.5); }
+.client-qr-box {
+  width: 260px;
+  height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 11px;
+}
+.client-qr-box svg { width: 100%; height: 100%; display: block; }
+.client-qr-box.is-loading { opacity: 0.5; }
+.client-qr-warning { min-height: 2rem; }
 .client-icon-glyph { width: 14px; height: 14px; }
 .icon-picker-glyph { width: 15px; height: 15px; flex-shrink: 0; }
 .icon-picker-check { width: 14px; height: 14px; color: var(--accent-green); flex-shrink: 0; }
@@ -7888,6 +7903,7 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 .is-kind-laptop { color: rgb(var(--kind-cyan)); }
 .is-kind-phone { color: rgb(var(--c-emerald-400)); }
 .is-kind-tablet { color: rgb(var(--c-purple-400)); }
+.is-kind-watch { color: rgb(var(--c-rose-500)); }
 .is-kind-tv { color: rgb(var(--kind-orange)); }
 .is-kind-server { color: rgb(var(--kind-cyan)); }
 .is-kind-router { color: rgb(var(--c-amber-400)); }
@@ -7895,6 +7911,10 @@ html.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
 .is-kind-camera { color: rgb(var(--c-red-400)); }
 .is-kind-iot { color: rgb(var(--c-emerald-400)); }
 .is-kind-speaker { color: rgb(var(--c-purple-400)); }
+.is-kind-home { color: rgb(var(--c-emerald-400)); }
+.is-kind-ac { color: rgb(var(--kind-cyan)); }
+.is-kind-heating { color: rgb(var(--kind-orange)); }
+.is-kind-media { color: rgb(var(--c-purple-400)); }
 .is-kind-car { color: rgb(var(--c-red-400)); }
 .is-kind-ev { color: rgb(var(--c-emerald-400)); }
 .is-kind-vacuum { color: rgb(var(--kind-cyan)); }

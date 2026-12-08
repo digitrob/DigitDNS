@@ -138,7 +138,7 @@ private fun ServerSwitchContent(
     state: ServersUiState,
     onAddServer: () -> Unit,
     onSwitch: (String) -> Unit,
-    onOpenSubscriber: () -> Unit,
+    onOpenSubscriber: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         state.error?.let { message ->
@@ -149,8 +149,11 @@ private fun ServerSwitchContent(
             )
         }
 
-        state.subscription?.let { subscription ->
-            SubscriptionSwitchRow(subscription = subscription, onOpen = onOpenSubscriber)
+        state.subscriptions.forEach { subscription ->
+            SubscriptionSwitchRow(
+                subscription = subscription,
+                onOpen = { onOpenSubscriber(subscription.id) },
+            )
             HorizontalDivider()
         }
 
@@ -204,8 +207,8 @@ private fun SubscriptionSwitchRow(subscription: SubscriptionRow, onOpen: () -> U
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
-            Icons.Filled.Person,
-            contentDescription = null,
+            imageVector = if (subscription.isCurrent) Icons.Filled.Check else Icons.Filled.Person,
+            contentDescription = if (subscription.isCurrent) stringResource(R.string.servers_active) else null,
             tint = MaterialTheme.colorScheme.primary,
         )
         Column(modifier = Modifier.weight(1f)) {

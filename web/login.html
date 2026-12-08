@@ -284,7 +284,7 @@
 
       <label class="remember" for="login-remember">
         <input type="checkbox" id="login-remember" name="remember">
-        <span>Remember me</span>
+        <span>Keep me signed in</span>
       </label>
 
       <div id="login-error" class="error" role="alert" aria-live="assertive"></div>
@@ -325,32 +325,25 @@
       var submitBtn = document.getElementById('login-submit');
       var rememberBox = document.getElementById('login-remember');
 
-      // Remember me. The session token alone cannot keep the operator signed in:
-      // sessions live in the daemon's memory and expire after two idle hours, so
-      // this form is what a restart or a long break comes back to. Ticking the box
-      // stores the submitted pair under its own localStorage key (the key the
-      // retired dashboard overlay used, kept for continuity) and fills both fields
-      // next time. It
-      // is plain JSON on this origin, not encrypted; unticking deletes it at once.
-      var REMEMBER_KEY = 'digitdns_remember';
+      // "Keep me signed in" asks the server for a longer session; this page never
+      // stores the password. The bearer token in localStorage is the only
+      // credential. The old plaintext remember pair is deleted on load so an
+      // upgrade also removes a password left by an earlier build.
+      var LAST_USER_KEY = 'digitdns_last_user';
 
-      function readRemembered() {
-        try {
-          var raw = localStorage.getItem(REMEMBER_KEY);
-          if (!raw) return null;
-          var saved = JSON.parse(raw);
-          if (!saved || typeof saved.u !== 'string' || typeof saved.p !== 'string') return null;
-          return saved;
-        } catch (e) { return null; }
+      function readLastUser() {
+        try { return localStorage.getItem(LAST_USER_KEY) || ''; } catch (e) { return ''; }
       }
 
-      function saveRemembered(username, password) {
-        try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u: username, p: password })); } catch (e) { /* storage blocked */ }
+      function saveLastUser(username) {
+        try { localStorage.setItem(LAST_USER_KEY, username); } catch (e) { /* storage blocked */ }
       }
 
-      function forgetRemembered() {
-        try { localStorage.removeItem(REMEMBER_KEY); } catch (e) { /* storage blocked */ }
+      function forgetLastUser() {
+        try { localStorage.removeItem(LAST_USER_KEY); } catch (e) { /* storage blocked */ }
       }
+
+      try { localStorage.removeItem('digitdns_remember'); } catch (e) { /* old plaintext pair */ }
 
       function showError(text) {
         errBox.textContent = text;
@@ -368,7 +361,12 @@
         fetch(BASE + '/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: username, password: password, code: code })
+          body: JSON.stringify({
+            username: username,
+            password: password,
+            code: code,
+            remember: !!(rememberBox && rememberBox.checked)
+          })
         }).then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (body) {
             if (!res.ok) {
@@ -389,10 +387,12 @@
               showError(MSG.net);
               return;
             }
-            // Only a verified login is worth remembering: a rejected password
-            // would otherwise be prefilled on the next visit.
-            if (rememberBox.checked) saveRemembered(username, password);
-            else forgetRemembered();
+            // Only the username is kept for prefill; the password never reaches
+            // storage. The session token below is the credential the dashboard
+            // uses, and the server has already applied the longer lifetime when
+            // the box was ticked.
+            if (rememberBox.checked) saveLastUser(username);
+            else forgetLastUser();
             // Store the session under the canonical key the dashboard reads.
             try { localStorage.setItem('digitdns_token', body.token); } catch (e2) { /* private mode */ }
             // Return to the dashboard tab the operator was on when the session
@@ -418,20 +418,19 @@
         });
       });
 
-      // Unticking forgets the stored pair immediately rather than at the next
-      // successful sign-in, so "off" never leaves a password behind.
+      // Unticking forgets the remembered username immediately; the password was
+      // never stored.
       rememberBox.addEventListener('change', function () {
-        if (!rememberBox.checked) forgetRemembered();
+        if (!rememberBox.checked) forgetLastUser();
       });
 
-      // Fill the fields before the first paint, then put the cursor where the
-      // operator will type: the password when the pair came back, otherwise the
-      // username.
-      var savedLogin = readRemembered();
-      if (savedLogin) {
+      // Fill the username before the first paint and put the cursor on the
+      // password. A username is not a secret; the password field always starts
+      // empty.
+      var savedUser = readLastUser();
+      if (savedUser) {
         rememberBox.checked = true;
-        document.getElementById('login-username').value = savedLogin.u;
-        document.getElementById('login-password').value = savedLogin.p;
+        document.getElementById('login-username').value = savedUser;
         document.getElementById('login-password').focus();
       } else {
         // Focus the first empty field, for keyboard operators.

@@ -48,7 +48,7 @@ class SettingsApiTest {
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """
-                {"server":{"public_ip":"203.0.113.7","bind_host":"0.0.0.0","web_port":37586,
+                {"server":{"public_ip":"203.0.113.7","bind_host":"0.0.0.0","web_port":8443,
                 "admin_username":"admin","admin_password_weak":true,"api_key":"abcd",
                 "api_bind":"10.0.0.0/8","api_bind_list":["10.0.0.0/8"],"session_idle_minutes":60,
                 "hide_lan_reverse_logs":true,"admin_path":"/x"},"tls":{"domain":"dns.example","panel_https":true}}

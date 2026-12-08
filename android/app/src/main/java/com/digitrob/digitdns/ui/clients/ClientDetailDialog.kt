@@ -703,6 +703,7 @@ private fun ClientCredentials(
 ) {
     var secretVisible by remember { mutableStateOf(false) }
     val subscription = if (origin.isBlank()) "" else ClientLinks.subscriptionLink(origin, client)
+    val registration = if (origin.isBlank()) "" else ClientLinks.registrationEndpoint(origin, client)
     val nextReset = client.nextTrafficReset?.let {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             .withZone(ZoneId.systemDefault())
@@ -719,6 +720,12 @@ private fun ClientCredentials(
                 label = "Subscription",
                 value = subscription.ifBlank { "Not configured" },
                 copyValue = subscription.takeIf { it.isNotBlank() },
+                onCopy = onCopy,
+            )
+            CredentialRow(
+                label = "Reg link",
+                value = registration.ifBlank { "Not configured" },
+                copyValue = registration.takeIf { it.isNotBlank() },
                 onCopy = onCopy,
             )
             CredentialRow(

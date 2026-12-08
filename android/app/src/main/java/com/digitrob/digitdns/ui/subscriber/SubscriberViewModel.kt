@@ -186,6 +186,24 @@ class SubscriberViewModel @Inject constructor(
         viewModelScope.launch { appPreferences.setThemeMode(mode) }
     }
 
+    /**
+     * The active subscription changed from the server switcher. The old account's
+     * status is not evidence about the new one, so clear it before fetching.
+     */
+    fun onActiveSubscriptionChanged() {
+        _state.update {
+            it.copy(
+                status = null,
+                error = null,
+                loading = true,
+                secretSaved = session.hasSavedSecret(),
+                adminAvailable = authRepository.hasCredential(),
+                exit = null,
+            )
+        }
+        refresh()
+    }
+
     /** The full portal link, for the browser and the copy action. */
     fun portalUrl(): String? = session.currentLink()?.portalUrl
 
@@ -213,10 +231,10 @@ class SubscriberViewModel @Inject constructor(
         }
     }
 
-    /** Drop the link, the secret and the pin; return the app to Admin. */
+    /** Drop this subscription only; the other accounts in the roster stay saved. */
     fun forget() {
         viewModelScope.launch {
-            session.forget()
+            session.forgetActive()
             appPreferences.setSubscriberActive(false)
             appPreferences.setAppMode(AppMode.ADMIN)
             _state.update { it.copy(exit = SubscriberExit.FORGOTTEN) }

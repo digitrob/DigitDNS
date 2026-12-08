@@ -13,6 +13,8 @@ import com.digitrob.digitdns.data.SubscriberRepository
 import com.digitrob.digitdns.data.SubscriberResult
 import com.digitrob.digitdns.data.SubscriberSession
 import com.digitrob.digitdns.data.ThemeMode
+import com.digitrob.digitdns.domain.model.LoginQr
+import com.digitrob.digitdns.domain.model.LoginQrParser
 import com.digitrob.digitdns.domain.model.SubscriberLink
 import com.digitrob.digitdns.domain.model.Connection
 import com.digitrob.digitdns.domain.model.CredentialMode
@@ -24,10 +26,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.net.URI
+import java.util.Locale
 import javax.inject.Inject
 
 /** RFC 6238 codes are six digits. */
 private const val TOTP_CODE_LENGTH = 6
+private const val DEFAULT_HTTPS_PORT = 443
+private const val DEFAULT_HTTP_PORT = 80
 
 /** Which product surface the login form is for. */
 enum class LoginRole { ADMIN, SUBSCRIBER }
@@ -126,6 +132,8 @@ class LoginViewModel @Inject constructor(
 
     /** Set while a subscriber link is waiting for its certificate to be trusted. */
     private var trustSubscriberHost: String? = null
+    /** A pairing ticket waiting for the operator to trust a new certificate. */
+    private var pendingPairTicket: String? = null
 
     /**
      * Prepare the form. Called once by the screen.
@@ -221,6 +229,105 @@ class LoginViewModel @Inject constructor(
     fun onSaveSubscriberChange(value: Boolean) = _state.update { it.copy(saveSubscriber = value) }
 
     /**
+     * Handle one scanned QR. A subscription link is filled and submitted exactly
+     * like a pasted one; a pairing ticket stages the server from the QR and
+     * exchanges it for a session. Nothing is adopted until the server confirms.
+     */
+    fun onQrScanned(content: String) {
+        val qr = LoginQrParser.parse(content)
+        if (qr == null) {
+            _state.update {
+                it.copy(
+                    error = context.getString(R.string.login_qr_invalid),
+                    subscriberError = context.getString(R.string.login_qr_invalid),
+                )
+            }
+            return
+        }
+        when (qr) {
+            is LoginQr.Subscription -> {
+                _state.update {
+                    it.copy(
+                        role = LoginRole.SUBSCRIBER,
+                        subscriberLink = qr.link.portalUrl,
+                        subscriberSecret = qr.secret,
+                        subscriberError = null,
+                        saveSubscriber = true,
+                    )
+                }
+                submitSubscriber()
+            }
+            is LoginQr.Pair -> beginPair(qr)
+        }
+    }
+
+    private fun beginPair(qr: LoginQr.Pair) {
+        val uri = runCatching { URI(qr.origin) }.getOrNull()
+        val host = uri?.host?.removeSurrounding("[", "]")
+        if (host.isNullOrBlank()) {
+            _state.update { it.copy(error = context.getString(R.string.login_qr_invalid)) }
+            return
+        }
+        val isHttps = uri.scheme?.lowercase(Locale.ROOT) != "http"
+        val port = if (uri.port > 0) uri.port else if (isHttps) DEFAULT_HTTPS_PORT else DEFAULT_HTTP_PORT
+        pendingPairTicket = qr.ticket
+        _state.update {
+            it.copy(
+                role = LoginRole.ADMIN,
+                connectionId = "",
+                host = host,
+                port = port.toString(),
+                adminPath = qr.adminPath,
+                isHttps = isHttps,
+                credentialMode = CredentialMode.SESSION,
+                isLoading = true,
+                error = null,
+                subscriberError = null,
+                trustPrompt = null,
+            )
+        }
+        viewModelScope.launch { submitPair(qr.ticket, stage = true) }
+    }
+
+    private suspend fun submitPair(ticket: String, stage: Boolean) {
+        val current = _state.value
+        val connection = Connection(
+            id = "",
+            host = current.host,
+            port = current.port.toIntOrNull() ?: 443,
+            adminPath = current.adminPath,
+            isHttps = current.isHttps,
+            credentialMode = CredentialMode.SESSION,
+        )
+        if (stage) authRepository.stageConnection(connection)
+        when (val result = authRepository.loginWithPairTicket(ticket)) {
+            is LoginResult.Success -> {
+                pendingPairTicket = null
+                authRepository.commitStagedConnection()
+                appPreferences.setAppMode(AppMode.ADMIN)
+                appPreferences.setSubscriberActive(false)
+                _state.update { it.copy(isLoading = false, authenticated = true) }
+            }
+            is LoginResult.TrustRequired -> {
+                pendingPairTicket = ticket
+                promptTrust(result.fingerprint, result.changedFrom)
+            }
+            LoginResult.TwoFactorRequired -> {
+                pendingPairTicket = null
+                authRepository.rollbackStagedConnection()
+                _state.update {
+                    it.copy(isLoading = false, error = context.getString(R.string.login_qr_needs_password))
+                }
+            }
+            is LoginResult.Failure -> {
+                pendingPairTicket = null
+                authRepository.rollbackStagedConnection()
+                _state.update { it.copy(isLoading = false, error = result.message) }
+            }
+        }
+    }
+
+    /**
      * Validate the link against the portal, then adopt it. The registration secret is
      * not probed here: the only thing it unlocks is a write, and trying it at login
      * would bind an address as a side effect.
@@ -231,10 +338,10 @@ class LoginViewModel @Inject constructor(
         val link = SubscriberLink.parse(current.subscriberLink)
         if (link == null) {
             val compact = current.subscriberLink.filterNot { it.isWhitespace() }
-            val message = if (!compact.contains("/sub/")) {
-                context.getString(R.string.login_subscriber_token_only)
-            } else {
-                context.getString(R.string.login_subscriber_paste_link)
+            val message = when {
+                compact.contains("/ip/") -> context.getString(R.string.login_subscriber_ip_link)
+                !compact.contains("/sub/") -> context.getString(R.string.login_subscriber_token_only)
+                else -> context.getString(R.string.login_subscriber_paste_link)
             }
             _state.update { it.copy(subscriberError = message) }
             return
@@ -251,7 +358,12 @@ class LoginViewModel @Inject constructor(
             when (val result = subscriberRepository.loadStatus(link)) {
                 is SubscriberResult.Ok -> {
                     val current = _state.value
-                    val secret = current.subscriberSecret.ifBlank { subscriberSession.secret() }
+                    // Only reuse a secret already attached to this same portal. A
+                    // new subscription from another server must not inherit the
+                    // previous account's registration secret.
+                    val existing = subscriberSession.profiles.value
+                        .firstOrNull { it.link.portalUrl == link.portalUrl }
+                    val secret = current.subscriberSecret.ifBlank { existing?.secret.orEmpty() }
                     subscriberSession.adopt(link, secret, current.saveSubscriber)
                     appPreferences.setAppMode(AppMode.SUBSCRIBER)
                     appPreferences.setSubscriberActive(true)
@@ -396,6 +508,7 @@ class LoginViewModel @Inject constructor(
      * The operator confirmed the fingerprint: remember it, then retry the whole attempt
      * so the handshake succeeds and the credential is actually checked this time.
      */
+    @Suppress("ReturnCount") // subscriber, pairing and password retries are separate exits.
     fun onTrustCertificate() {
         val prompt = _state.value.trustPrompt ?: return
         val subscriberHost = trustSubscriberHost
@@ -404,6 +517,15 @@ class LoginViewModel @Inject constructor(
                 subscriberRepository.trust(subscriberHost, prompt.fingerprint)
                 _state.update { it.copy(trustPrompt = null) }
                 SubscriberLink.parse(_state.value.subscriberLink)?.let { loadSubscriber(it) }
+            }
+            return
+        }
+        val pairTicket = pendingPairTicket
+        if (pairTicket != null) {
+            viewModelScope.launch {
+                authRepository.trustHost(_state.value.host, prompt.fingerprint)
+                _state.update { it.copy(trustPrompt = null) }
+                submitPair(pairTicket, stage = false)
             }
             return
         }
@@ -418,6 +540,13 @@ class LoginViewModel @Inject constructor(
     /** The operator declined: forget the prompt and stop. */
     fun onDismissTrust() {
         trustSubscriberHost = null
+        if (pendingPairTicket != null) {
+            pendingPairTicket = null
+            viewModelScope.launch {
+                authRepository.rollbackStagedConnection()
+                _state.update { it.copy(isLoading = false) }
+            }
+        }
         _state.update { it.copy(trustPrompt = null) }
     }
 }

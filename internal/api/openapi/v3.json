@@ -1670,6 +1670,60 @@
         "operationId": "postAuthLogin"
       }
     },
+      "/api/v3/auth/pair/exchange": {
+        "post": {
+          "tags": [
+            "auth"
+          ],
+          "summary": "Exchange a phone-pairing ticket for a session",
+          "security": [],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ticket"
+                  ],
+                  "properties": {
+                    "ticket": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GenericObject"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "The pairing code is invalid, expired or already used",
+              "content": {
+                "application/problem+json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Problem"
+                  }
+                }
+              }
+            }
+          },
+          "description": "Consumes a one-time phone-pairing ticket minted from an authenticated dashboard session and returns a session token plus the origin and admin path the app should save. The ticket works once and expires after two minutes.",
+          "operationId": "postAuthPairExchange"
+        }
+      },
     "/api/v3/auth/logout": {
       "post": {
         "tags": [

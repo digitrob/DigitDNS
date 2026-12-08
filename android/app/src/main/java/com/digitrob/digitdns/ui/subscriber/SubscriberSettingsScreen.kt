@@ -53,6 +53,7 @@ internal fun SettingsTab(
     viewModel: SubscriberViewModel,
     onCopy: (String) -> Unit,
     onSwitchToAdmin: () -> Unit,
+    onSwitchSubscription: () -> Unit,
 ) {
     val context = LocalContext.current
     var confirmForget by remember { mutableStateOf(false) }
@@ -75,6 +76,7 @@ internal fun SettingsTab(
         AppearanceCard(state, viewModel)
         AccountCard(
             canSwitchToAdmin = state.adminAvailable,
+            onSwitchSubscription = onSwitchSubscription,
             onSwitchToAdmin = onSwitchToAdmin,
             onSignOut = viewModel::signOut,
             onForget = { confirmForget = true },
@@ -173,6 +175,7 @@ private fun AppearanceCard(state: SubscriberUiState, viewModel: SubscriberViewMo
 @Composable
 private fun AccountCard(
     canSwitchToAdmin: Boolean,
+    onSwitchSubscription: () -> Unit,
     onSwitchToAdmin: () -> Unit,
     onSignOut: () -> Unit,
     onForget: () -> Unit,
@@ -183,6 +186,11 @@ stringResource(R.string.subscriber_account_body),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onSwitchSubscription,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.subscriber_switch_subscription)) }
         Spacer(Modifier.height(6.dp))
         // The admin session is still signed in underneath; this only moves the app
         // back to it, so there is nothing to re-authenticate. With no admin login on

@@ -29,6 +29,7 @@ timber = "5.0.1"
 vico = "2.0.0-beta.2"
 accompanistPermissions = "0.36.0"
 zxing = "3.5.3"
+zxingEmbedded = "4.3.0"
 swiperefresh = "1.1.0"
 baselineProfile = "1.5.0"
 benchmark = "1.5.0"
@@ -77,6 +78,7 @@ coil-svg = { module = "io.coil-kt:coil-svg", version.ref = "coil" }
 vico-compose-m3 = { module = "com.patrykandpatrick.vico:compose-m3", version.ref = "vico" }
 accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version.ref = "accompanistPermissions" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
 

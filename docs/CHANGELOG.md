@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.24.0] — QR pairing, durable sessions and a QUIC-fast relay agent
+
+### Added
+- **QR fast login (web + Android).** The panel mints a one-time, two-minute pairing ticket and renders it as a server-side SVG. The Android app scans it, exchanges the ticket for its own session and saves the install. The ticket is single-use, is never a password or API key, and is revoked by a credential change. The same flow is available from **Settings → Phone pairing**.
+- **Subscription QR.** The user roster and the user detail header render the `/sub/<token>` link as a QR code. The plain link is the default; the registration secret is an explicit opt-in, with the same warning as the web card.
+- **Durable dashboard sessions.** Session records are stored as SHA-256 hashes in the encrypted database, so a restart or deploy no longer signs every browser out. **Keep me signed in** asks for a 30-day absolute / 7-day idle session. The login page no longer stores the administrator password in localStorage.
+- **Multi-subscription Android client.** The app keeps several subscriber links, switches between them, scans subscription and pairing QRs in-app, and shows saved subscriptions in the Servers roster.
+- **More LAN device pictograms.** Smart Watch, Home, A/C, Heating and Media join the device and account icon catalogs on web and Android.
+- **QUIC fast-fail on relay agents.** Agents relay TCP only, so a client with a cached HTTP/3 hint (`Alt-Svc: h3` or an HTTPS/SVCB record) could wait out its own QUIC handshake timeout before retrying over TCP. The agent now binds UDP 443 next to the TLS listener and answers a QUIC Initial with a Version Negotiation packet, matching the hub's guard. Enabled by default; opt out with `-quic-reject=false` when another service really serves HTTP/3 on that port. The heartbeat reports `relay_quic_rejected`, `relay_quic_ignored` and `relay_quic_limited`.
+- **API v3 pairing exchange.** `POST /api/v3/auth/pair/exchange` consumes a pairing ticket and returns the session plus the connection coordinates, so native clients do not need the panel's hidden admin path.
+
+### Changed
+- **Dashboard session idle default is 24 hours.** The absolute lifetime stays 7 days for an ordinary session; the remembered session uses 30 days. A shorter idle window is still configurable, and a credential change still revokes every session and pairing ticket.
+- **Login form copy.** The old “Remember me” is now **Keep me signed in** and never stores the password; username prefill remains.
+- **User QR card.** The card keeps a fixed size when the secret is toggled, shows the full subscription URL, and regenerates only the QR bitmap.
+- **Updater backups are bounded.** Pre-update snapshots are pruned to the newest five, so a daily updater cannot fill the data volume with identical copies.
+
+### Fixed
+- **Device-name reset.** Clearing a LAN device name now actually clears it instead of restoring the previous value.
+- **QR/credential layout.** The QR button lives in the Admin/User chip row on Android, the scanner follows the display orientation, and the square viewfinder is the framing target.
+- **Web login redirect.** An expired session no longer flashes the dashboard before the login document loads.
+
+### Android
+- `android-v5.24.0`, version code 623.
+- In-app ZXing scanner; `digitdns://pair`, `digitdns://sub`, plain `/sub/` and `/ip/` links.
+- Several saved subscriptions with one-tap switching; admin session survives a switch to the subscriber surface.
+- Copy buttons for the generated credentials; Smart Watch and the new device kinds.
+- Debug and release APKs are attached to the `v5.24.0` release by the Android workflow.
+
+### Deployment
+- Relay-agent hosts must allow **UDP 443** in the host firewall and provider security group. The agent image now documents `80/tcp`, `443/tcp` and `443/udp`.
+- No database schema migration is required: the session and pairing buckets are created at startup, and every new field is optional.
+
+### Notes
+- The public core remains AGPL-3.0. The relay agent and hub binaries are built from this tag; agent QUIC guarding is local and defaults on.
+
 ## 🏷️ [v5.23.0] — device pictograms and DNSSEC reverse-space fixes
 
 ### Added
