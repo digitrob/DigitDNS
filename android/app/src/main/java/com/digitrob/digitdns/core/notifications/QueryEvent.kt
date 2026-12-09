@@ -52,4 +52,10 @@ data class DnsAnswer(
     val type: String = "",
     val value: String = "",
     val ttl: Long = 0,
+    /**
+     * ISO 3166-1 alpha-2 country of an A/AAAA address, resolved by the server
+     * from its GeoIP database. Empty for non-address records, private addresses
+     * and servers without a database.
+     */
+    val country: String = "",
 )

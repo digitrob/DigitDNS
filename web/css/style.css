@@ -5329,6 +5329,66 @@ textarea.panel-field {
   word-break: break-word;
 }
 .agent-flag-sm { width: 16px; height: 12px; }
+
+/* The answer-location marker in the DNS response card. The flag is the country
+ * of the address on that line — not the domain — and the LAN glyph stands in
+ * when the address is private and has no country. A line that carries a marker
+ * never wraps: the flag stays beside the address, and an unusually long IPv6
+ * record scrolls horizontally instead of pushing the flag onto its own line.
+ * Records without a marker keep wrapping normally. */
+.answer-block {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.answer-addr {
+  white-space: nowrap;
+}
+.answer-line-flag {
+  white-space: nowrap;
+}
+.answer-flag {
+  display: inline-block;
+  margin-inline-start: 5px;
+  vertical-align: -1px;
+  line-height: 0;
+  cursor: pointer;
+}
+.answer-flag img,
+.answer-flag svg {
+  display: block;
+}
+.answer-flag:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.answer-lan {
+  width: 13px;
+  height: 12px;
+  color: rgb(var(--c-slate-400));
+}
+/* One shared tooltip for every flag in the response card. It is fixed-position
+ * and appended to the body so the response block's horizontal scroll cannot
+ * clip it. */
+.answer-flag-tip {
+  position: fixed;
+  display: none;
+  z-index: 90;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgb(var(--c-cyan-500) / .4);
+  background: rgb(var(--c-slate-950));
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, .45);
+}
 .agent-nav-link {
   display: inline-flex;
   align-items: center;

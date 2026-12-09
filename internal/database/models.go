@@ -110,6 +110,11 @@ type DNSAnswer struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
 	TTL   uint32 `json:"ttl"`
+	// Country is the ISO 3166-1 alpha-2 country of an A/AAAA record's address,
+	// resolved from the local GeoIP database when one is installed. It is empty
+	// for non-address records, private or unresolvable addresses, and installs
+	// without a database, so a consumer that ignores it sees the old payload.
+	Country string `json:"country,omitempty"`
 }
 
 // QueryLogItem represents a real-time DNS telemetry record

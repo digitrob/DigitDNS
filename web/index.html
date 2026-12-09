@@ -5454,6 +5454,11 @@ async function onBuySubscription(ctx, username) {
        those listeners unattached. Hidden by CSS display until app.js positions it. -->
   <div id="stream-info-tooltip" class="stream-info-tooltip" style="visibility: hidden"></div>
 
+  <!-- Country-name tooltip for a flag clicked inside the DNS-response card. It is
+       fixed-position and lives outside the card, which scrolls, so it cannot be
+       clipped by the card's overflow. app.js positions it on click. -->
+  <div id="answer-flag-tip" class="answer-flag-tip" role="tooltip"></div>
+
   <!-- Custom JavaScript -->
   <script src="/js/app.js" defer></script>
   <!-- Loaded after app.js on purpose: i18n.js redraws the icons it swaps through

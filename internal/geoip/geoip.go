@@ -159,6 +159,12 @@ func (s *Service) Load() error {
 
 // Country returns the ISO 3166-1 alpha-2 code for ip, or "" when the address is
 // unknown, private, or no database is loaded.
+//
+// Large allocations — Cloudflare's ranges, for example — often carry only a
+// registered_country in GeoLite2, with no physical country. Returning "" for
+// those left an entire CDN without a flag, so the registered country is used as
+// the documented fallback: it is the allocation's country rather than the
+// edge's, which is still the honest answer for an anycast address.
 func (s *Service) Country(ip net.IP) string {
 	reader := s.reader.Load()
 	if reader == nil || ip == nil {
@@ -168,11 +174,17 @@ func (s *Service) Country(ip net.IP) string {
 		Country struct {
 			ISOCode string `maxminddb:"iso_code"`
 		} `maxminddb:"country"`
+		RegisteredCountry struct {
+			ISOCode string `maxminddb:"iso_code"`
+		} `maxminddb:"registered_country"`
 	}
 	if err := reader.Lookup(ip, &record); err != nil {
 		return ""
 	}
 	code := strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
+	if len(code) != 2 {
+		code = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
+	}
 	if len(code) != 2 {
 		return ""
 	}

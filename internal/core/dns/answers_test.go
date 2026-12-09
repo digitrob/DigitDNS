@@ -81,3 +81,56 @@ func TestExtractAnswersEmpty(t *testing.T) {
 		t.Fatalf("extractAnswers(empty) = %+v, want nil", got)
 	}
 }
+
+// The DNS-response card flags an address with the country of that IP. The
+// annotation must touch nothing but A/AAAA records, leave private and
+// unparseable addresses empty, and do nothing at all without a database.
+func TestAnnotateAnswerCountries(t *testing.T) {
+	countries := map[string]string{
+		"104.16.0.1":   "US",
+		"2606:4700::1": "NL",
+	}
+	h := &Handler{geoCountry: func(ip net.IP) string { return countries[ip.String()] }}
+	answers := []database.DNSAnswer{
+		{Type: "CNAME", Value: "edge.example.net."},
+		{Type: "A", Value: "104.16.0.1"},
+		{Type: "AAAA", Value: "2606:4700::1"},
+		{Type: "A", Value: "192.168.1.5"},
+		{Type: "TXT", Value: "v=spf1 -all"},
+		{Type: "A", Value: "not-an-ip"},
+	}
+	want := []string{"", "US", "NL", "", "", ""}
+	got := h.annotateAnswerCountries(answers)
+	for i, w := range want {
+		if got[i].Country != w {
+			t.Fatalf("answer %d (%s %s) country = %q, want %q", i, got[i].Type, got[i].Value, got[i].Country, w)
+		}
+	}
+
+	var bare Handler
+	untouched := []database.DNSAnswer{{Type: "A", Value: "104.16.0.1"}}
+	if got := bare.annotateAnswerCountries(untouched); got[0].Country != "" {
+		t.Fatalf("country without a database = %q, want empty", got[0].Country)
+	}
+}
+
+// The country code is optional on the wire: an install with no GeoIP database
+// must produce the same answer payload as before the field existed.
+func TestAnswerCountryWireShape(t *testing.T) {
+	with := database.DNSAnswer{Type: "A", Value: "104.16.0.1", TTL: 30, Country: "US"}
+	raw, err := json.Marshal(with)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), `"country":"US"`) {
+		t.Fatalf("JSON %s does not carry the country", raw)
+	}
+	without := database.DNSAnswer{Type: "A", Value: "104.16.0.1", TTL: 30}
+	raw, err = json.Marshal(without)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"country"`) {
+		t.Fatalf("JSON %s should omit an empty country", raw)
+	}
+}

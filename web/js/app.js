@@ -8724,7 +8724,82 @@ function isPrivateIPv6(bytes) {
   if (bytes.every((b) => b === 0)) return true;
   if (bytes.slice(0, 15).every((b) => b === 0) && bytes[15] === 1) return true;
   if ((bytes[0] & 0xfe) === 0xfc) return true; // ULA fc00::/7
-  return bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80; // link-local fe80::/10
+  if (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80) return true; // link-local fe80::/10
+  // IPv4-mapped ::ffff:a.b.c.d carries a private IPv4 in its last four bytes.
+  if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isPrivateIPv4(bytes.slice(12));
+  }
+  return false;
+}
+
+// parseIPv4Parts turns "a.b.c.d" into four octets, or null when the string is
+// not a dotted quad. Kept separate from isPrivateIPv4 so the live log and the
+// DNS-response card share one parser rather than two subtly different ones.
+function parseIPv4Parts(value) {
+  const parts = String(value || '').split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map(Number);
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
+// parseIPv6Bytes expands a textual IPv6 address into its sixteen bytes. It
+// handles the "::" run and an embedded IPv4 tail, which is everything the
+// resolver writes into an AAAA record.
+function parseIPv6Bytes(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text || !text.includes(':')) return null;
+  // Pull an embedded IPv4 tail off before splitting into 16-bit groups; the
+  // last colon is the boundary between the IPv6 head and the dotted quad.
+  let ipv4Groups = [];
+  let body = text;
+  const lastColon = text.lastIndexOf(':');
+  const tailText = text.slice(lastColon + 1);
+  if (tailText.includes('.')) {
+    const v4 = parseIPv4Parts(tailText);
+    if (!v4) return null;
+    ipv4Groups = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    body = text.slice(0, lastColon);
+  }
+  const halves = body.split('::');
+  if (halves.length > 2) return null;
+  const toGroups = (part) => (part === '' ? [] : part.split(':').map((group) => {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return NaN;
+    return parseInt(group, 16);
+  }));
+  const head = toGroups(halves[0] || '');
+  const tail = halves.length === 2 ? toGroups(halves[1] || '') : [];
+  if ([...head, ...tail].some((group) => Number.isNaN(group))) return null;
+  const total = head.length + tail.length + ipv4Groups.length;
+  let groups;
+  if (halves.length === 2) {
+    const missing = 8 - total;
+    if (missing < 1) return null;
+    groups = [...head, ...new Array(missing).fill(0), ...tail, ...ipv4Groups];
+  } else {
+    if (total !== 8) return null;
+    groups = [...head, ...ipv4Groups];
+  }
+  const bytes = [];
+  for (const group of groups) {
+    bytes.push((group >> 8) & 0xff, group & 0xff);
+  }
+  return bytes;
+}
+
+// isPrivateAddress reports whether an answer address sits on a LAN, loopback,
+// link-local or CGNAT range. It is the same private-address test the live log
+// already uses to hide reverse lookups, so the two features never disagree
+// about what counts as local.
+function isPrivateAddress(ip) {
+  const value = String(ip || '').trim();
+  if (!value) return false;
+  if (value.includes(':')) {
+    const bytes = parseIPv6Bytes(value);
+    return bytes ? isPrivateIPv6(bytes) : false;
+  }
+  const parts = parseIPv4Parts(value);
+  return parts ? isPrivateIPv4(parts) : false;
 }
 
 function isPrivateReverseDomain(domain) {
@@ -9954,9 +10029,17 @@ function streamInfoRows(q) {
   const answers = Array.isArray(q.answers) ? q.answers.filter((a) => a && a.value) : [];
   if (answers.length) {
     const lines = answers
-      .map((a) => `${escapeHTML(String(a.type || '?'))}: ${escapeHTML(String(a.value))} (ttl=${Number(a.ttl) || 0})`)
+      .map((a) => {
+        const type = escapeHTML(String(a.type || '?'));
+        const value = escapeHTML(String(a.value));
+        const marker = answerLocationHTML(a);
+        const line = `${type}: <span class="answer-addr">${value}${marker}</span> (ttl=${Number(a.ttl) || 0})`;
+        return marker
+          ? `<span class="answer-line answer-line-flag">${line}</span>`
+          : `<span class="answer-line">${line}</span>`;
+      })
       .join('<br>');
-    rows.push(`<div class="flex gap-2"><span class="text-slate-500 shrink-0 w-[92px]">Response</span><span class="text-cyan-300 font-mono break-all">${lines}</span></div>`);
+    rows.push(`<div class="flex gap-2"><span class="text-slate-500 shrink-0 w-[92px]">Response</span><span class="text-cyan-300 font-mono break-all answer-block">${lines}</span></div>`);
   } else {
     // Older servers (before answers were carried) still send resolved_ips.
     const ips = Array.isArray(q.resolved_ips) ? q.resolved_ips.filter(Boolean) : [];
@@ -10070,6 +10153,7 @@ function openStreamInfoPopover(trigger, q) {
 
 function closeStreamInfoPopover() {
   cancelStreamInfoHide();
+  hideAnswerFlagTip();
   const pop = document.getElementById('stream-info-tooltip');
   if (pop) {
     pop.style.visibility = 'hidden';
@@ -10078,6 +10162,55 @@ function closeStreamInfoPopover() {
   document.querySelectorAll('.info-stream-btn[aria-expanded="true"]')
     .forEach((b) => b.setAttribute('aria-expanded', 'false'));
 }
+
+// One tooltip element for every country flag in the DNS-response card. It is
+// created on first use and appended to the body, so the response block's
+// horizontal scroll and the popover's own overflow cannot clip it.
+function hideAnswerFlagTip() {
+  const tip = document.getElementById('answer-flag-tip');
+  if (tip) tip.style.display = 'none';
+  document.querySelectorAll('.answer-flag.is-open').forEach((el) => el.classList.remove('is-open'));
+}
+
+function showAnswerFlagTip(anchor) {
+  const label = anchor?.dataset?.country || '';
+  if (!label) return;
+  const tip = document.getElementById('answer-flag-tip');
+  if (!tip) return;
+  tip.textContent = label;
+  tip.style.display = 'block';
+  const r = anchor.getBoundingClientRect();
+  const t = tip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.left + r.width / 2 - t.width / 2, window.innerWidth - t.width - 8));
+  let top = r.top - t.height - 6;
+  if (top < 8) top = r.bottom + 6;
+  tip.style.left = left + 'px';
+  tip.style.top = top + 'px';
+  anchor.classList.add('is-open');
+}
+
+// Delegated because the card is rebuilt from HTML for every query.
+document.addEventListener('click', (e) => {
+  const flag = e.target.closest('.answer-flag');
+  if (!flag) {
+    hideAnswerFlagTip();
+    return;
+  }
+  if (flag.classList.contains('is-open')) {
+    hideAnswerFlagTip();
+    return;
+  }
+  hideAnswerFlagTip();
+  showAnswerFlagTip(flag);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const flag = e.target.closest?.('.answer-flag');
+  if (!flag) return;
+  e.preventDefault();
+  hideAnswerFlagTip();
+  showAnswerFlagTip(flag);
+});
 
 // Pointer entry/exit is delegated on the table body because rows are rebuilt on
 // every render. A move within the button (onto its SVG) is not a leave.
@@ -13532,6 +13665,35 @@ function countryFlagHTML(code, cls) {
   if (!url) return '';
   const klass = cls || 'agent-flag';
   return `<img class="${escapeHTML(klass)}" src="${escapeHTML(url)}" alt="${escapeHTML(countryName(code))}" title="${escapeHTML(countryName(code))}">`;
+}
+
+// A private answer has no country. The glyph keeps the response line visually
+// consistent with a flag while saying, on hover, that the address is local.
+const LAN_GLYPH_HTML = '<svg class="answer-lan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="14" width="6" height="6" rx="1"></rect><rect x="16" y="14" width="6" height="6" rx="1"></rect><rect x="9" y="3" width="6" height="6" rx="1"></rect><path d="M12 9v3"></path><path d="M5 12h14"></path><path d="M5 12v2"></path><path d="M19 12v2"></path></svg>';
+
+// answerFlagHTML wraps a marker in the clickable element that shows the country
+// name. The label is carried in data-country so the one shared tooltip can read
+// it without duplicating markup.
+function answerFlagHTML(inner, label) {
+  const name = String(label || '');
+  if (!name) return '';
+  return `<span class="answer-flag" role="button" tabindex="0" aria-label="${escapeHTML(name)}" data-country="${escapeHTML(name)}">${inner}</span>`;
+}
+
+// answerLocationHTML is the marker shown after one answer address in the DNS
+// response card: the flag of the address's country when the server annotated
+// it, a LAN glyph for a private address, and nothing otherwise. It labels the
+// IP, not the domain: an anycast or CDN edge can sit in a different country
+// from the site it serves, so the tooltip says "answer location".
+function answerLocationHTML(answer) {
+  if (!answer || (answer.type !== 'A' && answer.type !== 'AAAA')) return '';
+  const ip = String(answer.value || '').trim();
+  if (isPrivateAddress(ip)) return answerFlagHTML(LAN_GLYPH_HTML, 'LAN address');
+  const code = String(answer.country || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code) || !flagURL(code)) return '';
+  const name = countryName(code);
+  const img = `<img class="agent-flag agent-flag-sm" src="${escapeHTML(flagURL(code))}" alt="${escapeHTML(name)}" title="${escapeHTML(name)}">`;
+  return answerFlagHTML(img, name);
 }
 
 function agentFlagHTML(a, cls) {

@@ -791,6 +791,9 @@ func (ws *WebServer) saveTransportSettings(w http.ResponseWriter, r *http.Reques
 	}
 
 	ws.setTransportLastError("")
+	if ws.ddrTransport != nil {
+		ws.ddrTransport(!next.DoHDisabled, next.DoHPort, next.DoH3Enabled && !next.DoH3Disabled && !next.DoHDisabled)
+	}
 	ws.writeTransportSettings(w)
 }
 

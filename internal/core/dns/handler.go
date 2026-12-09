@@ -34,6 +34,15 @@ type TelemetrySink interface {
 	SSESubscribers() int64
 }
 
+// liveLogCaptureReporter is implemented by a telemetry sink that remembers a
+// recent live-log read. It is optional, like the other narrow interfaces here:
+// a test double that only implements TelemetrySink keeps compiling and simply
+// never reports the grace window. The window is what keeps answer sections
+// flowing after the dashboard hides its tab and closes the stream.
+type liveLogCaptureReporter interface {
+	LiveLogCaptureActive() bool
+}
+
 // QuotaEnforcer reports whether a client has spent its traffic allowance. It is
 // optional: the access provider is asked for it by type assertion, so a test
 // double that only knows about IP checks keeps working and simply never has a
@@ -83,12 +92,35 @@ type RelayTarget struct {
 // target; Kind "local" is the explicit no-assignment result.
 type RelayLookup func(domain, clientIP string) RelayTarget
 
+// DDREndpoint is the DoH endpoint advertised to clients that ask the resolver
+// discovery question (RFC 9462, `_dns.resolver.arpa`). Zero Host or !Enabled
+// means "no encrypted endpoint": the answer is NODATA, which keeps a device on
+// plain DNS instead of letting it learn an upstream resolver's DoH endpoint.
+type DDREndpoint struct {
+	Enabled bool
+	Host    string
+	Port    int
+	// H3 adds "h3" to the advertised ALPN list. Only set when DoH3 is actually
+	// listening: advertising a protocol the server cannot answer would make a
+	// client fail over to another resolver.
+	H3 bool
+}
+
 type Handler struct {
 	access    AccessProvider
 	cache     *cache.Cache
 	matcher   *matcher.Matcher
 	upstreams *upstream.UpstreamPool
 	telemetry TelemetrySink
+	// geoCountry annotates the address records of a logged answer with the
+	// country the local GeoIP database reports for that IP. Nil (the default)
+	// leaves answers unannotated, which is what an install without a database
+	// sees. Installed once at startup, like the other wiring hooks.
+	geoCountry func(net.IP) string
+	// ddr is the DoH endpoint advertised for `_dns.resolver.arpa`. Replaced
+	// live when transports or the certificate domain change, read on the query
+	// path, so it sits behind an atomic pointer.
+	ddr atomic.Pointer[DDREndpoint]
 	// inflight coalesces concurrent identical cache misses: one leader asks the
 	// upstream pool and every waiter receives a copy of that answer. This is
 	// what stops ten devices opening the same cold site from sending ten
@@ -1153,8 +1185,12 @@ func (h *Handler) finalizeReply(req, resp *dns.Msg) {
 // syntheticSOA builds the authority record for a locally produced negative
 // answer. RFC 2308 keys negative caching on an SOA that is an ancestor of the
 // queried name, so the owner drops the leftmost label; a single-label name is
-// its own zone. The fields describe a 60-second negative TTL and nothing else:
-// the record exists to be cached, not to be queried.
+// its own zone. The fields describe a short negative TTL and nothing else: a
+// policy sink (block, proxy AAAA, HTTPS/SVCB guard, resolver discovery) should
+// stop being remembered soon after the operator changes the rule, while a
+// genuine upstream NODATA keeps the SOA the upstream sent.
+const policyNegativeTTL = 15
+
 func syntheticSOA(qname string) *dns.SOA {
 	fqdn := dns.Fqdn(qname)
 	zone := fqdn
@@ -1166,14 +1202,14 @@ func syntheticSOA(qname string) *dns.SOA {
 		zone = strings.Join(labels[1:], ".") + "."
 	}
 	return &dns.SOA{
-		Hdr:     dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+		Hdr:     dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: policyNegativeTTL},
 		Ns:      "ns.digitdns.invalid.",
 		Mbox:    "hostmaster.digitdns.invalid.",
 		Serial:  1,
 		Refresh: 60,
 		Retry:   60,
 		Expire:  60,
-		Minttl:  60,
+		Minttl:  policyNegativeTTL,
 	}
 }
 
@@ -1320,6 +1356,18 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 		m.SetRcode(r, dns.RcodeRefused)
 		h.logQuery(start, clientIP, accountName, proto, domain, "ANY refused", "BLOCK", false, "", "", q.Qtype, dns.RcodeRefused, nil)
 		return m
+	}
+
+	// RFC 9462 resolver discovery. Handled before policy and cache so the answer
+	// describes this server's own DoH endpoint, not an upstream's. It is the one
+	// query where a NODATA result is deliberate: no endpoint configured means
+	// "stay on plain DNS", which is safer than letting the device learn someone
+	// else's encrypted resolver and leave ours.
+	if q.Qtype == dns.TypeSVCB || q.Qtype == dns.TypeHTTPS {
+		if m, handled := h.ddrReply(r, q); handled {
+			h.logQuery(start, clientIP, accountName, proto, domain, "Resolver discovery", "DIRECT", false, "", "", q.Qtype, m.Rcode, h.loggingAnswers(m))
+			return m
+		}
 	}
 
 	engineOff := h.engineDisabled.Load()
@@ -1772,13 +1820,123 @@ func (h *Handler) loggingAnswers(msg *dns.Msg) []database.DNSAnswer {
 	if msg == nil || (h.telemetry == nil && h.queryLog == nil) {
 		return nil
 	}
-	if h.telemetry != nil && h.telemetry.SSESubscribers() > 0 {
-		return extractAnswers(msg)
+	if h.telemetry != nil {
+		if h.telemetry.SSESubscribers() > 0 {
+			return h.annotateAnswerCountries(extractAnswers(msg))
+		}
+		// A dashboard that closed its tab or lost the stream still keeps answer
+		// capture on for the grace window, so returning to the live log does not
+		// show a wall of rows with no IPs.
+		if reporter, ok := h.telemetry.(liveLogCaptureReporter); ok && reporter.LiveLogCaptureActive() {
+			return h.annotateAnswerCountries(extractAnswers(msg))
+		}
 	}
 	if h.queryLogWantsAnswers != nil && h.queryLogWantsAnswers() {
-		return extractAnswers(msg)
+		return h.annotateAnswerCountries(extractAnswers(msg))
 	}
 	return nil
+}
+
+// SetGeoIPCountry installs the country lookup used to annotate answer addresses
+// for the live log and the persistent query history. Nil leaves the answer
+// section exactly as it was before the field existed.
+func (h *Handler) SetGeoIPCountry(fn func(net.IP) string) {
+	h.geoCountry = fn
+}
+
+// SetDDRHost sets the hostname the resolver advertises for encrypted-DNS
+// discovery. It is the DoT/DoH certificate name, so it is updated when the
+// operator changes that domain rather than only at startup.
+func (h *Handler) SetDDRHost(host string) {
+	next := DDREndpoint{}
+	if current := h.ddr.Load(); current != nil {
+		next = *current
+	}
+	next.Host = strings.TrimSpace(host)
+	h.ddr.Store(&next)
+}
+
+// SetDDRTransport sets whether DoH is enabled, its port and whether DoH3 is
+// listening. Called at startup and after the transports card is saved.
+func (h *Handler) SetDDRTransport(enabled bool, port int, h3 bool) {
+	next := DDREndpoint{}
+	if current := h.ddr.Load(); current != nil {
+		next = *current
+	}
+	next.Enabled = enabled
+	if port <= 0 {
+		port = 8443
+	}
+	next.Port = port
+	next.H3 = h3 && enabled
+	h.ddr.Store(&next)
+}
+
+// ddrTTL is short on purpose: changing the DoH port or certificate name should
+// not leave clients pointing at the old endpoint for an hour.
+const ddrTTL = 60
+
+// ddrReply answers the RFC 9462 resolver-discovery question. The client asks for
+// `_dns.resolver.arpa` to learn whether this resolver offers encrypted DNS. A
+// ServiceMode SVCB record points it at our own DoH listener; without a
+// configured endpoint the reply is NODATA so the device stays on plain DNS
+// rather than discovering an upstream resolver and bypassing our rules.
+func (h *Handler) ddrReply(req *dns.Msg, q dns.Question) (*dns.Msg, bool) {
+	if req == nil || !strings.EqualFold(strings.TrimSuffix(q.Name, "."), "_dns.resolver.arpa") {
+		return nil, false
+	}
+	m := new(dns.Msg)
+	m.SetReply(req)
+	ep := h.ddr.Load()
+	if ep == nil || !ep.Enabled || ep.Host == "" || ep.Port <= 0 {
+		return m, true
+	}
+	alpn := []string{"h2"}
+	if ep.H3 {
+		alpn = append(alpn, "h3")
+	}
+	svcb := dns.SVCB{
+		Hdr: dns.RR_Header{
+			Name:   q.Name,
+			Rrtype: q.Qtype,
+			Class:  q.Qclass,
+			Ttl:    ddrTTL,
+		},
+		Priority: 1,
+		Target:   dns.Fqdn(ep.Host),
+		Value: []dns.SVCBKeyValue{
+			&dns.SVCBAlpn{Alpn: alpn},
+			&dns.SVCBPort{Port: uint16(ep.Port)},
+			&dns.SVCBDoHPath{Template: "/dns-query{?dns}"},
+		},
+	}
+	if q.Qtype == dns.TypeHTTPS {
+		m.Answer = append(m.Answer, &dns.HTTPS{SVCB: svcb})
+	} else {
+		m.Answer = append(m.Answer, &svcb)
+	}
+	return m, true
+}
+
+// annotateAnswerCountries fills Country on A/AAAA records. It runs only on the
+// answers that were already extracted for a consumer, so an install with no
+// live-log subscriber pays nothing, and a private address — which the database
+// does not resolve — simply keeps an empty country.
+func (h *Handler) annotateAnswerCountries(answers []database.DNSAnswer) []database.DNSAnswer {
+	if h.geoCountry == nil || len(answers) == 0 {
+		return answers
+	}
+	for i := range answers {
+		if answers[i].Type != "A" && answers[i].Type != "AAAA" {
+			continue
+		}
+		ip := net.ParseIP(answers[i].Value)
+		if ip == nil {
+			continue
+		}
+		answers[i].Country = h.geoCountry(ip)
+	}
+	return answers
 }
 
 // answersToIPs is the address subset of an answer section, kept so the

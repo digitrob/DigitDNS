@@ -69,6 +69,12 @@ type StatsService struct {
 	// to skip JSON encoding and fan-out when no dashboard is watching; the map
 	// itself is only consulted when the count says there is someone to send to.
 	sseSubscribers atomic.Int64
+	// lastLiveLogViewer is the Unix-nano time of the last live-log read (an SSE
+	// subscribe or the recent-queries fallback poll). The DNS handler keeps
+	// attaching answer sections for a short grace period after it, so hiding the
+	// tab or reconnecting does not leave the ring full of rows with no IPs. Zero
+	// means no dashboard has asked yet, and an idle install pays nothing.
+	lastLiveLogViewer atomic.Int64
 	// sseQueue decouples live-log JSON encoding from the resolver goroutine.
 	// PushQueryLog hands the item over and returns; the encoder goroutine
 	// marshals once and fans the frame out. It is bounded and lossy like the
@@ -209,6 +215,38 @@ func (s *StatsService) SSESubscribers() int64 {
 		return 0
 	}
 	return s.sseSubscribers.Load()
+}
+
+// liveLogCaptureGrace is how long after the last live-log read the resolver
+// keeps attaching answer sections. The dashboard closes its stream when the tab
+// is hidden, so without this window every query resolved while the operator was
+// on another tab landed in the ring with no IPs — and was still there when they
+// came back. A browser reconnect or a brief network drop is covered by the same
+// window. Capture is memory-only; nothing is written to disk unless the
+// persistent query log is enabled.
+const liveLogCaptureGrace = 30 * time.Minute
+
+// NoteLiveLogViewer records that a dashboard just read the live log. Called on
+// an SSE subscribe and on the recent-queries fallback poll.
+func (s *StatsService) NoteLiveLogViewer() {
+	if s == nil {
+		return
+	}
+	s.lastLiveLogViewer.Store(time.Now().UnixNano())
+}
+
+// LiveLogCaptureActive reports whether a dashboard has read the live log within
+// the grace window. The DNS handler uses it, via a narrow optional interface, to
+// keep answer capture on across tab hides and reconnects.
+func (s *StatsService) LiveLogCaptureActive() bool {
+	if s == nil {
+		return false
+	}
+	last := s.lastLiveLogViewer.Load()
+	if last == 0 {
+		return false
+	}
+	return time.Since(time.Unix(0, last)) < liveLogCaptureGrace
 }
 
 func (s *StatsService) SetAggregator(a *aggregate.Aggregator) {
@@ -1021,6 +1059,9 @@ func (s *StatsService) ServeSSE(w http.ResponseWriter, r *http.Request) {
 	s.sseClients[client] = struct{}{}
 	s.sseSubscribers.Add(1)
 	s.sseMu.Unlock()
+	// Keep answer capture on for the grace window after this stream ends, so a
+	// hidden tab or a reconnect does not leave the live log with blank answers.
+	s.NoteLiveLogViewer()
 
 	defer func() {
 		s.sseMu.Lock()

@@ -10,17 +10,19 @@ import (
 )
 
 type recordingTelemetry struct {
-	total       int
-	items       []database.QueryLogItem
-	subscribers int64
+	total         int
+	items         []database.QueryLogItem
+	subscribers   int64
+	captureActive bool
 }
 
 func (r *recordingTelemetry) RecordQuery() { r.total++ }
 func (r *recordingTelemetry) PushQueryLog(item database.QueryLogItem) {
 	r.items = append(r.items, item)
 }
-func (r *recordingTelemetry) SSESubscribers() int64 { return r.subscribers }
-func (r *recordingTelemetry) QueryLogEnabled() bool { return false }
+func (r *recordingTelemetry) SSESubscribers() int64      { return r.subscribers }
+func (r *recordingTelemetry) LiveLogCaptureActive() bool { return r.captureActive }
+func (r *recordingTelemetry) QueryLogEnabled() bool      { return false }
 
 func responseWithA(name string) *dns.Msg {
 	m := new(dns.Msg)
@@ -56,6 +58,14 @@ func TestLoggingAnswersSkipsWorkNobodyReads(t *testing.T) {
 		t.Fatalf("answers with a subscriber = %+v, want one A record", got)
 	}
 	sink.subscribers = 0
+
+	// A dashboard read inside the grace window keeps capture on after its tab
+	// was hidden and the stream closed.
+	sink.captureActive = true
+	if got := h.loggingAnswers(resp); len(got) != 1 || got[0].Type != "A" {
+		t.Fatalf("answers inside the capture grace window = %+v, want one A record", got)
+	}
+	sink.captureActive = false
 
 	// Persisted history needs the same rendering even with no dashboard open.
 	h.SetQueryLogSink(func(database.QueryLogItem) {}, func() bool { return true })

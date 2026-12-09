@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.25.0] — answer-country flags, resolver discovery and faster policy changes
+
+### Added
+- **Answer-location flags in the DNS response card.** Web and Android now show the country of each A/AAAA record in a query's response, next to the address itself. Private, loopback, link-local, CGNAT and ULA addresses get a LAN glyph instead. Tapping or clicking the marker shows the country name; web uses a keyboard-accessible, fixed-position tooltip, Android a Material tooltip.
+- **RFC 9462 resolver discovery.** `_dns.resolver.arpa` SVCB/HTTPS queries are answered with this server's own DoH endpoint (`alpn=h2`, `h3` when DoH3 is listening, the configured port and `dohpath=/dns-query{?dns}`). It keeps modern devices on DigitDNS instead of letting them discover an upstream resolver and bypass the rules. With no DoH endpoint configured the answer is NODATA, so the device stays on plain DNS.
+- **GeoIP registered-country fallback.** Large allocations that carry only `registered_country` — including Cloudflare's ranges and `1.1.1.1` — now get a country instead of an empty marker.
+
+### Changed
+- **Live-log answers survive a hidden tab.** Answer sections are captured for 30 minutes after the last live-log read, so closing the tab, a reconnect or a screen-off no longer leaves a run of rows with no IPs or flags. An idle install pays nothing.
+- **Policy negative TTL is 15 seconds.** Locally produced negative answers (block, proxy AAAA, HTTPS/SVCB guard, resolver discovery) use a short synthetic SOA, so unblocking or rerouting a domain reaches clients quickly. Genuine upstream NODATA keeps the upstream SOA.
+
+### Fixed
+- **IPv4-mapped IPv6 addresses** (`::ffff:192.168.0.1`) are recognised as private in the web response card.
+- **Long response lines** keep the flag beside the address instead of wrapping it onto a line of its own.
+
+### Android
+- `android-v5.25.0`, version code 624.
+- Answer flags are inline with the response text, sized to leave a small gap between rows; tapping a flag shows the country name.
+- Debug and release APKs are attached to the `v5.25.0` release by the Android workflow.
+
+### Deployment
+- No database schema migration is required. Existing GeoIP databases start answering the new fallback on the next query; `_dns.resolver.arpa` works as soon as the server is updated.
+
+---
+
 ## 🏷️ [v5.24.0] — QR pairing, durable sessions and a QUIC-fast relay agent
 
 ### Added

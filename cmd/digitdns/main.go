@@ -851,9 +851,26 @@ func main() {
 	// answers them with the public IP ahead of the access whitelist. Without this,
 	// a subscriber whose IP changed — and has therefore fallen off the whitelist —
 	// gets REFUSED for the very portal link they need to re-register from.
+	// RFC 9462 resolver discovery: advertise this server's own DoH endpoint so
+	// a device upgrades to us instead of discovering an upstream resolver and
+	// bypassing the policy engine. The certificate name wins over the configured
+	// DoT domain when a BYO pair records one, because that is the name the
+	// listener actually serves.
+	ddrHostFor := func(tlsDomain, dotDomain string) string {
+		if c := certSettings.Get(database.CertPurposeDoT).Domain; strings.TrimSpace(c) != "" {
+			return c
+		}
+		if strings.TrimSpace(dotDomain) != "" {
+			return dotDomain
+		}
+		return tlsDomain
+	}
 	applySelfDomains := func(tlsDomain, dotDomain, subDomain string) {
 		dnsHandler.SetSelfDomains([]string{tlsDomain, dotDomain, subDomain})
+		dnsHandler.SetDDRHost(ddrHostFor(tlsDomain, dotDomain))
 	}
+	dnsHandler.SetDDRTransport(!dnsSettings.DoHDisabled, dnsSettings.DoHPort,
+		dnsSettings.DoH3Enabled && !dnsSettings.DoH3Disabled && !dnsSettings.DoHDisabled)
 	applySelfDomains(tlsSettings.Domain, tlsSettings.DoTDomain, subscriptionSettings.Domain)
 	dohHandler := dns.NewDoHHandler(dnsHandler)
 
@@ -964,6 +981,7 @@ func main() {
 	webServer.SetDNSSECStatus(dnsHandler.DNSSECEnabled(), dnsSettings.DNSSECTrustAnchors)
 	webServer.SetDNSSECApplier(dnsHandler.SetDNSSEC)
 	webServer.SetProxyLeakProtectionSetter(dnsHandler.SetProxyLeakProtection)
+	webServer.SetDDRTransportApplier(dnsHandler.SetDDRTransport)
 	webServer.SetIPv6PolicySetter(func(enabled bool, address string) {
 		dnsHandler.SetPublicIPv6(address)
 		dnsHandler.SetProxyIPv6Enabled(enabled)
@@ -980,6 +998,7 @@ func main() {
 	}
 	geoIP.StartUpdater(context.Background())
 	webServer.SetGeoIP(geoIP)
+	dnsHandler.SetGeoIPCountry(geoIP.Country)
 	webServer.SetAuthSettings(authSettings)
 	webServer.SetCustomGroupService(customGroupService)
 	webServer.SetRelayRouter(relayRouter)

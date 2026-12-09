@@ -1,27 +1,46 @@
 package com.digitrob.digitdns.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.digitrob.digitdns.R
@@ -31,7 +50,9 @@ import com.digitrob.digitdns.ui.theme.DigitDnsTheme
 import com.digitrob.digitdns.ui.theme.PanelMono
 import com.digitrob.digitdns.ui.theme.protocolColor
 import com.digitrob.digitdns.ui.theme.protocolLabel
+import java.net.InetAddress
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Everything the shared DNS-response dialog shows, independent of which screen
@@ -117,7 +138,7 @@ fun DnsDetailsDialog(details: DnsDetails, onDismiss: () -> Unit) {
         ) {
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -140,20 +161,22 @@ fun DnsDetailsDialog(details: DnsDetails, onDismiss: () -> Unit) {
                 DnsDetailRow(stringResource(R.string.live_log_info_latency), formatLatencyMs(details.latencyMs), colors.textMain)
                 DnsDetailRow(stringResource(R.string.live_log_info_response_code), rcode.ifBlank { "NOERROR" }, colors.textMain)
                 val answers = details.answers.filter { it.value.isNotBlank() }
-                val responseBlock = when {
-                    answers.isNotEmpty() -> answers.joinToString("\n") { a ->
-                        "${a.type.ifBlank { "?" }}: ${a.value} (ttl=${a.ttl})"
+                if (answers.isNotEmpty()) {
+                    DnsResponseRows(stringResource(R.string.live_log_info_response), answers, colors.info)
+                } else {
+                    val responseBlock = when {
+                        details.action.equals("BLOCK", ignoreCase = true) ->
+                            stringResource(R.string.live_log_info_blocked_answer)
+                        resolved.isNotEmpty() -> resolved.joinToString("\n") { ip -> "A: $ip" }
+                        else -> stringResource(R.string.live_log_info_no_answers)
                     }
-                    details.action.equals("BLOCK", ignoreCase = true) -> stringResource(R.string.live_log_info_blocked_answer)
-                    resolved.isNotEmpty() -> resolved.joinToString("\n") { ip -> "A: $ip" }
-                    else -> stringResource(R.string.live_log_info_no_answers)
+                    val responseColor = if (details.action.equals("BLOCK", ignoreCase = true)) {
+                        colors.danger
+                    } else {
+                        colors.textMuted
+                    }
+                    DnsDetailRow(stringResource(R.string.live_log_info_response), responseBlock, responseColor)
                 }
-                val responseColor = when {
-                    answers.isNotEmpty() -> colors.info
-                    details.action.equals("BLOCK", ignoreCase = true) -> colors.danger
-                    else -> colors.textMuted
-                }
-                DnsDetailRow(stringResource(R.string.live_log_info_response), responseBlock, responseColor)
                 DnsDetailRow(stringResource(R.string.live_log_info_status), details.action, colors.textMain)
                 val clientProto = protocolLabel(details.protocol)
                 if (clientProto.isNotBlank()) {
@@ -216,6 +239,187 @@ private fun DnsDetailRow(label: String, value: String, valueColor: Color) {
         )
     }
 }
+
+/**
+ * The Response field when the server carried an answer section. One record per
+ * line, and an address line gets the address's country flag — or a LAN glyph
+ * for a private address. The marker describes the IP on that line, not the
+ * domain: a CDN edge can sit in a different country from the site it serves.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DnsResponseRows(label: String, answers: List<DnsAnswer>, valueColor: Color) {
+    val inline = mutableMapOf<String, InlineTextContent>()
+    val body = buildAnnotatedString {
+        answers.forEachIndexed { index, answer ->
+            if (index > 0) append('\n')
+            append("${answer.type.ifBlank { "?" }}: ${answer.value}")
+            appendAnswerMarker(inline, index, answer)
+            append(" (ttl=${answer.ttl})")
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.width(84.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = DigitDnsTheme.colors.textMuted,
+        )
+        Text(
+            text = body,
+            inlineContent = inline,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = valueColor,
+            fontFamily = PanelMono,
+            lineHeight = 14.sp,
+        )
+    }
+}
+
+/**
+ * Appends the marker for one answer line: the country flag of an A/AAAA address,
+ * or a LAN glyph when the address is private. A non-breaking space keeps it
+ * attached to the address, so a wrapped line never starts with an icon.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private fun AnnotatedString.Builder.appendAnswerMarker(
+    inline: MutableMap<String, InlineTextContent>,
+    index: Int,
+    answer: DnsAnswer,
+) {
+    val isAddress = answer.type == "A" || answer.type == "AAAA"
+    val ip = answer.value.trim()
+    if (isAddress && ip.isNotEmpty()) {
+        val key = "answer-$index"
+        if (isPrivateAnswerAddress(ip)) {
+            append('\u00A0')
+            appendInlineContent(key, LAN_ADDRESS_LABEL)
+            inline[key] = lanMarkerContent()
+        } else {
+            val code = answer.country.trim().uppercase(Locale.ROOT)
+            if (code.length == COUNTRY_CODE_LENGTH) {
+                val name = Locale("", code).getDisplayCountry(Locale.getDefault())
+                append('\u00A0')
+                appendInlineContent(key, name)
+                inline[key] = countryMarkerContent(code, name)
+            }
+        }
+    }
+}
+
+private fun lanMarkerContent(): InlineTextContent = InlineTextContent(
+    Placeholder(
+        width = 12.sp,
+        height = 12.sp,
+        placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+    ),
+) {
+    Icon(
+        imageVector = Icons.Filled.Lan,
+        contentDescription = LAN_ADDRESS_LABEL,
+        tint = DigitDnsTheme.colors.textMuted,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+private fun countryMarkerContent(code: String, name: String): InlineTextContent = InlineTextContent(
+    Placeholder(
+        width = 16.sp,
+        height = 12.sp,
+        placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+    ),
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val tooltip = rememberTooltipState()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(name) } },
+        state = tooltip,
+    ) {
+        CountryFlag(
+            country = code,
+            width = with(density) { 16.sp.toDp() },
+            height = with(density) { 12.sp.toDp() },
+            modifier = Modifier.clickable {
+                scope.launch { tooltip.show() }
+            },
+        )
+    }
+}
+
+/**
+ * Whether an answer address is on a LAN, loopback, link-local or CGNAT range.
+ * A private address has no GeoIP country, so it gets the LAN glyph instead of
+ * an empty space where a flag would be.
+ */
+internal fun isPrivateAnswerAddress(ip: String): Boolean {
+    val value = ip.trim()
+    if (value.isEmpty()) return false
+    return if (value.contains(':')) isPrivateIPv6Literal(value) else isPrivateIPv4Literal(value)
+}
+
+private fun isPrivateIPv4Literal(value: String): Boolean {
+    val octets = value.split('.').map { it.toIntOrNull() ?: -1 }
+    val valid = octets.size == IPV4_OCTET_COUNT && octets.all { it in IPV4_OCTET_RANGE }
+    return valid && isPrivateIPv4(octets[0], octets[1])
+}
+
+private fun isPrivateIPv4(a: Int, b: Int): Boolean =
+    a == RFC1918_TEN ||
+        (a == RFC1918_172 && b in RFC1918_172_RANGE) ||
+        (a == RFC1918_192 && b == RFC1918_168) ||
+        a == LOOPBACK_127 ||
+        (a == LINK_LOCAL_169 && b == LINK_LOCAL_254) ||
+        (a == CGNAT_100 && b in CGNAT_RANGE) ||
+        a == UNSPECIFIED_ZERO
+
+private fun isPrivateIPv6Literal(value: String): Boolean {
+    val address = try {
+        InetAddress.getByName(value)
+    } catch (_: Exception) {
+        return false
+    }
+    val special = listOf(
+        address.isAnyLocalAddress,
+        address.isLoopbackAddress,
+        address.isLinkLocalAddress,
+        address.isSiteLocalAddress,
+    ).any { it }
+    val bytes = address.address
+    val uniqueLocal = bytes.size == IPV6_BYTE_COUNT && (bytes[0].toInt() and ULA_MASK) == ULA_PREFIX
+    return special || uniqueLocal
+}
+
+private const val LAN_ADDRESS_LABEL = "LAN address"
+private const val COUNTRY_CODE_LENGTH = 2
+private const val IPV4_OCTET_COUNT = 4
+private const val IPV4_OCTET_MAX = 255
+private val IPV4_OCTET_RANGE = 0..IPV4_OCTET_MAX
+private const val RFC1918_TEN = 10
+private const val RFC1918_172 = 172
+private const val RFC1918_172_MIN = 16
+private const val RFC1918_172_MAX = 31
+private val RFC1918_172_RANGE = RFC1918_172_MIN..RFC1918_172_MAX
+private const val RFC1918_192 = 192
+private const val RFC1918_168 = 168
+private const val LOOPBACK_127 = 127
+private const val LINK_LOCAL_169 = 169
+private const val LINK_LOCAL_254 = 254
+private const val CGNAT_100 = 100
+private const val CGNAT_MIN = 64
+private const val CGNAT_MAX = 127
+private val CGNAT_RANGE = CGNAT_MIN..CGNAT_MAX
+private const val UNSPECIFIED_ZERO = 0
+private const val IPV6_BYTE_COUNT = 16
+private const val ULA_MASK = 0xFE
+private const val ULA_PREFIX = 0xFC
 
 private const val MS_IN_SECOND = 1000.0
 private const val SUB_MILLISECOND = 1.0

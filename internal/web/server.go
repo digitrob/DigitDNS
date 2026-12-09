@@ -227,6 +227,11 @@ type WebServer struct {
 	// no-op.
 	selfDomainsRefresh func(tlsDomain, dotDomain, subDomain string)
 
+	// ddrTransport re-applies the resolver-discovery endpoint after the
+	// transports card changes the DoH switch, port or DoH3 state. Installed by
+	// main; nil in the lighter test harnesses, where the startup value stays.
+	ddrTransport func(enabled bool, port int, h3 bool)
+
 	// totpReplay makes validated TOTP codes single-use across every gated
 	// endpoint (login included) — one observed code must not authorise every
 	// gated call in its validity window. Guard methods live in auth2fa.go.
@@ -893,6 +898,13 @@ func (ws *WebServer) setCertificateConfig(purpose string, cfg database.Certifica
 // (audit needs-validation fix, v2.8).
 func (ws *WebServer) SetSelfDomainRefresher(fn func(tlsDomain, dotDomain, subDomain string)) {
 	ws.selfDomainsRefresh = fn
+}
+
+// SetDDRTransportApplier installs the live hook that keeps the RFC 9462
+// resolver-discovery answer in step with the transports card. main wires it to
+// the DNS handler; nil leaves the startup endpoint in place.
+func (ws *WebServer) SetDDRTransportApplier(fn func(enabled bool, port int, h3 bool)) {
+	ws.ddrTransport = fn
 }
 
 // refreshSelfDomains re-applies the resolver's self-name set from the live
@@ -3156,6 +3168,9 @@ func (ws *WebServer) handleStreamRecent(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteMethodNotAllowed(w, "GET, HEAD")
 		return
 	}
+	// The polling fallback is a live-log reader too: keep answer capture on for
+	// the grace window even though it does not hold an SSE connection.
+	ws.stats.NoteLiveLogViewer()
 	logs := ws.stats.GetRecentLogs()
 	if logs == nil {
 		logs = []database.QueryLogItem{}
