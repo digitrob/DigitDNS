@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## 🏷️ [v5.25.1] — local network forwarding and faster statistics
+
+### Added
+- **Local network forwarding (web + Android).** Settings → Local network forwards LAN suffixes and private reverse zones to the router that owns the DHCP leases, so `nas.home.arpa` and `dig -x 192.168.1.10` work without static records. Local zones are checked before per-domain profiles, never fall back to the public pool, skip DNSSEC validation (there is no signed chain of trust), and flush the cache when saved.
+- **Android parity.** Settings → Resolvers → Local network adds the same editor with suffix, local resolver, enable toggle and add/remove.
+
+### Changed
+- **Aggregate statistics run off the resolver goroutine.** The live-log ring, histograms and SSE path stay inline; the aggregate store update goes through a bounded worker with a drop counter. The live log remains exact, and a busy resolver never blocks on statistics.
+- **New metric:** `digitdns_stats_samples_dropped_total`.
+
+### Deployment
+- No schema migration is required; both settings are optional fields on existing records.
+
+### Android
+- `android-v5.25.1`, version code 625.
+- Local network screen under Settings → Resolvers.
+
+---
+
 ## 🏷️ [v5.25.0] — answer-country flags, resolver discovery and faster policy changes
 
 ### Added

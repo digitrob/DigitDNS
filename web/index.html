@@ -3994,6 +3994,7 @@ async function onBuySubscription(ctx, username) {
           <button type="button" class="panel-chip" data-settings-jump="server-update-card" aria-pressed="false">Updates</button>
           <button type="button" class="panel-chip" data-settings-jump="subscription-card" aria-pressed="false">Portal &amp; TLS</button>
           <button type="button" class="panel-chip" data-settings-jump="blocked-card" aria-pressed="false">Policy</button>
+          <button type="button" class="panel-chip" data-settings-jump="local-zones-card" aria-pressed="false">Local network</button>
           <button type="button" class="panel-chip" data-settings-jump="stats-settings-card" aria-pressed="false">History</button>
           <button type="button" class="panel-chip" data-settings-jump="alerts-card" aria-pressed="false">Alerts</button>
           <button type="button" class="panel-chip" data-settings-jump="about-card" aria-pressed="false">About</button>
@@ -4085,6 +4086,40 @@ async function onBuySubscription(ctx, username) {
                 Save advanced settings
               </button>
               <span id="advanced-upstream-status" class="text-[11px] text-slate-400"></span>
+            </div>
+          </div>
+        </details>
+
+        <!-- Local network forwarding: LAN suffixes and private reverse zones are
+             answered by the router that owns the DHCP leases, never by a public
+             upstream. The engine already supports per-domain upstreams; this is
+             the friendly, validated surface for it. -->
+        <details class="glass-panel panel-card p-5 sm:p-6 settings-wide advanced-upstream-card" id="local-zones-card">
+          <summary class="advanced-upstream-summary">
+            <span class="advanced-upstream-heading">
+              <span class="advanced-upstream-icon"><i data-feather="home" class="w-5 h-5"></i></span>
+              <span class="min-w-0">
+                <span class="panel-card-title block">Local network</span>
+                <span id="local-zones-summary-text" class="advanced-upstream-summary-text">Forward LAN names to your router</span>
+              </span>
+            </span>
+            <i data-feather="chevron-down" class="advanced-upstream-chevron w-4 h-4"></i>
+          </summary>
+          <div class="advanced-upstream-body">
+            <p class="advanced-upstream-intro">
+              Names under these suffixes are sent to the local resolver that knows your DHCP
+              leases, so <span class="font-mono">nas.home.arpa</span> and reverse lookups work.
+              They never fall back to the public pool.
+            </p>
+            <div id="local-zones-list" class="local-zones-list"></div>
+            <div class="advanced-upstream-actions">
+              <button type="button" id="local-zone-add" class="panel-btn panel-btn-sm panel-btn-soft">
+                <i data-feather="plus" class="w-3.5 h-3.5"></i> Add local domain
+              </button>
+              <button type="button" id="save-local-zones" class="panel-btn panel-btn-primary panel-btn-sm">
+                Save local domains
+              </button>
+              <span id="local-zones-status" class="text-[11px] text-slate-400"></span>
             </div>
           </div>
         </details>

@@ -7,7 +7,7 @@ import org.junit.Test
 class SettingsHubTest {
     @Test
     fun emptyQueryReturnsEverySection() {
-        assertEquals(29, filterSettingsSections("").size)
+        assertEquals(30, filterSettingsSections("").size)
         assertEquals(SettingsSection.entries, filterSettingsSections("   "))
     }
 
@@ -23,6 +23,7 @@ class SettingsHubTest {
         assertTrue(filterSettingsSections("sinkhole").any { it.name == "DnsRules" })
         assertTrue(filterSettingsSections("rewrites").any { it.name == "DnsRules" })
         assertTrue(filterSettingsSections("cname").any { it.name == "DnsRules" })
+        assertTrue(filterSettingsSections("home.arpa").any { it.name == "LocalNetwork" })
     }
 
     @Test

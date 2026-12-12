@@ -3298,6 +3298,57 @@ html[data-boot-tab] #tab-stream:not(.hidden) {
   color: rgb(var(--c-amber-400));
 }
 
+/* Local network forwarding rows: suffix → router, with an enable toggle. The
+   grid keeps the arrow and controls aligned without introducing a new table. */
+.local-zones-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.local-zone-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+@media (max-width: 640px) {
+  .local-zone-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .local-zone-arrow {
+    display: none;
+  }
+}
+.local-zone-arrow {
+  color: rgb(var(--c-slate-500));
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.local-zone-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--text-2xs);
+  color: rgb(var(--c-slate-400));
+  white-space: nowrap;
+}
+.local-zone-empty {
+  padding: 0.4rem 0;
+  font-size: var(--text-2xs);
+  color: rgb(var(--c-slate-500));
+}
+.lz-suffix,
+.lz-upstream {
+  min-width: 0;
+}
+.lz-enabled {
+  cursor: pointer;
+}
+.lz-remove {
+  padding: 0 0.45rem;
+  line-height: 1.6;
+}
+
 /* Range chips for the resolver latency card. They select the server-side
    window, so the tiles, peak and stage table all describe the same period. */
 .latency-range-chips {

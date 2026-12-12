@@ -417,6 +417,10 @@ type DNSSettings struct {
 	// Profiles carries the per-domain resolution overrides, limited to names in
 	// the proxied lists. A missing map means every name follows the defaults.
 	Profiles map[string]resolution.Profile `json:"resolution_profiles,omitempty"`
+	// LocalZones forward LAN suffixes (home.arpa, lan, private reverse zones) to
+	// the router that owns the DHCP leases. They are checked before Profiles and
+	// never fall back to the public pool.
+	LocalZones []resolution.LocalZone `json:"resolution_local_zones,omitempty"`
 }
 
 // DNSCryptSettings is the persisted key material for the DNSCrypt server. It is

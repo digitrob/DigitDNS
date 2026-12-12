@@ -379,7 +379,8 @@ func (h *Handler) refreshUpstream(q dns.Question, opts cache.QueryOptions) (*dns
 	m.CheckingDisabled = opts.CD
 
 	validator := h.currentValidator()
-	validating := validator != nil && !opts.CD
+	localZone := h.upstreams != nil && h.upstreams.IsLocalZone(strings.TrimSuffix(strings.ToLower(dns.Fqdn(q.Name)), "."))
+	validating := validator != nil && !opts.CD && !localZone
 	if opts.EDNS || validating {
 		m.SetEdns0(dns.DefaultMsgSize, opts.DO || validating)
 	}
@@ -1665,7 +1666,8 @@ func (h *Handler) processQuery(r *dns.Msg, clientIP string, protocol ...string) 
 	// did not. A DO=0 client still gets the protection; the signatures are
 	// stripped again after validation.
 	validator := h.currentValidator()
-	validating := validator != nil && !cacheOpts.CD
+	localZone := h.upstreams != nil && h.upstreams.IsLocalZone(domain)
+	validating := validator != nil && !cacheOpts.CD && !localZone
 	upstreamQuery := r
 	if validating {
 		upstreamQuery = r.Copy()

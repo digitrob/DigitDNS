@@ -80,6 +80,13 @@ type StatsService struct {
 	// marshals once and fans the frame out. It is bounded and lossy like the
 	// old per-client channels, and the ring still holds the last hundred.
 	sseQueue chan database.QueryLogItem
+	// statsQueue carries the aggregate-store update off the resolver goroutine.
+	// The live-log ring and the histograms stay inline: the ring must be exact,
+	// and the histograms are a handful of atomics. RecordDetail is the expensive
+	// part — map lookups and a shard lock per query — so it runs on this worker.
+	// The queue is bounded and lossy: a resolver must never block on statistics.
+	statsQueue   chan database.QueryLogItem
+	statsDropped atomic.Uint64
 	// aggregator is optional: a test harness or a build with stats.db disabled
 	// simply leaves it nil. It is set once during startup, before listeners
 	// accept, but an atomic pointer keeps the read in PushQueryLog safe against
@@ -191,10 +198,12 @@ func NewStatsService(
 		numCPU:        runtime.NumCPU(),
 		stop:          make(chan struct{}),
 		sseQueue:      make(chan database.QueryLogItem, 512),
+		statsQueue:    make(chan database.QueryLogItem, 4096),
 	}
 
 	go s.telemetryLoop()
 	go s.sseEncodeLoop()
+	go s.statsLoop()
 	return s
 }
 
@@ -358,8 +367,18 @@ func (s *StatsService) PushQueryLog(item database.QueryLogItem) {
 		item.Timestamp = time.Now()
 	}
 
+	// The aggregate store is the expensive part of logging, so it runs on its own
+	// worker. Drop the answer section first: statistics never read it, and keeping
+	// it here would retain a whole response for every queued sample.
 	if a := s.aggregator.Load(); a != nil {
-		a.RecordDetail(item)
+		statsItem := item
+		statsItem.Answers = nil
+		statsItem.ResolvedIPs = nil
+		select {
+		case s.statsQueue <- statsItem:
+		default:
+			s.statsDropped.Add(1)
+		}
 	}
 
 	// Fold the reading into the histograms before anything can fail or be dropped:
@@ -399,6 +418,32 @@ func (s *StatsService) PushQueryLog(item database.QueryLogItem) {
 	case s.sseQueue <- item:
 	default:
 	}
+}
+
+// statsLoop drains the aggregate-store queue. RecordDetail is sharded and
+// locks only the shard for this client/domain pair, but it is still work the
+// resolver goroutine should not wait for. A full queue drops samples rather than
+// adding latency to DNS; the dropped counter makes that visible.
+func (s *StatsService) statsLoop() {
+	for {
+		select {
+		case <-s.stop:
+			return
+		case item := <-s.statsQueue:
+			if a := s.aggregator.Load(); a != nil {
+				a.RecordDetail(item)
+			}
+		}
+	}
+}
+
+// StatsDropped reports how many aggregate samples were dropped because the
+// worker could not keep up. The live log and the counters are unaffected.
+func (s *StatsService) StatsDropped() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.statsDropped.Load()
 }
 
 // sseEncodeLoop marshals queued log items once and fans the frame out to every

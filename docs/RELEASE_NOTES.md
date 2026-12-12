@@ -1,23 +1,18 @@
-# DigitDNS v5.25.0 — answer-country flags, resolver discovery and faster policy changes
+# DigitDNS v5.25.1 — local network forwarding and faster statistics
 
 ## Added
 
-- **Answer-location flags in the DNS response card.** Every A/AAAA record now shows the country of its address on web and Android, next to the address itself. Private, loopback, link-local, CGNAT and ULA addresses show a LAN glyph. Click or tap the marker to see the country name.
-- **RFC 9462 resolver discovery.** `_dns.resolver.arpa` is answered with this server's own DoH endpoint, including ALPN, port and `dohpath`. Devices upgrade to your resolver instead of discovering an upstream one and bypassing the rules. With no DoH configured the answer is NODATA, so the device stays on plain DNS.
-- **GeoIP registered-country fallback**, so Cloudflare ranges and `1.1.1.1` get a country instead of an empty marker.
+- **Local network forwarding** on web and Android: Settings → Local network sends `home.arpa`, `lan` and private reverse zones to the router that owns your DHCP leases. `nas.home.arpa` and `dig -x 192.168.1.10` work without static records.
+- Local zones are checked before per-domain rules, never fall back to a public resolver, and skip DNSSEC validation because a router's LAN zone has no signed chain of trust.
+- **Android parity:** Settings → Resolvers → Local network, with suffix, local resolver, enable toggle, add/remove and save.
 
 ## Changed
 
-- **Live-log answers survive a hidden tab.** Answers are captured for 30 minutes after the last live-log read; hiding the tab, reconnecting or screen-off no longer produces rows without IPs or flags.
-- **Policy negative TTL is 15 seconds.** Block, proxy AAAA, HTTPS/SVCB guard and resolver-discovery answers use a short synthetic SOA, so rule changes reach clients faster. Genuine upstream NODATA keeps its upstream SOA.
-
-## Fixed
-
-- IPv4-mapped IPv6 addresses are recognised as private in the web response card.
-- A flag stays on the same row as its address, even on narrow cards.
+- **Aggregate statistics run off the resolver goroutine.** The live log, latency histograms and SSE stay exact; the aggregate store update moves to a bounded worker with a drop counter. A busy resolver no longer waits on statistics.
+- New Prometheus metric: `digitdns_stats_samples_dropped_total`.
 
 ## Upgrade
 
 - **Server:** pull the new image (`ghcr.io/digitrob/digitdns:latest`) or use **Settings → Server Update**.
-- **Android:** install the APK attached to this release (`android-v5.25.0`, version code 624).
+- **Android:** install the APK attached to this release (`android-v5.25.1`, version code 625).
 - No database migration is required.

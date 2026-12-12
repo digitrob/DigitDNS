@@ -4976,6 +4976,7 @@ function normalizeResolutionSettings(settings) {
   out.adaptive_current = out.adaptive_current || '';
   out.adaptive_last_latency_ms = Number(out.adaptive_last_latency_ms) || 0;
   out.adaptive_last_note = out.adaptive_last_note || '';
+  out.local_zones = Array.isArray(out.local_zones) ? out.local_zones : [];
   out.advanced = normalizeAdvancedSettings(out.advanced);
   return out;
 }
@@ -5286,11 +5287,61 @@ function closeSingleUpstreamMenu() {
 // syncResolutionControls repaints every chip and the Single Upstream picker.
 // It also forces the resolver list to repaint, because a changed protocol or pin
 // changes which rows are dimmed and which one is the current Adaptive choice.
+function collectLocalZones() {
+  const rows = document.querySelectorAll('#local-zones-list [data-local-zone]');
+  return Array.from(rows).map((row) => ({
+    suffix: (row.querySelector('.lz-suffix')?.value || '').trim(),
+    upstream: (row.querySelector('.lz-upstream')?.value || '').trim(),
+    enabled: !!row.querySelector('.lz-enabled')?.checked
+  }));
+}
+
+function renderLocalZones() {
+  const list = document.getElementById('local-zones-list');
+  if (!list) return;
+  const zones = Array.isArray(resolutionSettings.local_zones) ? resolutionSettings.local_zones : [];
+  if (!zones.length) {
+    list.innerHTML = '<div class="local-zone-empty">No local domains. Add <span class="font-mono">home.arpa</span> or <span class="font-mono">lan</span> to forward LAN names to your router.</div>';
+  } else {
+    list.innerHTML = zones.map((zone, index) => `
+      <div class="local-zone-row" data-local-zone="${escapeHTML(String(index))}">
+        <input type="text" class="panel-field font-mono text-xs lz-suffix" autocomplete="off" spellcheck="false"
+          placeholder="home.arpa" value="${escapeHTML(zone.suffix || '')}" aria-label="Local domain">
+        <span class="local-zone-arrow" aria-hidden="true">&rarr;</span>
+        <input type="text" class="panel-field font-mono text-xs lz-upstream" autocomplete="off" spellcheck="false"
+          placeholder="192.168.1.1" value="${escapeHTML(zone.upstream || '')}" aria-label="Local resolver">
+        <label class="local-zone-enabled">
+          <input type="checkbox" class="accent-cyan-500 lz-enabled"${zone.enabled ? ' checked' : ''}> On
+        </label>
+        <button type="button" class="panel-btn panel-btn-sm panel-btn-ghost lz-remove" title="Remove local domain" aria-label="Remove local domain">&times;</button>
+      </div>`).join('');
+  }
+  const summary = document.getElementById('local-zones-summary-text');
+  if (summary) {
+    summary.textContent = zones.length
+      ? `${zones.length} local domain${zones.length === 1 ? '' : 's'}`
+      : 'Forward LAN names to your router';
+  }
+}
+
+async function saveLocalZones() {
+  const status = document.getElementById('local-zones-status');
+  if (status) status.textContent = 'Saving…';
+  const zones = collectLocalZones();
+  const ok = await saveResolutionSettings({ local_zones: zones }, 'Local domains saved');
+  if (status) status.textContent = ok ? 'Saved' : '';
+  if (ok) {
+    resolutionSettings.local_zones = zones;
+    renderLocalZones();
+  }
+}
+
 function syncResolutionControls() {
   syncTransportChips();
   syncAdaptiveControls();
   syncSingleUpstream();
   syncAdvancedUpstreamControls();
+  renderLocalZones();
   if (lastUpstreamsPayload) {
     lastUpstreamsSig = '';
     renderUpstreams(lastUpstreamsPayload);
@@ -5335,7 +5386,8 @@ async function saveResolutionSettings(overrides, message) {
     default_upstream: resolutionSettings.default_upstream || '',
     default_strategy: normalizeStrategyValue(resolutionSettings.default_strategy),
     adaptive_interval_minutes: normalizeAdaptiveInterval(resolutionSettings.adaptive_interval_minutes),
-    profiles: resolutionSettings.profiles || {}
+    profiles: resolutionSettings.profiles || {},
+    local_zones: resolutionSettings.local_zones || []
   }, overrides || {});
   try {
     const res = await fetch(api('/api/settings/resolution'), {
@@ -18349,6 +18401,22 @@ function initEventListeners() {
     if (!button) return;
     setLatencyRange(button.dataset.latencyRange);
   });
+  document.getElementById('local-zone-add')?.addEventListener('click', () => {
+    resolutionSettings.local_zones = collectLocalZones().concat([{ suffix: '', upstream: '', enabled: true }]);
+    renderLocalZones();
+  });
+  document.getElementById('local-zones-list')?.addEventListener('click', (event) => {
+    const remove = event.target.closest('.lz-remove');
+    if (!remove) return;
+    const row = remove.closest('[data-local-zone]');
+    const index = Number(row?.dataset.localZone);
+    if (!Number.isInteger(index)) return;
+    const zones = collectLocalZones();
+    zones.splice(index, 1);
+    resolutionSettings.local_zones = zones;
+    renderLocalZones();
+  });
+  document.getElementById('save-local-zones')?.addEventListener('click', saveLocalZones);
   document.getElementById('save-advanced-upstream')?.addEventListener('click', saveAdvancedUpstreamSettings);
   document.getElementById('advanced-warm-cache')?.addEventListener('change', (e) => {
     const top = document.getElementById('advanced-warm-cache-top');

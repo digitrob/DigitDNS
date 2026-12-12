@@ -101,6 +101,9 @@ type UpstreamPool struct {
 	// SetPolicy and read on the query path, so the hot path never scans every
 	// configured pattern.
 	profileIndex *resolution.ProfileIndex
+	// localIndex is the compiled suffix index for LAN forwarding zones. Like
+	// profileIndex it is rebuilt by SetPolicy and read-only afterwards.
+	localIndex *resolution.LocalZoneIndex
 
 	// snap is the immutable query-path view of upstreams + policy + the compiled
 	// profile index + the per-transport candidate lists. Settings saves replace
@@ -158,6 +161,7 @@ type poolSnapshot struct {
 	upstreams       []string
 	policy          Policy
 	profileIndex    *resolution.ProfileIndex
+	localIndex      *resolution.LocalZoneIndex
 	adaptiveCurrent string
 	racing          bool
 	all             []string
@@ -204,6 +208,10 @@ type Policy struct {
 	AdaptiveCurrent string
 	// Profiles are the per-domain overrides, keyed by domain or "*.domain".
 	Profiles map[string]resolution.Profile
+	// LocalZones pin LAN suffixes to a local resolver (the router that owns the
+	// DHCP leases). They are checked before Profiles and never fall back to the
+	// public pool, so a LAN name cannot leak to an upstream resolver.
+	LocalZones []resolution.LocalZone
 }
 
 // Upstream schemes. A plain "host:port" (or bare host) is UDP, kept exactly as it
@@ -1409,6 +1417,17 @@ func (p *UpstreamPool) exchangeFor(req *dns.Msg, domain string, exclude map[stri
 	ecs := p.ecsClientIP
 	policy := snap.policy
 	profileIndex := snap.profileIndex
+	localIndex := snap.localIndex
+
+	// A local zone owns its suffix outright: send it to the configured local
+	// resolver and do not fall back to the public pool. A missing local server is
+	// a local-network failure, not a reason to ask the internet for "nas.lan".
+	if zone, ok := localIndex.Match(domain); ok {
+		if strings.TrimSpace(zone.Upstream) == "" {
+			return nil, 0, "", errors.New("local zone " + zone.Suffix + " has no upstream")
+		}
+		return p.exchangeWith(req, []string{zone.Upstream}, resolution.StrategySequential, "", timeout)
+	}
 
 	if len(upstreams) == 0 {
 		return nil, 0, "", errors.New("no upstream resolvers configured")
@@ -3142,14 +3161,31 @@ func (p *UpstreamPool) SetPolicy(policy Policy) {
 	}
 	policy.Profiles = copied
 	index := resolution.CompileProfiles(copied)
+	localIndex := resolution.CompileLocalZones(policy.LocalZones)
 	p.mu.Lock()
 	p.policy = policy
 	p.profileIndex = index
+	p.localIndex = localIndex
 	if policy.AdaptiveCurrent != "" {
 		p.adaptiveCurrent = policy.AdaptiveCurrent
 	}
 	p.rebuildSnapshotLocked()
 	p.mu.Unlock()
+}
+
+// IsLocalZone reports whether a name belongs to a configured local zone. The
+// DNS handler uses it to skip DNSSEC validation: a router's local zone has no
+// signed chain of trust, and validating it would turn every LAN lookup Bogus.
+func (p *UpstreamPool) IsLocalZone(domain string) bool {
+	if p == nil {
+		return false
+	}
+	snap := p.snap.Load()
+	if snap == nil {
+		return false
+	}
+	_, ok := snap.localIndex.Match(domain)
+	return ok
 }
 
 // SetAdaptiveCurrent installs the resolver chosen by the latest Adaptive run.
@@ -3188,6 +3224,7 @@ func (p *UpstreamPool) rebuildSnapshotLocked() {
 		upstreams:       append([]string(nil), p.upstreams...),
 		policy:          p.policy,
 		profileIndex:    p.profileIndex,
+		localIndex:      p.localIndex,
 		adaptiveCurrent: p.adaptiveCurrent,
 		racing:          p.racing,
 	}

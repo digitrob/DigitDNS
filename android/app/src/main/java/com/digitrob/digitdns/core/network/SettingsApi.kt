@@ -208,6 +208,18 @@ data class ResolutionProfileDto(
     val transport: String = "",
 )
 
+/**
+ * One LAN suffix forwarded to a local resolver, usually the router that owns
+ * the DHCP leases. The server checks local zones before per-domain profiles and
+ * never falls back to the public pool for them.
+ */
+@Serializable
+data class LocalZoneDto(
+    val suffix: String = "",
+    val upstream: String = "",
+    val enabled: Boolean = true,
+)
+
 /** The strategy the app should show for a server value, including retired spellings. */
 fun normalizedResolutionStrategy(value: String): String = when (value.trim().lowercase()) {
     "adaptive" -> "adaptive"
@@ -268,6 +280,7 @@ data class ResolutionSettings(
     @SerialName("adaptive_last_latency_ms") val adaptiveLastLatencyMs: Double = 0.0,
     @SerialName("adaptive_last_note") val adaptiveLastNote: String = "",
     val profiles: Map<String, ResolutionProfileDto> = emptyMap(),
+    @SerialName("local_zones") val localZones: List<LocalZoneDto> = emptyList(),
     val upstreams: List<String> = emptyList(),
     /** Fresh racer rows on a Force response; absent on ordinary reads. */
     @SerialName("upstream_stats") val upstreamStats: List<UpstreamStat> = emptyList(),
@@ -300,6 +313,8 @@ data class ResolutionSaveRequest(
     /** Null keeps the stored interval and keeps saves compatible with older servers. */
     @SerialName("adaptive_interval_minutes") val adaptiveIntervalMinutes: Int? = null,
     val profiles: Map<String, ResolutionProfileDto> = emptyMap(),
+    /** Null keeps the stored local zones; the Local network screen sends the list. */
+    @SerialName("local_zones") val localZones: List<LocalZoneDto>? = null,
     /** Null keeps the stored maintenance policy, so an older screen cannot reset it. */
     val advanced: AdvancedUpstreamDto? = null,
 )

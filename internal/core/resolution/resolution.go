@@ -573,3 +573,93 @@ func ValidUpstreamKey(upstream string) bool {
 	// host:port or a bare host is accepted; the upstream normaliser decides.
 	return !strings.ContainsAny(u, " \t\n")
 }
+
+// LocalZone forwards one LAN suffix to a local resolver, typically the router
+// that owns the DHCP leases. It is the friendly form of a per-domain upstream
+// pin: every name under Suffix (and the suffix itself) is answered by Upstream
+// and never falls back to the public pool.
+type LocalZone struct {
+	Suffix   string `json:"suffix"`
+	Upstream string `json:"upstream"`
+	Enabled  bool   `json:"enabled"`
+}
+
+// NormalizeZoneSuffix lower-cases a suffix, drops a leading wildcard marker and
+// any trailing dot, and rejects empty or malformed labels. Reverse zones are
+// accepted: they are just labels made of digits and "arpa".
+func NormalizeZoneSuffix(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "*.")
+	s = strings.TrimSuffix(s, ".")
+	if s == "" || len(s) > 253 {
+		return "", false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 {
+			return "", false
+		}
+		hasAlnum := false
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				hasAlnum = true
+				continue
+			}
+			if r == '-' || r == '_' {
+				continue
+			}
+			return "", false
+		}
+		if !hasAlnum {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+// LocalZoneIndex is the immutable suffix index compiled from the configured
+// zones. Matching walks the queried name's parents, so the most specific zone
+// wins ("lab.home.arpa" before "home.arpa").
+type LocalZoneIndex struct {
+	zones map[string]LocalZone
+}
+
+// CompileLocalZones builds the index. Disabled and malformed entries are
+// skipped rather than failing the whole policy: the save path already rejects
+// them, and a stale record must not take the resolver down.
+func CompileLocalZones(zones []LocalZone) *LocalZoneIndex {
+	idx := &LocalZoneIndex{zones: make(map[string]LocalZone, len(zones))}
+	for _, zone := range zones {
+		if !zone.Enabled {
+			continue
+		}
+		suffix, ok := NormalizeZoneSuffix(zone.Suffix)
+		if !ok || strings.TrimSpace(zone.Upstream) == "" {
+			continue
+		}
+		zone.Suffix = suffix
+		idx.zones[suffix] = zone
+	}
+	return idx
+}
+
+// Match returns the local zone for domain, if any.
+func (idx *LocalZoneIndex) Match(domain string) (LocalZone, bool) {
+	if idx == nil || len(idx.zones) == 0 {
+		return LocalZone{}, false
+	}
+	d := Domain(domain)
+	if d == "" {
+		return LocalZone{}, false
+	}
+	for candidate := d; candidate != ""; {
+		if zone, ok := idx.zones[candidate]; ok {
+			return zone, true
+		}
+		dot := strings.IndexByte(candidate, '.')
+		if dot < 0 {
+			break
+		}
+		candidate = candidate[dot+1:]
+	}
+	return LocalZone{}, false
+}

@@ -38,6 +38,7 @@ type resolutionView struct {
 	AdaptiveLatencyMs  float64                       `json:"adaptive_last_latency_ms"`
 	AdaptiveLastNote   string                        `json:"adaptive_last_note"`
 	Profiles           map[string]resolution.Profile `json:"profiles"`
+	LocalZones         []resolution.LocalZone        `json:"local_zones"`
 	Upstreams          []string                      `json:"upstreams"`
 	// UpstreamStats is attached only to the Force response. The card needs the
 	// post-benchmark numbers in the same round trip: the panel's /api/stats
@@ -172,6 +173,7 @@ func (ws *WebServer) writeResolutionView(w http.ResponseWriter, withStats, fresh
 		AdaptiveLatencyMs:  cfg.AdaptiveLastLatencyMs,
 		AdaptiveLastNote:   cfg.AdaptiveLastNote,
 		Profiles:           profiles,
+		LocalZones:         cfg.LocalZones,
 		Upstreams:          upstreams,
 		UpstreamStats:      stats,
 		Advanced:           advanced,
@@ -228,6 +230,7 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 		// know the field preserves the stored interval instead of resetting it.
 		AdaptiveIntervalMinutes *int                          `json:"adaptive_interval_minutes"`
 		Profiles                map[string]resolution.Profile `json:"profiles"`
+		LocalZones              *[]resolution.LocalZone       `json:"local_zones"`
 		// Advanced is a pointer so a client that does not know the object leaves
 		// the stored maintenance policy untouched.
 		Advanced *advancedSaveBody `json:"advanced"`
@@ -308,6 +311,35 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defaultUpstream = canonical
+	}
+	var parsedZones []resolution.LocalZone
+	zonesProvided := body.LocalZones != nil
+	if zonesProvided {
+		if len(*body.LocalZones) > 50 {
+			httpx.WriteJSONError(w, http.StatusBadRequest, "Too many local zones (limit 50)")
+			return
+		}
+		seen := map[string]bool{}
+		for _, zone := range *body.LocalZones {
+			suffix, ok := resolution.NormalizeZoneSuffix(zone.Suffix)
+			if !ok {
+				httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid local domain: "+zone.Suffix)
+				return
+			}
+			if seen[suffix] {
+				httpx.WriteJSONError(w, http.StatusBadRequest, "Duplicate local domain: "+suffix)
+				return
+			}
+			seen[suffix] = true
+			canonical, ok := upstream.NormalizeUpstream(strings.TrimSpace(zone.Upstream))
+			if !ok {
+				httpx.WriteJSONError(w, http.StatusBadRequest, "Invalid upstream for local domain "+suffix)
+				return
+			}
+			zone.Suffix = suffix
+			zone.Upstream = canonical
+			parsedZones = append(parsedZones, zone)
+		}
 	}
 	allowed := ws.proxiedDomainPatterns()
 	clean := make(map[string]resolution.Profile, len(body.Profiles))
@@ -426,6 +458,9 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 		Fallback:        append([]string(nil), cfg.FallbackDNS...),
 	}
 	cfg.Profiles = clean
+	if zonesProvided {
+		cfg.LocalZones = parsedZones
+	}
 	adaptiveCleared := false
 	if cfg.AdaptiveCurrent != "" {
 		allowedCurrent := false
@@ -459,6 +494,7 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 	err := ws.db.SetSetting("dns", cfg)
 	adaptiveCurrent := cfg.AdaptiveCurrent
 	legacyTransport := cfg.Transport
+	localZones := append([]resolution.LocalZone(nil), cfg.LocalZones...)
 	ws.dnsMu.Unlock()
 	if err != nil {
 		if listenersChanged && ws.transportApplier != nil {
@@ -475,6 +511,7 @@ func (ws *WebServer) saveResolution(w http.ResponseWriter, r *http.Request) {
 		DefaultStrategy: normalizedStrategy,
 		AdaptiveCurrent: adaptiveCurrent,
 		Profiles:        clean,
+		LocalZones:      localZones,
 	})
 	if adaptiveCleared {
 		ws.upstreams.SetAdaptiveCurrent("")

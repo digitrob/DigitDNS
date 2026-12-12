@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
@@ -70,6 +71,7 @@ import com.digitrob.digitdns.ui.rules.DnsRulesScreen
 import com.digitrob.digitdns.ui.rules.FilteringRulesScreen
 import com.digitrob.digitdns.ui.rules.FilteringRulesViewModel
 import com.digitrob.digitdns.ui.rules.GroupsScreen
+import com.digitrob.digitdns.ui.rules.LocalNetworkScreen
 import com.digitrob.digitdns.ui.rules.MigrateScreen
 import com.digitrob.digitdns.ui.rules.PoliciesScreen
 import com.digitrob.digitdns.ui.rules.UpstreamsScreen
@@ -105,6 +107,12 @@ enum class SettingsSection(
     val keywords: String = "",
 ) {
     Upstreams(R.string.settings_upstreams, Icons.Filled.Podcasts, SettingsGroup.Resolvers, "upstream dns resolver"),
+    LocalNetwork(
+        R.string.settings_local_network,
+        Icons.Filled.Home,
+        SettingsGroup.Resolvers,
+        "local network lan home.arpa conditional forwarding router dhcp",
+    ),
     Transports(R.string.settings_transports, Icons.Filled.Wifi, SettingsGroup.Resolvers, "transports doh dot doq dnscrypt mtls"),
     Dnssec(R.string.settings_dnssec, Icons.Filled.Shield, SettingsGroup.Resolvers, "dnssec proxy leak validation"),
     Ipv6(R.string.settings_ipv6, Icons.Filled.Public, SettingsGroup.Resolvers, "ipv6 aaaa"),
@@ -383,6 +391,7 @@ private fun SettingsSectionContent(
         SettingsSection.Policies -> PoliciesScreen()
         SettingsSection.Access -> AccessScreen()
         SettingsSection.Upstreams -> UpstreamsScreen()
+        SettingsSection.LocalNetwork -> LocalNetworkScreen()
         SettingsSection.Subscription -> SubscriptionScreen()
         SettingsSection.DnsProfiles -> DnsProfilesScreen()
         SettingsSection.Alerts -> AlertsScreen()

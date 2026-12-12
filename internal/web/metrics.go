@@ -84,6 +84,7 @@ func (ws *WebServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetric("digitdns_qps", "Queries per second over the current window.", "gauge", st.QPS)
 	writeMetric("digitdns_rate_limited_total", "Queries refused by the per-source rate limiter.", "counter", st.RateLimited)
 	writeMetric("digitdns_panics_total", "Panics recovered at a request boundary.", "counter", st.PanicsTotal)
+	writeMetric("digitdns_stats_samples_dropped_total", "Aggregate-store samples dropped because the statistics worker was behind.", "counter", ws.stats.StatsDropped())
 
 	degradedUpstreams := 0
 	if ws.upstreams != nil {
